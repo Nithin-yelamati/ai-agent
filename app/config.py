@@ -38,6 +38,8 @@ class Settings:
     default_language: str = "en-IN"
     owner_name: str = "Nithin"
     owner_phone_number: str = ""
+    forward_calls: bool = True  # ring the owner first when available, then take a message
+    forward_timeout_seconds: int = 20
 
     # Speech providers (realtime mode)
     deepgram_api_key: str = ""
@@ -90,6 +92,8 @@ class Settings:
             default_language=e("DEFAULT_LANGUAGE", cls.default_language),
             owner_name=e("OWNER_NAME", cls.owner_name),
             owner_phone_number=e("OWNER_PHONE_NUMBER", ""),
+            forward_calls=_bool("FORWARD_CALLS", True),
+            forward_timeout_seconds=int(e("FORWARD_TIMEOUT_SECONDS", "20")),
             deepgram_api_key=e("DEEPGRAM_API_KEY", ""),
             elevenlabs_api_key=e("ELEVENLABS_API_KEY", ""),
             elevenlabs_voice_id=e("ELEVENLABS_VOICE_ID", ""),
