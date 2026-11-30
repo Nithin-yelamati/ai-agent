@@ -42,8 +42,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the share
 **Voice & calls** (Voice – Nithin)
 - [x] Make and take phone calls (realtime + simple modes, barge-in)
 - [x] "Call X, ask Y, report back to me" in English, Hindi, Telugu
-- [ ] Laptop mic + speaker voice loop
-- [ ] Wake word for hands-free use
+- [x] Laptop mic + speaker voice loop (follow-ups, interrupting, text mode)
+- [x] Wake word for hands-free use ("hey jarvis", offline)
 - [ ] Answer calls when busy, take a message, summarize it
 - [ ] Book things by phone ("book a table for 4 at 8")
 - [ ] Live call translation (Telugu ⇄ English)
@@ -71,6 +71,25 @@ cp .env.example .env        # fill in your keys
 pytest -q                   # should be all green
 uvicorn app.main:app --reload
 ```
+
+## Talk to it on your laptop
+
+```bash
+pip install -r requirements-desktop.txt     # mic, speakers, wake word (once)
+python -m app.desktop --mode text --silent  # 1. no keys needed: type, it prints replies
+python -m app.desktop --mode text           # 2. type, it speaks (ElevenLabs keys)
+python -m app.desktop --mode push           # 3. press Enter, speak (+ Deepgram key)
+python -m app.desktop                       # 4. hands-free: say "hey jarvis", then speak
+```
+
+- After it answers it keeps listening for 8 s, so you can ask a follow-up without the wake word.
+- It ignores the mic while it speaks, so it never answers itself through the speakers.
+  Say "hey jarvis" to cut it off. With headphones, set `LOCAL_BARGE_IN=true` to interrupt by talking.
+- Wrong mic or speaker? `python -m app.desktop --list-devices`, then `--input-device 3 --output-device 5`.
+- Wakes up by itself / doesn't hear you? Raise / lower `WAKE_THRESHOLD` in `.env`.
+- The wake word runs offline (free). Speech-to-text is only connected while it listens, to keep cost low.
+- Telugu needs a streaming speech-to-text service that supports it; set `LOCAL_STT_LANGUAGE` once we pick one.
+  Until then use `--language en-IN` or `hi-IN`.
 
 ## Try a real phone call
 
@@ -132,6 +151,7 @@ app/
   main.py           FastAPI app
   db/               Firebase init + call storage
   voice/            Nithin: Twilio calls, realtime + simple voice, outbound calls
+  desktop/          Nithin: laptop assistant (mic, speakers, wake word)
   brain/            Hemanth: LLM + memory (stub.py is a placeholder)
   tools/            Jai Surya: calendar, Gmail, reminders, WhatsApp, ...
 frontend/           Jai Surya: app UI
