@@ -55,6 +55,11 @@ class Settings:
     # Brain implementation, "module:Class"
     brain_impl: str = "app.brain.stub:StubBrain"
 
+    # Gemini (app/agents/gemini.py). Each developer uses their own free key while coding.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash-lite"  # specialists: cheapest
+    gemini_coordinator_model: str = ""  # empty = gemini_model; stronger only if routing is poor
+
     # Laptop assistant (python -m app.desktop)
     wake_word: str = "hey_jarvis"  # openWakeWord model name
     wake_threshold: float = 0.5  # 0..1, higher = fewer false wake-ups
@@ -102,6 +107,9 @@ class Settings:
             firebase_credentials=e("FIREBASE_CREDENTIALS", ""),
             firebase_project_id=e("FIREBASE_PROJECT_ID", ""),
             brain_impl=e("BRAIN_IMPL", cls.brain_impl),
+            gemini_api_key=e("GEMINI_API_KEY", ""),
+            gemini_model=e("GEMINI_MODEL", cls.gemini_model),
+            gemini_coordinator_model=e("GEMINI_COORDINATOR_MODEL", ""),
             wake_word=e("WAKE_WORD", cls.wake_word),
             wake_threshold=float(e("WAKE_THRESHOLD", str(cls.wake_threshold))),
             local_language=e("LOCAL_LANGUAGE", ""),

@@ -1,0 +1,194 @@
+"""Gemini adapter tests with a fake client (no API key, no network)."""
+
+import asyncio
+
+import pytest
+from google.genai import types
+
+from app.agents.base import LLMMessage, Task, Tool, ToolCall, ToolLoopAgent, params
+from app.agents.gemini import GeminiLLM
+from app.config import Settings
+
+
+class FakeModels:
+    def __init__(self, *responses: types.GenerateContentResponse) -> None:
+        self.responses = list(responses)
+        self.requests: list[dict] = []
+
+    async def generate_content(self, *, model, contents, config):
+        self.requests.append({"model": model, "contents": contents, "config": config})
+        return self.responses.pop(0)
+
+
+class FakeClient:
+    def __init__(self, *responses: types.GenerateContentResponse) -> None:
+        self.models = FakeModels(*responses)
+        self.aio = self
+
+
+def reply(*parts: types.Part, prompt=12, out=5, thoughts=None) -> types.GenerateContentResponse:
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=list(parts)))],
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=prompt, candidates_token_count=out, thoughts_token_count=thoughts),
+        model_version="gemini-test-001",
+    )
+
+
+def fn_call(name: str, args: dict, id: str | None = "fc1", signature: bytes | None = None) -> types.Part:
+    return types.Part(function_call=types.FunctionCall(id=id, name=name, args=args),
+                      thought_signature=signature)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def generate(llm: GeminiLLM, messages, tools=None, system="sys"):
+    return run(llm.generate(system=system, messages=messages, tools=tools or []))
+
+
+# ---- construction ---------------------------------------------------------------
+
+
+def test_requires_key_without_client():
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        GeminiLLM(model="m")
+
+
+def test_from_settings_picks_model(monkeypatch):
+    built = {}
+    monkeypatch.setattr(GeminiLLM, "__init__", lambda self, **kw: built.update(kw))
+    s = Settings(gemini_api_key="k", gemini_model="cheap", gemini_coordinator_model="")
+    GeminiLLM.from_settings(s, coordinator=True)
+    assert built["model"] == "cheap"  # empty coordinator model falls back
+    GeminiLLM.from_settings(Settings(gemini_api_key="k", gemini_model="cheap",
+                                     gemini_coordinator_model="strong"), coordinator=True)
+    assert built["model"] == "strong"
+    GeminiLLM.from_settings(Settings(gemini_api_key="k", gemini_model="cheap",
+                                     gemini_coordinator_model="strong"))
+    assert built["model"] == "cheap"
+
+
+# ---- Gemini -> framework ---------------------------------------------------------
+
+
+def test_parses_text_and_usage():
+    llm = GeminiLLM(model="m", client=FakeClient(reply(types.Part(text="Hello "), types.Part(text="there."),
+                                                         prompt=12, out=5, thoughts=7)))
+    r = generate(llm, [LLMMessage(role="user", content="hi")])
+    assert r.text == "Hello there."
+    assert r.tool_calls == []
+    assert r.model == "gemini-test-001"
+    assert (r.input_tokens, r.output_tokens) == (12, 12)  # thinking tokens count as output
+
+
+def test_skips_thought_text():
+    llm = GeminiLLM(model="m", client=FakeClient(reply(types.Part(text="secret plan", thought=True),
+                                                         types.Part(text="Done."))))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "Done."
+
+
+def test_parses_parallel_tool_calls_and_fills_missing_ids():
+    llm = GeminiLLM(model="m", client=FakeClient(reply(fn_call("a", {"x": 1}, id="id1"),
+                                                         fn_call("b", {}, id=None))))
+    r = generate(llm, [LLMMessage(role="user", content="x")])
+    assert [(c.name, c.args) for c in r.tool_calls] == [("a", {"x": 1}), ("b", {})]
+    assert r.tool_calls[0].id == "id1"
+    assert r.tool_calls[1].id.startswith("call_")
+
+
+def test_empty_response_is_safe():
+    resp = types.GenerateContentResponse(candidates=[], usage_metadata=None)
+    r = generate(GeminiLLM(model="m", client=FakeClient(resp)), [LLMMessage(role="user", content="x")])
+    assert (r.text, r.tool_calls, r.input_tokens, r.output_tokens) == ("", [], 0, 0)
+    assert r.model == "m"
+
+
+# ---- framework -> Gemini ---------------------------------------------------------
+
+
+def test_request_config():
+    client = FakeClient(reply(types.Part(text="ok")))
+    tool = {"name": "open_app", "description": "Open an app.",
+            "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
+    generate(GeminiLLM(model="gemini-x", client=client), [LLMMessage(role="user", content="x")],
+             tools=[tool], system="be brief")
+    req = client.models.requests[0]
+    assert req["model"] == "gemini-x"
+    cfg = req["config"]
+    assert cfg.system_instruction == "be brief"
+    assert cfg.automatic_function_calling.disable is True
+    decl = cfg.tools[0].function_declarations[0]
+    assert (decl.name, decl.description) == ("open_app", "Open an app.")
+    assert decl.parameters_json_schema["required"] == ["name"]
+
+
+def test_no_tools_and_no_system():
+    client = FakeClient(reply(types.Part(text="ok")))
+    generate(GeminiLLM(model="m", client=client), [LLMMessage(role="user", content="x")], system="")
+    cfg = client.models.requests[0]["config"]
+    assert cfg.tools is None and cfg.system_instruction is None
+
+
+def test_tool_results_grouped_and_signature_sent_back():
+    client = FakeClient(reply(fn_call("a", {}, id="c1", signature=b"sig1"), fn_call("b", {}, id="c2")),
+                        reply(types.Part(text="ok")))
+    llm = GeminiLLM(model="m", client=client)
+    first = generate(llm, [LLMMessage(role="user", content="x")])
+
+    messages = [
+        LLMMessage(role="user", content="x"),
+        LLMMessage(role="assistant", tool_calls=first.tool_calls),
+        LLMMessage(role="tool", name="a", tool_call_id="c1", content='{"done": true}'),
+        LLMMessage(role="tool", name="b", tool_call_id="c2", content='["not", "a dict"]'),
+    ]
+    generate(llm, messages)
+    contents = client.models.requests[1]["contents"]
+    assert [c.role for c in contents] == ["user", "model", "user"]  # both results in one content
+
+    model_parts = contents[1].parts
+    assert model_parts[0].thought_signature == b"sig1"
+    assert model_parts[1].thought_signature is None
+
+    responses = [p.function_response for p in contents[2].parts]
+    assert [(r.id, r.name) for r in responses] == [("c1", "a"), ("c2", "b")]
+    assert responses[0].response == {"done": True}
+    assert responses[1].response == {"result": ["not", "a dict"]}
+
+
+def test_non_json_tool_result_is_wrapped():
+    client = FakeClient(reply(types.Part(text="ok")))
+    generate(GeminiLLM(model="m", client=client), [
+        LLMMessage(role="user", content="x"),
+        LLMMessage(role="assistant", tool_calls=[ToolCall(id="c1", name="a")]),
+        LLMMessage(role="tool", name="a", tool_call_id="c1", content="plain text"),
+    ])
+    part = client.models.requests[0]["contents"][2].parts[0]
+    assert part.function_response.response == {"result": "plain text"}
+
+
+def test_signature_cache_is_bounded():
+    llm = GeminiLLM(model="m", client=FakeClient())
+    llm.max_signatures = 2
+    for i in range(3):
+        llm._remember(f"c{i}", b"s")
+    assert list(llm._signatures) == ["c1", "c2"]
+
+
+# ---- end to end with the real tool loop ------------------------------------------
+
+
+def test_works_inside_tool_loop():
+    client = FakeClient(reply(fn_call("multiply", {"a": 17, "b": 23})),
+                        reply(types.Part(text="17 times 23 is 391.")))
+    agent = ToolLoopAgent(
+        name="demo", description="demo", instructions="be brief", llm=GeminiLLM(model="m", client=client),
+        tools=[Tool("multiply", "Multiply.", params(["a", "b"], a={"type": "number"}, b={"type": "number"}),
+                    lambda a, b: {"product": a * b})],
+    )
+    result = run(agent.run(Task("what is 17 * 23?")))
+    assert result.ok and result.summary == "17 times 23 is 391."
+    assert result.data == {"multiply": {"product": 391}}
+    sent = client.models.requests[1]["contents"][2].parts[0].function_response
+    assert sent.response == {"product": 391}

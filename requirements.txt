@@ -5,3 +5,4 @@ httpx>=0.27
 websockets>=14
 firebase-admin>=6.5
 python-dotenv>=1.0
+google-genai>=1.20      # Gemini (app/agents/gemini.py)
