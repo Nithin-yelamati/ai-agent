@@ -1,0 +1,23 @@
+# secrets — never commit these
+.env
+*.env.local
+firebase-service-account*.json
+serviceAccountKey*.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# node (frontend)
+node_modules/
+dist/
+build/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
