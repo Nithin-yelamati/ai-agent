@@ -1,0 +1,127 @@
+"""Call lifecycle shared by both voice modes: placing outbound calls and
+finishing calls (summary + report back to the owner)."""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from dataclasses import dataclass
+
+from app.config import Settings
+from app.contracts import Brain, CallContext, CallResult
+from app.db.call_store import CallRecord, CallStore
+from app.voice.languages import Language, get_language
+from app.voice.twilio_rest import Telephony
+from app.voice.twiml import say_hangup_twiml
+
+log = logging.getLogger(__name__)
+
+NOT_CONNECTED = {"busy", "no-answer", "failed", "canceled"}
+TERMINAL = NOT_CONNECTED | {"completed"}
+
+
+def context_from_record(rec: CallRecord) -> CallContext:
+    return CallContext(
+        call_id=rec.call_id,
+        direction=rec.direction,  # type: ignore[arg-type]
+        language=rec.language,
+        from_number=rec.from_number,
+        to_number=rec.to_number,
+        task=rec.task,
+    )
+
+
+def resolve_mode(requested: str, lang: Language, settings: Settings) -> str:
+    """Realtime needs streaming STT for the language and provider keys; else simple."""
+    if requested == "realtime" and lang.stt_code and settings.realtime_available:
+        return "realtime"
+    return "simple"
+
+
+@dataclass
+class OutboundRequest:
+    to: str  # E.164, e.g. +9198xxxxxxxx
+    task: str  # what to ask / say
+    language: str | None = None
+    report_to: str | None = None  # defaults to OWNER_PHONE_NUMBER
+    report_via: str = "sms"  # sms | call | none
+    mode: str | None = None  # realtime | simple; default VOICE_MODE
+
+
+class OutboundService:
+    def __init__(self, settings: Settings, store: CallStore, telephony: Telephony) -> None:
+        self.settings = settings
+        self.store = store
+        self.telephony = telephony
+
+    async def place_call(self, req: OutboundRequest) -> CallRecord:
+        s = self.settings
+        lang = get_language(req.language, s.default_language)
+        call_id = "out_" + secrets.token_hex(8)
+        rec = CallRecord(
+            call_id=call_id,
+            direction="outbound",
+            to_number=req.to,
+            from_number=s.twilio_phone_number,
+            language=lang.code,
+            mode=resolve_mode(req.mode or s.voice_mode, lang, s),
+            task=req.task,
+            report_to=req.report_to or s.owner_phone_number or None,
+            report_via=req.report_via,
+        )
+        await self.store.create_call(rec)
+        base = s.public_base_url
+        sid = await self.telephony.create_call(
+            req.to,
+            url=f"{base}/voice/answer?cid={call_id}",
+            status_callback=f"{base}/voice/status?cid={call_id}",
+        )
+        await self.store.update_call(call_id, twilio_sid=sid, status="queued")
+        rec.twilio_sid, rec.status = sid, "queued"
+        return rec
+
+
+class CallFinalizer:
+    """Runs exactly once per call, whichever of (stream closed, status webhook) comes first."""
+
+    def __init__(self, store: CallStore, brain: Brain, telephony: Telephony) -> None:
+        self.store = store
+        self.brain = brain
+        self.telephony = telephony
+
+    async def finalize(self, call_id: str, status: str = "completed") -> CallResult | None:
+        if not await self.store.claim_finalize(call_id):
+            return None
+        rec = await self.store.get_call(call_id)
+        if rec is None:
+            return None
+        turns = await self.store.get_turns(call_id)
+        if status in NOT_CONNECTED and not turns:
+            result = CallResult(
+                summary=f"Call to {rec.to_number} was not answered ({status}).", outcome=status
+            )
+        else:
+            try:
+                result = await self.brain.summarize(context_from_record(rec), turns)
+            except Exception:
+                log.exception("summarize failed for %s", call_id)
+                result = CallResult(summary="Call ended but the summary failed.", outcome="failed")
+        await self.store.save_result(call_id, result)
+        await self.store.update_call(call_id, status=status)
+        await self._report(rec, result)
+        return result
+
+    async def _report(self, rec: CallRecord, result: CallResult) -> None:
+        if rec.direction != "outbound" or not rec.report_to or rec.report_via == "none":
+            return
+        try:
+            if rec.report_via == "call":
+                lang = get_language(rec.language)
+                await self.telephony.create_call(
+                    rec.report_to,
+                    twiml=say_hangup_twiml(result.summary, voice=lang.twilio_voice, language=lang.code),
+                )
+            else:
+                await self.telephony.send_sms(rec.report_to, result.summary)
+        except Exception:
+            log.exception("report back failed for %s", rec.call_id)

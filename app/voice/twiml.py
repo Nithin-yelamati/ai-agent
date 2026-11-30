@@ -1,0 +1,47 @@
+"""Tiny TwiML builders (no twilio SDK needed)."""
+
+from __future__ import annotations
+
+from xml.sax.saxutils import escape, quoteattr
+
+_HEADER = '<?xml version="1.0" encoding="UTF-8"?>'
+
+
+def _attrs(attrs: dict[str, object]) -> str:
+    parts = [f"{k}={quoteattr(str(v))}" for k, v in attrs.items() if v is not None]
+    return (" " + " ".join(parts)) if parts else ""
+
+
+def _say(text: str, voice: str, language: str) -> str:
+    return f"<Say{_attrs({'voice': voice, 'language': language})}>{escape(text)}</Say>"
+
+
+def stream_twiml(ws_url: str, parameters: dict[str, str]) -> str:
+    """Connect the call audio to our WebSocket (bidirectional Media Stream)."""
+    params = "".join(
+        f"<Parameter{_attrs({'name': k, 'value': v})}/>" for k, v in parameters.items()
+    )
+    return f"{_HEADER}<Response><Connect><Stream{_attrs({'url': ws_url})}>{params}</Stream></Connect></Response>"
+
+
+def gather_twiml(
+    prompt: str, *, voice: str, language: str, action_url: str, no_input_url: str
+) -> str:
+    """Speak `prompt`, then listen for speech and POST it to `action_url`."""
+    gather_attrs = {
+        "input": "speech",
+        "language": language,
+        "action": action_url,
+        "method": "POST",
+        "speechTimeout": "auto",
+    }
+    return (
+        f"{_HEADER}<Response>"
+        f"<Gather{_attrs(gather_attrs)}>{_say(prompt, voice, language)}</Gather>"
+        f"<Redirect{_attrs({'method': 'POST'})}>{escape(no_input_url)}</Redirect>"
+        f"</Response>"
+    )
+
+
+def say_hangup_twiml(text: str, *, voice: str, language: str) -> str:
+    return f"{_HEADER}<Response>{_say(text, voice, language)}<Hangup/></Response>"
