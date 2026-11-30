@@ -8,6 +8,8 @@
 | Agent Brain & Memory | Hemanth | `app/brain/` | backend API, Firestore schema, Firebase Auth |
 | Tools & Integrations | Jai Surya | `app/tools/` | scheduler, frontend app |
 
+> The brain is a team of 3 agents (Coordinator, Laptop, Communication): see [AGENTS.md](AGENTS.md).
+
 ## Contract 1: Voice ⇄ Brain (`app/contracts.py`, done)
 
 The voice layer calls the brain; the brain never touches Twilio.
