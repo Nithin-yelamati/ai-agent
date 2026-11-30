@@ -53,6 +53,16 @@ class Settings:
     # Brain implementation, "module:Class"
     brain_impl: str = "app.brain.stub:StubBrain"
 
+    # Laptop assistant (python -m app.desktop)
+    wake_word: str = "hey_jarvis"  # openWakeWord model name
+    wake_threshold: float = 0.5  # 0..1, higher = fewer false wake-ups
+    local_language: str = ""  # empty = DEFAULT_LANGUAGE
+    local_stt_language: str = ""  # override the Deepgram language code, e.g. "multi"
+    local_stt_model: str = ""  # override the Deepgram model
+    local_barge_in: bool = False  # True only with headphones: talk over it to interrupt
+    local_followup_seconds: float = 8.0  # keep listening this long after a reply
+    local_tts_sample_rate: int = 24000  # ElevenLabs pcm_<rate>
+
     @property
     def realtime_available(self) -> bool:
         return bool(self.deepgram_api_key and self.elevenlabs_api_key and self.elevenlabs_voice_id)
@@ -88,6 +98,14 @@ class Settings:
             firebase_credentials=e("FIREBASE_CREDENTIALS", ""),
             firebase_project_id=e("FIREBASE_PROJECT_ID", ""),
             brain_impl=e("BRAIN_IMPL", cls.brain_impl),
+            wake_word=e("WAKE_WORD", cls.wake_word),
+            wake_threshold=float(e("WAKE_THRESHOLD", str(cls.wake_threshold))),
+            local_language=e("LOCAL_LANGUAGE", ""),
+            local_stt_language=e("LOCAL_STT_LANGUAGE", ""),
+            local_stt_model=e("LOCAL_STT_MODEL", ""),
+            local_barge_in=_bool("LOCAL_BARGE_IN", False),
+            local_followup_seconds=float(e("LOCAL_FOLLOWUP_SECONDS", str(cls.local_followup_seconds))),
+            local_tts_sample_rate=int(e("LOCAL_TTS_SAMPLE_RATE", str(cls.local_tts_sample_rate))),
         )
 
 
