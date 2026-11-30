@@ -57,7 +57,7 @@ class Settings:
 
     # Gemini (app/agents/gemini.py). Each developer uses their own free key while coding.
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash-lite"  # specialists: cheapest
+    gemini_model: str = "gemini-3.5-flash-lite"  # specialists: cheapest
     gemini_coordinator_model: str = ""  # empty = gemini_model; stronger only if routing is poor
 
     # Laptop assistant (python -m app.desktop)
