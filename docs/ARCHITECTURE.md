@@ -43,6 +43,8 @@ rec = await get_container().outbound.place_call(
 
 or over HTTP: `POST /calls` with `X-API-Key`.
 
+Busy mode for the app / laptop: `GET|PUT /owner/status`, messages taken: `GET /messages`.
+
 ## Contract 3: Brain ⇄ Tools (Hemanth to define, week 1)
 
 Suggested shape: each tool has `name`, `description`, a JSON-schema `parameters`, and
@@ -57,6 +59,7 @@ Suggested shape: each tool has `name`, `description`, a JSON-schema `parameters`
 | `users/{uid}` | Brain | profile, preferences, language |
 | `memories/{id}` | Brain | long-term facts + `embedding` (Firestore vector search) |
 | `reminders/{id}` | Tools | scheduled tasks, e.g. daily reminder calls |
+| `settings/owner_status` | Voice | busy / available switch (`PUT /owner/status`) |
 
 ## Voice modes
 
@@ -77,6 +80,7 @@ language has no streaming STT configured (`stt_code=None` in `app/voice/language
 - [x] Outbound "ask and report back" by SMS or call
 - [x] Firestore call logs + transcripts, Twilio signature checks
 - [x] Laptop voice loop (`app/desktop/`): wake word, push-to-talk, follow-ups, interrupting, text mode
+- [x] Answer calls when busy: forward to owner, else take a message + SMS (`app/voice/messages.py`)
 - [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time
 - [ ] Test on real calls; tune `endpointing` / latency
 - [ ] Realtime Telugu: pick a streaming STT/TTS that handles Telugu well and add a provider

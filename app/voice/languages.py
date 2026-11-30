@@ -24,6 +24,10 @@ class Language:
     no_input: str
     goodbye: str
     error: str
+    # taking a message when the owner can't answer ({owner} is filled in)
+    message_greeting: str
+    message_ask_more: str
+    message_thanks: str
 
 
 LANGUAGES: dict[str, Language] = {
@@ -38,6 +42,10 @@ LANGUAGES: dict[str, Language] = {
         no_input="Sorry, I couldn't hear you. Could you say that again?",
         goodbye="Okay, I'll call back later. Bye!",
         error="Sorry, something went wrong on my side.",
+        message_greeting="Hi, this is {owner}'s assistant. {owner} can't take your call right now. "
+                         "Please tell me your name and your message.",
+        message_ask_more="Thanks. And what's your message for {owner}?",
+        message_thanks="Thank you, I'll pass this on to {owner}. Bye!",
     ),
     "hi-IN": Language(
         code="hi-IN",
@@ -50,6 +58,10 @@ LANGUAGES: dict[str, Language] = {
         no_input="मुझे आपकी आवाज़ नहीं आ रही। क्या आप दोबारा बोल सकते हैं?",
         goodbye="ठीक है, मैं बाद में फिर कॉल करूँगा। नमस्ते।",
         error="माफ़ कीजिए, कुछ गड़बड़ हो गई।",
+        message_greeting="नमस्ते, मैं {owner} का असिस्टेंट हूँ। {owner} अभी कॉल नहीं ले सकते। "
+                         "कृपया अपना नाम और संदेश बताइए।",
+        message_ask_more="धन्यवाद। {owner} के लिए आपका संदेश क्या है?",
+        message_thanks="धन्यवाद, मैं यह संदेश {owner} तक पहुँचा दूँगा। नमस्ते।",
     ),
     "te-IN": Language(
         code="te-IN",
@@ -62,6 +74,10 @@ LANGUAGES: dict[str, Language] = {
         no_input="మీ మాట వినిపించడం లేదు. మళ్ళీ చెప్పగలరా?",
         goodbye="సరే, తర్వాత మళ్ళీ కాల్ చేస్తాను. ఉంటాను.",
         error="క్షమించండి, ఏదో సమస్య వచ్చింది.",
+        message_greeting="నమస్కారం, నేను {owner} గారి అసిస్టెంట్‌ని. {owner} ఇప్పుడు కాల్ తీసుకోలేరు. "
+                         "దయచేసి మీ పేరు, మీ సందేశం చెప్పండి.",
+        message_ask_more="ధన్యవాదాలు. {owner} కి మీ సందేశం ఏమిటి?",
+        message_thanks="ధన్యవాదాలు, మీ సందేశాన్ని {owner} కి తెలియజేస్తాను. ఉంటాను.",
     ),
 }
 

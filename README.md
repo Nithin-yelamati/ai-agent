@@ -44,7 +44,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the share
 - [x] "Call X, ask Y, report back to me" in English, Hindi, Telugu
 - [x] Laptop mic + speaker voice loop (follow-ups, interrupting, text mode)
 - [x] Wake word for hands-free use ("hey jarvis", offline)
-- [ ] Answer calls when busy, take a message, summarize it
+- [x] Answer calls when busy: ring you first, else take a message and SMS it to you
 - [ ] Book things by phone ("book a table for 4 at 8")
 - [ ] Live call translation (Telugu ⇄ English)
 - [ ] Voice recognition so only the owner can control it
@@ -101,6 +101,31 @@ python -m app.desktop                       # 4. hands-free: say "hey jarvis", t
 4. Call your Twilio number. Without Deepgram/ElevenLabs keys it runs in **simple mode**
    (Twilio's own speech recognition + voices). Add the keys for **realtime mode**
    (streaming, natural voice, you can interrupt it).
+
+### Answer calls when you're busy
+
+Give people the **Twilio number** as your assistant's number. When someone calls it:
+
+- **You're available** → it rings your phone (`OWNER_PHONE_NUMBER`) for 20 s.
+  No answer / you decline → the assistant takes a message.
+- **You're busy** → the assistant answers straight away and takes a message.
+- You get an SMS: *"Message from +91…: Hi, this is Ravi, call me back about…"*,
+  and it's saved in Firestore (`GET /messages`).
+- Calling from your own number reaches your full assistant. Other callers only
+  ever get the message taker, never your assistant or its tools.
+
+Switch busy mode (same `X-API-Key` header):
+
+```bash
+curl -X PUT http://localhost:8000/owner/status -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" -d '{"busy": true, "minutes": 60, "note": "in class"}'
+curl -X PUT http://localhost:8000/owner/status -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" -d '{"busy": false}'
+curl http://localhost:8000/messages -H "X-API-Key: $API_KEY"
+```
+
+> If your phone is switched off, your network's voicemail may pick up the forwarded call
+> before the assistant does. Set busy mode, or turn off `FORWARD_CALLS`, to avoid that.
 
 ### Make the assistant call someone and report back
 

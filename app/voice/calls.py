@@ -28,6 +28,7 @@ def context_from_record(rec: CallRecord) -> CallContext:
         from_number=rec.from_number,
         to_number=rec.to_number,
         task=rec.task,
+        purpose=rec.purpose,
     )
 
 
@@ -112,7 +113,7 @@ class CallFinalizer:
         return result
 
     async def _report(self, rec: CallRecord, result: CallResult) -> None:
-        if rec.direction != "outbound" or not rec.report_to or rec.report_via == "none":
+        if not rec.report_to or rec.report_via == "none":
             return
         try:
             if rec.report_via == "call":

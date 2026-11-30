@@ -45,3 +45,13 @@ def gather_twiml(
 
 def say_hangup_twiml(text: str, *, voice: str, language: str) -> str:
     return f"{_HEADER}<Response>{_say(text, voice, language)}<Hangup/></Response>"
+
+
+def dial_twiml(number: str, *, timeout: int, action_url: str) -> str:
+    """Ring `number`; when that leg ends Twilio POSTs DialCallStatus to `action_url`."""
+    attrs = {"timeout": timeout, "action": action_url, "method": "POST"}
+    return f"{_HEADER}<Response><Dial{_attrs(attrs)}><Number>{escape(number)}</Number></Dial></Response>"
+
+
+def hangup_twiml() -> str:
+    return f"{_HEADER}<Response><Hangup/></Response>"

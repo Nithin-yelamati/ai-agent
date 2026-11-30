@@ -11,13 +11,14 @@ from app.contracts import Brain
 from app.db.call_store import CallRecord, CallStore, FirestoreCallStore, MemoryCallStore
 from app.voice.calls import CallFinalizer, OutboundService, resolve_mode
 from app.voice.languages import get_language
+from app.voice.messages import Availability, MessageTaker, RoutingBrain, same_number
 from app.voice.realtime import RealtimeSession, SendJson
 from app.voice.security import StreamTokens
 from app.voice.simple import SimpleFlow
 from app.voice.stt import DeepgramSTT, STTProvider
 from app.voice.tts import ElevenLabsTTS, TTSProvider
 from app.voice.twilio_rest import Telephony, TwilioRest
-from app.voice.twiml import stream_twiml
+from app.voice.twiml import dial_twiml, hangup_twiml, stream_twiml
 
 
 @dataclass
@@ -32,6 +33,7 @@ class VoiceContainer:
     finalizer: CallFinalizer
     simple: SimpleFlow
     outbound: OutboundService
+    availability: Availability
 
     async def answer(self, call_id: str) -> str:
         """TwiML for a call that just connected (inbound or outbound)."""
@@ -52,6 +54,36 @@ class VoiceContainer:
         if await self.store.get_call(twilio_sid) is None:
             await self.store.create_call(rec)
         return twilio_sid
+
+    async def answer_inbound(self, call_id: str) -> str:
+        """Decide what happens when someone calls the assistant's number."""
+        rec = await self.store.get_call(call_id)
+        if rec is None:
+            return await self.answer(call_id)
+        s = self.settings
+        if same_number(rec.from_number, s.owner_phone_number):
+            return await self.answer(call_id)  # the owner talking to their own assistant
+        status = await self.availability.get()
+        if s.forward_calls and s.owner_phone_number and not status.is_busy():
+            await self.store.update_call(call_id, purpose="forwarded")
+            return dial_twiml(
+                s.owner_phone_number,
+                timeout=s.forward_timeout_seconds,
+                action_url=f"{s.public_base_url}/voice/dial-result?cid={call_id}",
+            )
+        return await self.take_message(call_id)
+
+    async def after_dial(self, call_id: str, dial_status: str) -> str:
+        """The owner's phone stopped ringing: hang up if they talked, else take a message."""
+        if dial_status == "completed":
+            return hangup_twiml()
+        return await self.take_message(call_id)
+
+    async def take_message(self, call_id: str) -> str:
+        await self.store.update_call(
+            call_id, purpose="message", report_to=self.settings.owner_phone_number or None, report_via="sms"
+        )
+        return await self.answer(call_id)
 
     def new_realtime_session(self, send: SendJson) -> RealtimeSession:
         assert self.stt is not None and self.tts is not None, "realtime providers not configured"
@@ -77,7 +109,8 @@ def build_container(
             store = FirestoreCallStore(get_firestore(settings))
         else:
             store = MemoryCallStore()
-    brain = brain or load_brain(settings)
+    # message calls always go to the predictable MessageTaker, everything else to the main brain
+    brain = RoutingBrain(brain or load_brain(settings), MessageTaker(settings.owner_name))
     telephony = telephony or TwilioRest(
         settings.twilio_account_sid, settings.twilio_auth_token, settings.twilio_phone_number
     )
@@ -93,6 +126,7 @@ def build_container(
         tokens=StreamTokens(), finalizer=finalizer,
         simple=SimpleFlow(settings, store, brain),
         outbound=OutboundService(settings, store, telephony),
+        availability=Availability(store),
     )
 
 

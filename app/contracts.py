@@ -36,6 +36,7 @@ class CallContext:
     to_number: str
     task: str | None = None  # outbound only: what this call should find out / say
     user_id: str | None = None  # owner of the assistant, once auth exists
+    purpose: str = "assistant"  # "assistant" = normal; "message" = owner unavailable, take a message
 
 
 @dataclass
