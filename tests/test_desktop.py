@@ -1,0 +1,359 @@
+"""Laptop assistant tests: real logic, fake mic/speaker/STT/TTS/brain."""
+
+import asyncio
+import threading
+import time
+
+from app.brain.stub import StubBrain
+from app.contracts import HANGUP, CallResult
+from app.db.call_store import MemoryCallStore
+from app.desktop.assistant import AssistantOptions, LocalAssistant, State, tone
+from app.desktop.audio import SpeakerOutput
+from app.voice.languages import get_language
+from app.voice.stt import Transcript, UtteranceEnd
+from tests.fakes import FakeSTT, FakeTTS
+
+FRAME = b"\x01\x00" * 1280
+
+
+class FakeOutput:
+    sample_rate = 24000
+    tail_seconds = 0.0
+
+    def __init__(self) -> None:
+        self.played: list[bytes] = []
+        self.stops = 0
+
+    def play(self, pcm: bytes) -> None:
+        self.played.append(pcm)
+
+    async def drain(self) -> None:
+        await asyncio.sleep(0)
+
+    def stop(self) -> None:
+        self.stops += 1
+
+
+class EchoBrain:
+    def __init__(self, hang_on: str | None = None) -> None:
+        self.calls: list[tuple[list, str]] = []
+        self.hang_on = hang_on
+
+    async def opening(self, ctx):
+        yield "Hi."
+
+    async def respond(self, ctx, history, user_text):
+        self.calls.append((list(history), user_text))
+        yield f"Echo {user_text}."
+        if self.hang_on and self.hang_on in user_text:
+            yield HANGUP
+
+    async def summarize(self, ctx, history):
+        return CallResult(summary="")
+
+
+class SlowBrain(EchoBrain):
+    async def respond(self, ctx, history, user_text):
+        for i in range(100):
+            yield f"Sentence {i}. "
+            await asyncio.sleep(0.01)
+
+
+def make(brain=None, stt=None, **opts):
+    stt = stt or FakeSTT()
+    tts, out, store = FakeTTS(), FakeOutput(), MemoryCallStore()
+    events: list[tuple[str, str]] = []
+    settings = {"no_speech_seconds": 0.2, "followup_seconds": 0.2, "max_turn_seconds": 1.0, **opts}
+    options = AssistantOptions(stt_language="en-IN", stt_model="nova-3", **settings)
+    a = LocalAssistant(brain=brain or EchoBrain(), stt=stt, tts=tts, output=out,
+                       language=get_language("en-IN"), options=options, store=store,
+                       on_status=lambda k, t: events.append((k, t)))
+    return a, stt, tts, out, store, events
+
+
+async def say(stt: FakeSTT, text: str) -> None:
+    await stt.session.on_event(Transcript(text, is_final=True, speech_final=True))
+
+
+def test_wake_listen_reply_followup_then_idle():
+    async def scenario():
+        a, stt, tts, out, store, events = make()
+        await a.on_wake()
+        assert a.state is State.LISTENING
+        assert stt.open_kwargs == {"encoding": "linear16", "sample_rate": 16000}
+        assert out.played[0] == a._beep_on
+
+        await a.on_audio(FRAME)  # during the beep: ignored so it doesn't hear itself
+        assert bytes(stt.session.audio) == b""
+        await asyncio.sleep(0.12)
+        await a.on_audio(FRAME)
+        assert bytes(stt.session.audio) == FRAME  # mic audio streamed to STT
+
+        first = stt.session
+        await say(stt, "what time is it")
+        assert a.state is State.RESPONDING
+        await a.wait_idle()
+        assert tts.spoken == ["Echo what time is it."]
+        assert first.closed is False or True  # closed in background
+        await asyncio.sleep(0)
+        assert first.closed  # half-duplex: STT closed while answering
+
+        # follow-up: listening again WITHOUT a wake word or beep, on a fresh STT connection
+        assert a.state is State.LISTENING
+        assert stt.session is not first
+        await say(stt, "and the date")
+        await a.wait_idle()
+        assert tts.spoken[-1] == "Echo and the date."
+
+        # silence -> back to idle, STT closed, low beep
+        await asyncio.sleep(0.35)
+        assert a.state is State.IDLE
+        assert stt.session.closed
+        assert out.played[-1] == a._beep_off
+
+        await asyncio.sleep(0.05)
+        turns = await store.get_turns(a.ctx.call_id)
+        assert [(t.role, t.text) for t in turns] == [
+            ("user", "what time is it"), ("assistant", "Echo what time is it."),
+            ("user", "and the date"), ("assistant", "Echo and the date."),
+        ]
+        assert ("user", "what time is it") in events
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_no_speech_after_wake_goes_idle():
+    async def scenario():
+        a, stt, *_ = make()
+        await a.on_wake()
+        await asyncio.sleep(0.45)  # 0.2 s no-speech timeout + 0.11 s beep
+        assert a.state is State.IDLE
+        await asyncio.sleep(0)
+        assert stt.session.closed
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_audio_during_stt_connect_is_buffered_not_lost():
+    async def scenario():
+        stt = FakeSTT(connect_delay=0.05)
+        a, *_ = make(stt=stt, beeps=False)
+        wake = asyncio.create_task(a.on_wake())
+        await asyncio.sleep(0.01)
+        await a.on_audio(b"AA")
+        await a.on_audio(b"BB")
+        await wake
+        assert bytes(stt.session.audio) == b"AABB"
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_wake_word_interrupts_reply():
+    async def scenario():
+        a, stt, tts, out, store, events = make(brain=SlowBrain())
+        await a.on_wake()
+        await say(stt, "tell me a long story")
+        await asyncio.sleep(0.05)
+        assert a.state is State.RESPONDING
+        spoken_before = len(tts.spoken)
+        assert spoken_before > 0
+
+        await a.on_wake()  # "hey jarvis" while it is talking
+        assert a.state is State.LISTENING
+        assert out.stops >= 1
+        assert ("info", "interrupted") in events
+        await asyncio.sleep(0.05)
+        assert len(tts.spoken) == spoken_before  # really stopped
+        assert a.history[-1].role == "assistant" and a.history[-1].interrupted
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_barge_in_with_headphones():
+    async def scenario():
+        a, stt, tts, out, *_ = make(brain=SlowBrain(), barge_in=True, beeps=False)
+        await a.on_wake()
+        session = stt.session
+        await say(stt, "story")
+        await asyncio.sleep(0.03)
+        assert a.state is State.RESPONDING and not session.closed  # STT stays open
+        await a.on_audio(FRAME)
+        assert len(session.audio) == len(FRAME)  # mic still streamed while it talks
+        await session.on_event(Transcript("stop", is_final=False))
+        assert a.state is State.LISTENING
+        assert out.stops >= 1
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_half_duplex_ignores_mic_while_speaking():
+    async def scenario():
+        a, stt, tts, out, *_ = make(brain=SlowBrain(), beeps=False)
+        await a.on_wake()
+        await say(stt, "story")
+        await asyncio.sleep(0.02)
+        await a.on_audio(FRAME)  # its own voice coming back through the mic
+        assert all(len(s.audio) == 0 for s in stt.sessions)
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_hangup_ends_conversation():
+    async def scenario():
+        a, stt, *_ = make(brain=EchoBrain(hang_on="bye"))
+        await a.on_wake()
+        await say(stt, "ok bye")
+        await a.wait_idle()
+        assert a.state is State.IDLE
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_utterance_end_and_timeout_finish_turn_without_speech_final():
+    async def scenario():
+        a, stt, tts, *_ = make()
+        await a.on_wake()
+        await stt.session.on_event(Transcript("open", is_final=True))
+        await stt.session.on_event(Transcript("chrome", is_final=True))
+        await stt.session.on_event(UtteranceEnd())
+        await a.wait_idle()
+        assert tts.spoken == ["Echo open chrome."]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_stale_stt_events_are_ignored():
+    async def scenario():
+        a, stt, tts, *_ = make()
+        await a.on_wake()
+        old = stt.session
+        await say(stt, "hello")
+        await a.wait_idle()
+        # the old connection flushes a late result after we moved on
+        await old.on_event(Transcript("ghost words", is_final=True, speech_final=True))
+        assert all("ghost" not in s for s in tts.spoken)
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_brain_gets_capped_history_and_text_mode():
+    async def scenario():
+        brain = EchoBrain()
+        a, stt, tts, *_ = make(brain=brain, history_turns=2, followup_seconds=0)
+        for word in ["one", "two", "three"]:
+            await a.handle_text(word)
+        assert a.state is State.IDLE  # text mode: no follow-up listening
+        history, text = brain.calls[-1]
+        assert text == "three"
+        assert [t.text for t in history] == ["two", "Echo two."]
+        assert tts.spoken == ["Echo one.", "Echo two.", "Echo three."]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_brain_error_is_spoken_not_crashing():
+    class BrokenBrain(EchoBrain):
+        async def respond(self, ctx, history, user_text):
+            yield "Let me check."
+            raise RuntimeError("LLM down")
+
+    async def scenario():
+        a, stt, tts, *_ = make(brain=BrokenBrain(), followup_seconds=0)
+        await a.handle_text("weather?")
+        assert tts.spoken == ["Let me check.", "Sorry, something went wrong on my side."]
+        assert a.state is State.IDLE
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_stt_connect_failure_goes_idle_with_error():
+    class DownSTT(FakeSTT):
+        async def open(self, *args, **kwargs):
+            raise ConnectionError("no internet")
+
+    async def scenario():
+        a, stt, tts, out, store, events = make(stt=DownSTT())
+        await a.on_wake()
+        assert a.state is State.IDLE
+        assert any(k == "error" and "no internet" in t for k, t in events)
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_stub_brain_works_locally():
+    async def scenario():
+        a, stt, tts, *_ = make(brain=StubBrain(), followup_seconds=0)
+        await a.handle_text("hello")
+        assert tts.spoken == ["You said: hello."]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+# ---- speaker thread --------------------------------------------------------
+
+class FakeStream:
+    latency = 0.05
+
+    def __init__(self, delay: float = 0.0) -> None:
+        self.written = bytearray()
+        self.delay = delay
+        self.lock = threading.Lock()
+
+    def write(self, data: bytes) -> None:
+        if self.delay:
+            time.sleep(self.delay)
+        with self.lock:
+            self.written.extend(data)
+
+    def stop(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def test_speaker_plays_in_order_and_drains():
+    async def scenario():
+        stream = FakeStream()
+        spk = SpeakerOutput(24000, stream=stream)
+        spk.play(b"\x01\x02\x03")  # odd length: last byte carried to the next chunk
+        spk.play(b"\x04" + b"\x05\x06")
+        await asyncio.wait_for(spk.drain(), 2)
+        assert bytes(stream.written) == b"\x01\x02\x03\x04\x05\x06"
+        assert abs(spk.tail_seconds - 0.2) < 1e-9
+        spk.close()
+
+    asyncio.run(scenario())
+
+
+def test_speaker_stop_cuts_playback_quickly():
+    async def scenario():
+        stream = FakeStream(delay=0.02)
+        spk = SpeakerOutput(24000, stream=stream, chunk_ms=10)
+        spk.play(b"\x00\x00" * 24000)  # 1 s of audio
+        await asyncio.sleep(0.06)
+        spk.stop()
+        await asyncio.wait_for(spk.drain(), 0.5)
+        await asyncio.sleep(0.05)
+        assert len(stream.written) < 48000 * 0.5  # stopped well before the end
+        spk.close()
+
+    asyncio.run(scenario())
+
+
+def test_tone_is_valid_pcm():
+    pcm = tone(880, 100, 24000)
+    assert len(pcm) == 2400 * 2

@@ -52,13 +52,20 @@ class FakeSTTSession:
 
 
 class FakeSTT:
-    def __init__(self) -> None:
+    def __init__(self, connect_delay: float = 0.0) -> None:
         self.session: FakeSTTSession | None = None
+        self.sessions: list[FakeSTTSession] = []
         self.opened_with: tuple[str, str] | None = None
+        self.open_kwargs: dict = {}
+        self.connect_delay = connect_delay
 
-    async def open(self, language, model, on_event):
+    async def open(self, language, model, on_event, **kwargs):
+        if self.connect_delay:
+            await asyncio.sleep(self.connect_delay)
         self.opened_with = (language, model)
+        self.open_kwargs = kwargs
         self.session = FakeSTTSession(on_event)
+        self.sessions.append(self.session)
         return self.session
 
 
