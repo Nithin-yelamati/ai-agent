@@ -1,0 +1,429 @@
+"""The laptop assistant's brain-stem: decides when to listen, think and speak.
+
+    IDLE ──wake word──▶ LISTENING ──you stop talking──▶ RESPONDING ──reply done──▶ LISTENING (follow-up)
+      ▲                    │ silence                        │ wake word / talk over it           │ silence
+      └────────────────────┴────────────────────────────────┴────────────────────────────────────┘
+
+This class has no audio-hardware code, so it is fully unit-tested with fakes.
+Real mic/speaker/wake-word live in app/desktop/audio.py and wakeword.py.
+
+Design choices for reliability and cost:
+- Speech-to-text is only connected while listening (you pay per streamed second).
+  Audio captured while the connection opens is buffered, so no words are lost.
+- Replies stream sentence by sentence: the first sentence plays while the rest
+  is still being generated / synthesised.
+- Half-duplex by default: the mic is ignored while the assistant speaks, so it
+  never hears (and answers) itself through the laptop speakers. Say the wake
+  word to interrupt. With headphones, set LOCAL_BARGE_IN=true to interrupt by
+  just talking.
+- Only the last N turns are sent to the brain, to keep LLM cost flat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import enum
+import logging
+import math
+import struct
+import uuid
+from collections import deque
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
+from app.voice.languages import Language
+from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
+from app.voice.text import SentenceChunker
+from app.voice.tts import TTSProvider
+
+log = logging.getLogger(__name__)
+
+MIC_SAMPLE_RATE = 16000  # 16 kHz, 16-bit mono PCM
+MAX_BUFFERED_FRAMES = 75  # ~6 s of 80 ms frames kept while STT connects
+
+
+class State(enum.StrEnum):
+    IDLE = "idle"
+    LISTENING = "listening"
+    RESPONDING = "responding"
+
+
+class AudioOutput(Protocol):
+    sample_rate: int
+    tail_seconds: float  # how long audio keeps coming out after drain() returns
+
+    def play(self, pcm: bytes) -> None: ...
+    async def drain(self) -> None: ...
+    def stop(self) -> None: ...
+
+
+class TurnStore(Protocol):
+    async def add_turn(self, call_id: str, turn: Turn) -> None: ...
+
+
+StatusCallback = Callable[[str, str], None]  # (kind, text): state | user | assistant | info | error
+
+
+@dataclass
+class AssistantOptions:
+    stt_language: str
+    stt_model: str
+    no_speech_seconds: float = 7.0  # after the wake word, give up if nothing is said
+    followup_seconds: float = 8.0  # after a reply, listen this long without a wake word (0 = off)
+    max_turn_seconds: float = 30.0  # safety cap on one spoken request
+    barge_in: bool = False  # interrupt by talking (needs headphones)
+    continuous: bool = False  # never go idle; no wake word needed
+    history_turns: int = 20  # turns sent to the brain
+    beeps: bool = True
+
+
+def tone(freq: float, ms: int, sample_rate: int, volume: float = 0.2) -> bytes:
+    """A short sine beep as 16-bit PCM, with 5 ms fades to avoid clicks."""
+    n = int(sample_rate * ms / 1000)
+    fade = max(1, int(sample_rate * 0.005))
+    out = bytearray()
+    for i in range(n):
+        env = min(1.0, i / fade, (n - 1 - i) / fade)
+        out += struct.pack("<h", int(32767 * volume * env * math.sin(2 * math.pi * freq * i / sample_rate)))
+    return bytes(out)
+
+
+class LocalAssistant:
+    def __init__(
+        self,
+        *,
+        brain: Brain,
+        stt: STTProvider | None,
+        tts: TTSProvider,
+        output: AudioOutput,
+        language: Language,
+        options: AssistantOptions,
+        store: TurnStore | None = None,
+        on_status: StatusCallback | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        self.brain, self.stt, self.tts, self.output = brain, stt, tts, output
+        self.lang = language
+        self.opts = options
+        self.store = store
+        self._on_status = on_status or (lambda kind, text: None)
+        self.ctx = CallContext(
+            call_id=session_id or f"local_{uuid.uuid4().hex[:12]}",
+            direction="local",
+            language=language.code,
+            from_number="local",
+            to_number="local",
+        )
+        self.state = State.IDLE
+        self.history: list[Turn] = []
+
+        self._stt: STTSession | None = None
+        self._stt_gen = 0  # bumps on every open/close; stale STT events are ignored
+        self._stt_opening = False
+        self._pending_audio: deque[bytes] = deque(maxlen=MAX_BUFFERED_FRAMES)
+        self._accept_audio_at = 0.0  # loop time; mic audio before this is dropped (beep / echo tail)
+        self._words: list[str] = []
+        self._timer: asyncio.Task | None = None
+        self._responding: asyncio.Task | None = None
+        self._background: set[asyncio.Task] = set()
+        self._closed = False
+
+        rate = output.sample_rate
+        self._beep_on = tone(880, 110, rate)
+        self._beep_off = tone(520, 110, rate)
+        self._beep_seconds = 0.11
+
+    # ---- public API --------------------------------------------------------
+
+    async def start(self) -> None:
+        self._status("state", self.state.value)
+
+    async def on_wake(self) -> None:
+        """Wake word heard (or push-to-talk pressed)."""
+        if self._closed or self.state is State.LISTENING:
+            return
+        if self.state is State.RESPONDING:
+            await self._interrupt()
+        await self._start_listening(self.opts.no_speech_seconds, beep=True)
+
+    async def on_audio(self, frame: bytes) -> None:
+        """One mic frame (16 kHz, 16-bit mono PCM)."""
+        listening = self.state is State.LISTENING
+        barging = self.state is State.RESPONDING and self.opts.barge_in
+        if not (listening or barging):
+            return
+        if asyncio.get_running_loop().time() < self._accept_audio_at:
+            return
+        if self._stt is not None:
+            await self._stt.send(frame)
+        elif self._stt_opening:
+            self._pending_audio.append(frame)
+
+    async def handle_text(self, text: str) -> None:
+        """Typed request (text mode). Returns after the reply has been spoken."""
+        text = text.strip()
+        if not text or self._closed:
+            return
+        if self.state is State.RESPONDING:
+            await self._interrupt()
+        self._cancel_timer()
+        self._close_stt()
+        await self._begin_reply(text)
+        await self.wait_idle()
+
+    async def wait_idle(self) -> None:
+        """Wait until the current reply (if any) has finished."""
+        task = self._responding
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self.state is State.RESPONDING:
+            await self._interrupt()
+        self._cancel_timer()
+        self._close_stt()
+        if self._background:
+            await asyncio.wait(self._background, timeout=3)
+
+    # ---- listening ---------------------------------------------------------
+
+    async def _start_listening(self, timeout: float, *, beep: bool) -> None:
+        loop = asyncio.get_running_loop()
+        self._words.clear()
+        self._set_state(State.LISTENING)
+        delay = getattr(self.output, "tail_seconds", 0.0)
+        if beep and self.opts.beeps:
+            self.output.play(self._beep_on)
+            delay += self._beep_seconds
+        # ignore the mic until our own beep / last words have left the speakers
+        self._accept_audio_at = loop.time() + delay
+        self._restart_timer(timeout + delay)
+        if self._stt is None and not self._stt_opening:
+            await self._open_stt()
+
+    async def _open_stt(self) -> None:
+        if self.stt is None:
+            self._status("error", "speech-to-text is not configured")
+            await self._go_idle()
+            return
+        self._stt_gen += 1
+        gen = self._stt_gen
+        self._stt_opening = True
+        self._pending_audio.clear()
+
+        async def on_event(event: STTEvent) -> None:
+            await self._on_stt(gen, event)
+
+        try:
+            session = await self.stt.open(
+                self.opts.stt_language, self.opts.stt_model, on_event,
+                encoding="linear16", sample_rate=MIC_SAMPLE_RATE,
+            )
+        except Exception as exc:
+            log.exception("could not connect speech-to-text")
+            if gen == self._stt_gen:
+                self._stt_opening = False
+                self._status("error", f"speech-to-text connection failed: {exc}")
+                await self._go_idle()
+            return
+        if gen != self._stt_gen:  # closed while we were connecting
+            self._spawn(_safe_close(session))
+            return
+        self._stt_opening = False
+        self._stt = session
+        while self._pending_audio:
+            await session.send(self._pending_audio.popleft())
+
+    def _close_stt(self) -> None:
+        self._stt_gen += 1
+        self._stt_opening = False
+        self._pending_audio.clear()
+        session, self._stt = self._stt, None
+        if session is not None:
+            self._spawn(_safe_close(session))  # don't make the user wait for the socket to close
+
+    async def _on_stt(self, gen: int, event: STTEvent) -> None:
+        if gen != self._stt_gen or self._closed:
+            return
+        if isinstance(event, Transcript):
+            text = event.text.strip()
+            if text and self.state is State.RESPONDING and self.opts.barge_in:
+                await self._interrupt()
+                self._words.clear()
+                self._set_state(State.LISTENING)
+            if self.state is not State.LISTENING:
+                return
+            if text:
+                self._restart_timer(self.opts.max_turn_seconds)  # they're talking: stop the no-speech timer
+            if event.is_final and text:
+                self._words.append(text)
+                self._status("hearing", " ".join(self._words))
+            if event.speech_final:
+                await self._end_user_turn()
+        elif isinstance(event, UtteranceEnd) and self.state is State.LISTENING:
+            await self._end_user_turn()
+
+    async def _end_user_turn(self) -> None:
+        if not self._words:
+            return
+        text = " ".join(self._words)
+        self._words.clear()
+        self._cancel_timer()
+        if not self.opts.barge_in:
+            self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
+        await self._begin_reply(text)
+
+    # ---- responding --------------------------------------------------------
+
+    async def _begin_reply(self, text: str) -> None:
+        earlier = self.history[-self.opts.history_turns :] if self.opts.history_turns else []
+        self._status("user", text)
+        self._record(Turn(role="user", text=text))
+        self._set_state(State.RESPONDING)
+        self._responding = asyncio.create_task(self._reply(self.brain.respond(self.ctx, earlier, text)))
+
+    async def _reply(self, chunks: AsyncIterator[BrainOutput]) -> None:
+        chunker = SentenceChunker()
+        spoken: list[str] = []
+        hangup = False
+        try:
+            try:
+                async for chunk in chunks:
+                    if chunk is HANGUP:
+                        hangup = True
+                        continue
+                    for sentence in chunker.feed(str(chunk)):
+                        await self._say(sentence)
+                        spoken.append(sentence)
+                rest = chunker.flush()
+                if rest:
+                    await self._say(rest)
+                    spoken.append(rest)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("reply failed")
+                self._status("error", "the reply failed (see log)")
+                try:
+                    rest = chunker.flush()  # say what the brain already produced, then apologise
+                    for text in ([rest] if rest else []) + [self.lang.error]:
+                        await self._say(text)
+                        spoken.append(text)
+                except Exception:
+                    log.exception("could not speak the error message")
+            await self.output.drain()
+        except asyncio.CancelledError:
+            if spoken:
+                self._record(Turn(role="assistant", text=" ".join(spoken), interrupted=True))
+            raise
+        finally:
+            await _aclose(chunks)
+
+        if spoken:
+            self._record(Turn(role="assistant", text=" ".join(spoken)))
+        self._responding = None
+        if self._closed:
+            return
+        if hangup:
+            await self._go_idle()
+        elif self.opts.continuous:
+            await self._start_listening(self.opts.max_turn_seconds, beep=False)
+        elif self.opts.followup_seconds > 0:
+            await self._start_listening(self.opts.followup_seconds, beep=False)
+        else:
+            await self._go_idle(beep=False)
+
+    async def _say(self, sentence: str) -> None:
+        self._status("assistant", sentence)
+        async for pcm in self.tts.stream(sentence, self.lang.code):
+            self.output.play(pcm)  # queued; we fetch the next sentence while this one plays
+
+    async def _interrupt(self) -> None:
+        task, self._responding = self._responding, None
+        self.output.stop()
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.output.stop()  # anything queued while cancelling
+        self._status("info", "interrupted")
+
+    # ---- idle / timers -----------------------------------------------------
+
+    async def _go_idle(self, *, beep: bool = True) -> None:
+        self._cancel_timer()
+        self._close_stt()
+        self._words.clear()
+        if self.state is not State.IDLE and beep and self.opts.beeps and not self._closed:
+            self.output.play(self._beep_off)
+        self._set_state(State.IDLE)
+
+    def _restart_timer(self, seconds: float) -> None:
+        self._cancel_timer()
+        self._timer = asyncio.create_task(self._timeout(seconds))
+
+    def _cancel_timer(self) -> None:
+        timer, self._timer = self._timer, None
+        if timer is not None and timer is not asyncio.current_task():
+            timer.cancel()
+
+    async def _timeout(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        self._timer = None
+        if self.state is not State.LISTENING:
+            return
+        if self._words:  # heard something final but never got an end-of-speech signal
+            await self._end_user_turn()
+        elif self.opts.continuous:
+            self._restart_timer(self.opts.max_turn_seconds)
+        else:
+            await self._go_idle()
+
+    # ---- helpers -----------------------------------------------------------
+
+    def _set_state(self, state: State) -> None:
+        if state is not self.state:
+            self.state = state
+            self._status("state", state.value)
+
+    def _status(self, kind: str, text: str) -> None:
+        try:
+            self._on_status(kind, text)
+        except Exception:
+            log.exception("status callback failed")
+
+    def _record(self, turn: Turn) -> None:
+        self.history.append(turn)
+        if self.store is not None:
+            self._spawn(self._store_turn(turn))  # don't delay the reply on a database write
+
+    async def _store_turn(self, turn: Turn) -> None:
+        try:
+            await self.store.add_turn(self.ctx.call_id, turn)
+        except Exception:
+            log.exception("saving turn failed")
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+
+async def _safe_close(session: STTSession) -> None:
+    try:
+        await session.close()
+    except Exception:
+        log.debug("closing STT session failed", exc_info=True)
+
+
+async def _aclose(gen: object) -> None:
+    aclose = getattr(gen, "aclose", None)
+    if aclose is not None:
+        try:
+            await aclose()
+        except Exception:
+            pass
