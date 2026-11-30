@@ -1,0 +1,62 @@
+from app.config import Settings
+from app.voice.languages import get_language
+from app.voice.security import StreamTokens, compute_twilio_signature, is_valid_twilio_request
+from app.voice.stt import Transcript, UtteranceEnd, parse_deepgram_message
+from app.voice.text import SentenceChunker
+from app.voice.twiml import gather_twiml, say_hangup_twiml, stream_twiml
+
+
+def test_sentence_chunker_streams_sentences():
+    c = SentenceChunker()
+    assert c.feed("Hello there. How a") == ["Hello there."]
+    assert c.feed("re you? I'm fine") == ["How are you?"]
+    assert c.flush() == "I'm fine"
+
+
+def test_sentence_chunker_hindi_danda():
+    c = SentenceChunker()
+    assert c.feed("नमस्ते। आप कैसे हैं") == ["नमस्ते।"]
+
+
+def test_twiml_escapes_text_and_attributes():
+    xml = say_hangup_twiml('Tom & "Jerry" <3', voice="Polly.Kajal-Neural", language="en-IN")
+    assert "Tom &amp; \"Jerry\" &lt;3" in xml
+    assert xml.endswith("<Hangup/></Response>")
+    xml = stream_twiml("wss://x/voice/stream", {"token": 'a"b'})
+    assert '<Parameter name="token" value=\'a"b\'/>' in xml
+    xml = gather_twiml("Hi", voice="v", language="te-IN", action_url="https://x/t?cid=1&silent=0",
+                       no_input_url="https://x/t?cid=1&silent=1")
+    assert 'action="https://x/t?cid=1&amp;silent=0"' in xml
+    assert 'language="te-IN"' in xml
+
+
+def test_twilio_signature_roundtrip():
+    params = {"CallSid": "CA1", "From": "+1", "To": "+2"}
+    url = "https://example.com/voice/incoming"
+    sig = compute_twilio_signature("token", url, params)
+    assert is_valid_twilio_request("token", url, params, sig)
+    assert not is_valid_twilio_request("token", url, {**params, "From": "+9"}, sig)
+    assert not is_valid_twilio_request("token", url, params, None)
+
+
+def test_stream_tokens_single_use():
+    tokens = StreamTokens()
+    t = tokens.issue("call-1")
+    assert tokens.consume(t) == "call-1"
+    assert tokens.consume(t) is None
+    assert tokens.consume("bogus") is None
+    expired = StreamTokens(ttl_seconds=-1)
+    assert expired.consume(expired.issue("c")) is None
+
+
+def test_parse_deepgram_messages():
+    msg = '{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"hello"}]}}'
+    assert parse_deepgram_message(msg) == Transcript("hello", True, True)
+    assert isinstance(parse_deepgram_message('{"type":"UtteranceEnd"}'), UtteranceEnd)
+    assert parse_deepgram_message('{"type":"Metadata"}') is None
+
+
+def test_settings_ws_url_and_language_fallback():
+    assert Settings(public_base_url="https://abc.ngrok.app").stream_ws_url == "wss://abc.ngrok.app/voice/stream"
+    assert get_language("xx-XX").code == "en-IN"
+    assert get_language("te-IN").stt_code is None
