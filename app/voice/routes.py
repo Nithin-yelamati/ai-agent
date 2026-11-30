@@ -50,7 +50,13 @@ def require_api_key(x_api_key: str = Header(default=""), c: VoiceContainer = Dep
 @router.post("/voice/incoming")
 async def incoming(p: dict = Depends(twilio_params), c: VoiceContainer = Depends(get_container)):
     call_id = await c.register_inbound(p["CallSid"], p.get("From", ""), p.get("To", ""))
-    return _xml(await c.answer(call_id))
+    return _xml(await c.answer_inbound(call_id))
+
+
+@router.post("/voice/dial-result")
+async def dial_result(cid: str, p: dict = Depends(twilio_params), c: VoiceContainer = Depends(get_container)):
+    """Twilio reports how ringing the owner went: completed | busy | no-answer | failed | canceled."""
+    return _xml(await c.after_dial(cid, p.get("DialCallStatus", "")))
 
 
 @router.post("/voice/answer")
@@ -122,3 +128,42 @@ async def get_call(call_id: str, c: VoiceContainer = Depends(get_container)):
         raise HTTPException(status_code=404, detail="call not found")
     turns = await c.store.get_turns(call_id)
     return {"call": rec.__dict__, "transcript": [t.__dict__ for t in turns]}
+
+
+# ---- Busy mode + messages (frontend / laptop) -----------------------------
+
+class OwnerStatusIn(BaseModel):
+    busy: bool
+    minutes: float | None = None  # busy for this long; omit = until switched off
+    note: str = ""
+
+
+def _status_out(status) -> dict:
+    return {"busy": status.is_busy(), "until": status.until, "note": status.note}
+
+
+@router.get("/owner/status", dependencies=[Depends(require_api_key)])
+async def get_owner_status(c: VoiceContainer = Depends(get_container)):
+    return _status_out(await c.availability.get())
+
+
+@router.put("/owner/status", dependencies=[Depends(require_api_key)])
+async def set_owner_status(body: OwnerStatusIn, c: VoiceContainer = Depends(get_container)):
+    return _status_out(await c.availability.set(body.busy, body.minutes, body.note))
+
+
+@router.get("/messages", dependencies=[Depends(require_api_key)])
+async def list_messages(limit: int = 20, c: VoiceContainer = Depends(get_container)):
+    """Messages the assistant took, newest first."""
+    recs = await c.store.list_calls("message", limit=max(1, min(limit, 100)))
+    return [
+        {
+            "call_id": r.call_id,
+            "from": r.from_number,
+            "at": r.created_at,
+            "summary": (r.result or {}).get("summary"),
+            "message": (r.result or {}).get("data", {}).get("message"),
+            "status": r.status,
+        }
+        for r in recs
+    ]
