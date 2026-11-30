@@ -4,6 +4,7 @@ Firestore layout:
     calls/{call_id}                 -> CallRecord fields + result
     calls/{call_id}/turns/{auto}    -> Turn (role, text, ts, interrupted)
     call_finalize_locks/{call_id}   -> created once, makes finalisation run exactly once
+    settings/{key}                  -> small shared settings, e.g. settings/owner_status
 """
 
 from __future__ import annotations
@@ -25,12 +26,13 @@ class CallRecord:
     language: str
     mode: str = "realtime"  # realtime | simple
     task: str | None = None
-    report_to: str | None = None  # outbound: who gets the result
+    report_to: str | None = None  # who gets the result (outbound task / message taken)
     report_via: str = "sms"  # sms | call | none
     twilio_sid: str | None = None
     status: str = "created"
     created_at: float = field(default_factory=time.time)
     result: dict | None = None
+    purpose: str = "assistant"  # assistant | message | forwarded
 
     @classmethod
     def from_dict(cls, data: dict) -> CallRecord:
@@ -46,6 +48,9 @@ class CallStore(Protocol):
     async def get_turns(self, call_id: str) -> list[Turn]: ...
     async def save_result(self, call_id: str, result: CallResult) -> None: ...
     async def claim_finalize(self, call_id: str) -> bool: ...
+    async def list_calls(self, purpose: str, limit: int = 20) -> list[CallRecord]: ...
+    async def get_setting(self, key: str) -> dict | None: ...
+    async def set_setting(self, key: str, value: dict) -> None: ...
 
 
 class MemoryCallStore:
@@ -55,6 +60,7 @@ class MemoryCallStore:
         self.calls: dict[str, CallRecord] = {}
         self.turns: dict[str, list[Turn]] = {}
         self._finalized: set[str] = set()
+        self.settings: dict[str, dict] = {}
 
     async def create_call(self, record: CallRecord) -> None:
         self.calls[record.call_id] = record
@@ -83,6 +89,17 @@ class MemoryCallStore:
             return False
         self._finalized.add(call_id)
         return True
+
+    async def list_calls(self, purpose: str, limit: int = 20) -> list[CallRecord]:
+        recs = [r for r in self.calls.values() if r.purpose == purpose]
+        return sorted(recs, key=lambda r: r.created_at, reverse=True)[:limit]
+
+    async def get_setting(self, key: str) -> dict | None:
+        value = self.settings.get(key)
+        return dict(value) if value is not None else None
+
+    async def set_setting(self, key: str, value: dict) -> None:
+        self.settings[key] = dict(value)
 
 
 class FirestoreCallStore:
@@ -126,3 +143,20 @@ class FirestoreCallStore:
             return True
         except AlreadyExists:
             return False
+
+    async def list_calls(self, purpose: str, limit: int = 20) -> list[CallRecord]:
+        """Newest first. Filters on one field only, so no composite index is needed."""
+
+        def _load() -> list[CallRecord]:
+            query = self._db.collection("calls").where("purpose", "==", purpose).limit(500)
+            return [CallRecord.from_dict(d.to_dict()) for d in query.stream()]
+
+        recs = await asyncio.to_thread(_load)
+        return sorted(recs, key=lambda r: r.created_at, reverse=True)[:limit]
+
+    async def get_setting(self, key: str) -> dict | None:
+        snap = await asyncio.to_thread(self._db.collection("settings").document(key).get)
+        return snap.to_dict() if snap.exists else None
+
+    async def set_setting(self, key: str, value: dict) -> None:
+        await asyncio.to_thread(self._db.collection("settings").document(key).set, value)
