@@ -1,20 +1,64 @@
 # AI Personal Assistant
 
-An advanced personal assistant you can chat with **and** that can make and take phone calls
-(English, Hindi, Telugu), built by Nithin, Hemanth and Jai Surya.
+A voice-controlled personal assistant for your laptop. You speak to it, it talks back, and it
+does what you say: opening and controlling applications, handling your tasks, and making and
+taking phone calls for you. Works in English, Hindi and Telugu.
+Built by Nithin, Hemanth and Jai Surya.
 
 ```
- Phone call / App chat
-        │
-  ┌─────▼──────┐     ┌──────────────┐     ┌─────────────────┐
-  │ Voice/Call │◄───►│ Agent Brain  │◄───►│ Tools &         │
-  │ (Nithin)   │     │ (Hemanth)    │     │ Integrations    │
-  └────────────┘     └──────────────┘     │ (Jai Surya)     │
-        │                   │             └─────────────────┘
-        └──────── Firebase (Firestore + Auth) ──────┘
+  You speak (laptop mic)          Phone call
+          │                           │
+  ┌───────▼───────────────────────────▼──────┐
+  │ Voice layer: listen + speak     (Nithin) │
+  └───────┬──────────────────────────────────┘
+          │
+  ┌───────▼──────┐     ┌──────────────────────────────┐
+  │ Agent Brain  │◄───►│ Tools: laptop & app control, │
+  │ (Hemanth)    │     │ calendar, messages, ...      │
+  └───────┬──────┘     │ (Jai Surya)                  │
+          │            └──────────────┬───────────────┘
+          └──── Firebase (Firestore + Auth) ──┘
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the shared contracts.
+
+## Features (roadmap)
+
+**Laptop control** (Tools – Jai Surya)
+- [ ] Open, close and switch apps ("open VS Code", "close Chrome")
+- [ ] System controls: volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown
+- [ ] Files: find, open, move ("find my resume PDF")
+- [ ] Screen reading: "what's on my screen?", "read this error and fix it"
+- [ ] Typing / dictation into any app
+- [ ] Browser tasks: search, play on YouTube, fill forms
+
+**Daily assistant** (Tools – Jai Surya)
+- [ ] Reminders and alarms by voice
+- [ ] Calendar: "what's my day look like?", "schedule a meeting at 4"
+- [ ] WhatsApp, SMS, Gmail: read out and reply by voice
+- [ ] Morning briefing: weather, calendar, messages, news
+- [ ] Notes and to-dos
+
+**Voice & calls** (Voice – Nithin)
+- [x] Make and take phone calls (realtime + simple modes, barge-in)
+- [x] "Call X, ask Y, report back to me" in English, Hindi, Telugu
+- [ ] Laptop mic + speaker voice loop
+- [ ] Wake word for hands-free use
+- [ ] Answer calls when busy, take a message, summarize it
+- [ ] Book things by phone ("book a table for 4 at 8")
+- [ ] Live call translation (Telugu ⇄ English)
+- [ ] Voice recognition so only the owner can control it
+
+**Brain & memory** (Brain – Hemanth)
+- [ ] Remembers preferences and people ("call Amma" knows the number)
+- [ ] Multi-step tasks ("find cheap flights and add the best one to my calendar")
+- [ ] Mixed Telugu + English understanding
+- [ ] Routines ("every night at 10, close everything and set an alarm")
+- [ ] Confirms before risky actions (deleting files, sending messages, calling)
+
+**App** (Jai Surya)
+- [ ] Floating desktop widget showing what it heard and what it's doing
+- [ ] Offline fallback for basic commands
 
 ## Quick start
 
