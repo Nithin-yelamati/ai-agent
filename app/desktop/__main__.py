@@ -1,0 +1,235 @@
+"""Command line entry point:  python -m app.desktop --help"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import sys
+import threading
+
+from app.brain import load_brain
+from app.config import Settings, get_settings
+from app.desktop.assistant import AssistantOptions, LocalAssistant, State
+from app.voice.languages import LANGUAGES, get_language
+
+log = logging.getLogger("app.desktop")
+
+MODES = ("wake", "push", "always", "text")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="python -m app.desktop", description="Talk to your assistant.")
+    p.add_argument("--mode", choices=MODES, default="wake",
+                   help="wake: say the wake word | push: press Enter then speak | "
+                        "always: always listening (costs more) | text: type instead of speaking")
+    p.add_argument("--language", choices=sorted(LANGUAGES), help="defaults to LOCAL_LANGUAGE / DEFAULT_LANGUAGE")
+    p.add_argument("--input-device", help="mic name or number (see --list-devices)")
+    p.add_argument("--output-device", help="speaker name or number (see --list-devices)")
+    p.add_argument("--list-devices", action="store_true", help="show audio devices and exit")
+    p.add_argument("--no-beep", action="store_true", help="no beeps when it starts/stops listening")
+    p.add_argument("--silent", action="store_true", help="text mode: print replies without speaking")
+    p.add_argument("-v", "--verbose", action="store_true")
+    return p.parse_args(argv)
+
+
+def _device(value: str | None):
+    if value is None:
+        return None
+    return int(value) if value.isdigit() else value
+
+
+class Printer:
+    """Console status lines."""
+
+    def __init__(self, mode: str, wake_word: str) -> None:
+        self.mode = mode
+        self.wake_phrase = wake_word.replace("_", " ").split("/")[-1].removesuffix(".onnx")
+
+    def __call__(self, kind: str, text: str) -> None:
+        if kind == "state":
+            if text == State.IDLE.value:
+                hint = {
+                    "wake": f"say '{self.wake_phrase}'",
+                    "push": "press Enter and speak",
+                    "text": "type a message",
+                }.get(self.mode, "")
+                if hint:
+                    print(f"\n[ready] {hint}")
+            elif text == State.LISTENING.value and self.mode != "text":
+                print("[listening...]")
+        elif kind == "user":
+            print(f"You: {text}")
+        elif kind == "assistant":
+            print(f"Assistant: {text}")
+        elif kind == "error":
+            print(f"ERROR: {text}")
+        elif kind == "info":
+            print(f"({text})")
+
+
+def _missing_keys(settings: Settings, need_stt: bool, need_tts: bool) -> list[str]:
+    missing = []
+    if need_stt and not settings.deepgram_api_key:
+        missing.append("DEEPGRAM_API_KEY")
+    if need_tts and not settings.elevenlabs_api_key:
+        missing.append("ELEVENLABS_API_KEY")
+    if need_tts and not settings.elevenlabs_voice_id:
+        missing.append("ELEVENLABS_VOICE_ID")
+    return missing
+
+
+async def _make_store(settings: Settings, session_id: str, language: str):
+    if not settings.use_firestore:
+        return None
+    try:
+        from app.db.call_store import CallRecord, FirestoreCallStore
+        from app.db.firebase import get_firestore
+
+        store = FirestoreCallStore(get_firestore(settings))
+        await store.create_call(CallRecord(
+            call_id=session_id, direction="local", to_number="local", from_number="local",
+            language=language, mode="local", status="active",
+        ))
+        return store
+    except Exception as exc:
+        print(f"(Firestore unavailable, not saving history: {exc})")
+        return None
+
+
+async def run(args: argparse.Namespace, settings: Settings) -> int:
+    lang = get_language(args.language or settings.local_language or settings.default_language)
+    voice_in = args.mode != "text"
+    voice_out = not args.silent
+    stt_language = settings.local_stt_language or lang.stt_code
+
+    missing = _missing_keys(settings, need_stt=voice_in, need_tts=voice_out)
+    if missing:
+        print("Missing in .env: " + ", ".join(missing))
+        print("Tip: try  python -m app.desktop --mode text --silent  (no keys needed)")
+        return 1
+    if voice_in and not stt_language:
+        print(f"No streaming speech-to-text is configured for {lang.code} yet.")
+        print("Set LOCAL_STT_LANGUAGE in .env to a Deepgram language code that supports it, "
+              "or use --language en-IN / hi-IN.")
+        return 1
+
+    from app.desktop.audio import NullOutput, NullTTS
+
+    brain = load_brain(settings)
+    if voice_out:
+        from app.desktop.audio import SpeakerOutput
+        from app.voice.tts import ElevenLabsTTS
+
+        rate = settings.local_tts_sample_rate
+        output = SpeakerOutput(rate, _device(args.output_device))
+        tts = ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id,
+                            settings.elevenlabs_model, output_format=f"pcm_{rate}")
+    else:
+        output, tts = NullOutput(), NullTTS()
+
+    stt = None
+    if voice_in:
+        from app.voice.stt import DeepgramSTT
+
+        stt = DeepgramSTT(settings.deepgram_api_key)
+
+    text_mode = args.mode == "text"
+    options = AssistantOptions(
+        stt_language=stt_language or "en",
+        stt_model=settings.local_stt_model or lang.stt_model or "nova-3",
+        followup_seconds=0 if text_mode else settings.local_followup_seconds,
+        barge_in=settings.local_barge_in,
+        continuous=args.mode == "always",
+        beeps=not (args.no_beep or text_mode),
+    )
+    printer = Printer(args.mode, settings.wake_word)
+    assistant = LocalAssistant(brain=brain, stt=stt, tts=tts, output=output, language=lang,
+                               options=options, on_status=printer)
+    assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
+
+    print(f"AI assistant ({lang.code}, mode: {args.mode}). Ctrl+C to quit.")
+    mic = None
+    try:
+        await assistant.start()
+        if text_mode:
+            await _text_loop(assistant)
+        else:
+            mic = await _voice_loop(assistant, args, settings)
+    finally:
+        await assistant.close()
+        if mic is not None:
+            mic.close()
+        output.close()
+    return 0
+
+
+async def _text_loop(assistant: LocalAssistant) -> None:
+    while True:
+        try:
+            line = await asyncio.to_thread(input, "> ")
+        except EOFError:
+            return
+        if line.strip().lower() in {"exit", "quit"}:
+            return
+        await assistant.handle_text(line)
+
+
+async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, settings: Settings):
+    from app.desktop.audio import MicInput
+
+    loop = asyncio.get_running_loop()
+    mic = MicInput(loop, _device(args.input_device))
+
+    detector = None
+    if args.mode == "wake":
+        from app.desktop.wakeword import OpenWakeWordDetector
+
+        print("Loading wake word model...")
+        detector = OpenWakeWordDetector(settings.wake_word, settings.wake_threshold)
+    elif args.mode == "push":
+        def keyboard() -> None:  # Enter = talk
+            while True:
+                try:
+                    input()
+                except EOFError:
+                    return
+                loop.call_soon_threadsafe(lambda: asyncio.ensure_future(assistant.on_wake()))
+
+        threading.Thread(target=keyboard, name="push-to-talk", daemon=True).start()
+
+    mic.start()
+    if args.mode == "always":
+        await assistant.on_wake()
+
+    while True:
+        frame = await mic.queue.get()
+        if detector is not None and assistant.state is not State.LISTENING:
+            if await asyncio.to_thread(detector.process, frame):
+                await assistant.on_wake()
+                continue
+        await assistant.on_audio(frame)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:  # Telugu/Hindi text on older Windows consoles must not crash the app
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+    if args.list_devices:
+        from app.desktop.audio import list_devices
+
+        print(list_devices())
+        return 0
+    try:
+        return asyncio.run(run(args, get_settings()))
+    except KeyboardInterrupt:
+        print("\nBye!")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

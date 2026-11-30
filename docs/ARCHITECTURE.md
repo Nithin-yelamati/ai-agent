@@ -76,6 +76,8 @@ language has no streaming STT configured (`stt_code=None` in `app/voice/language
 - [x] Inbound + outbound calls, realtime and simple modes, barge-in
 - [x] Outbound "ask and report back" by SMS or call
 - [x] Firestore call logs + transcripts, Twilio signature checks
+- [x] Laptop voice loop (`app/desktop/`): wake word, push-to-talk, follow-ups, interrupting, text mode
+- [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time
 - [ ] Test on real calls; tune `endpointing` / latency
 - [ ] Realtime Telugu: pick a streaming STT/TTS that handles Telugu well and add a provider
 - [ ] Call recording consent message + optional recording

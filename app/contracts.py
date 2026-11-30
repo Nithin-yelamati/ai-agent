@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Literal, Protocol, Union
 
 Role = Literal["user", "assistant"]
-Direction = Literal["inbound", "outbound"]
+Direction = Literal["inbound", "outbound", "local"]  # local = talking to the laptop
 
 
 @dataclass

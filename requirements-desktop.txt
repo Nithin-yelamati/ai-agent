@@ -1,0 +1,6 @@
+# Extra packages for the laptop assistant (python -m app.desktop).
+# Not needed on the server or in CI.
+-r requirements.txt
+sounddevice>=0.5     # mic + speakers (bundles PortAudio on Windows/macOS)
+numpy>=1.26
+openwakeword>=0.6    # offline wake word ("hey jarvis"); downloads its model on first run

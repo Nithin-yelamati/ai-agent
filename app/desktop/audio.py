@@ -1,0 +1,180 @@
+"""Microphone and speaker I/O via sounddevice (PortAudio; works on Windows, macOS, Linux).
+
+Imported lazily so the server and CI never need audio libraries.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import queue
+import threading
+
+from app.desktop.assistant import MIC_SAMPLE_RATE
+
+log = logging.getLogger(__name__)
+
+FRAME_SAMPLES = 1280  # 80 ms at 16 kHz: what openWakeWord expects, fine for Deepgram
+
+
+def list_devices() -> str:
+    import sounddevice as sd
+
+    return str(sd.query_devices())
+
+
+class MicInput:
+    """Pushes 80 ms frames of 16 kHz mono PCM into an asyncio.Queue."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, device: int | str | None = None) -> None:
+        import sounddevice as sd
+
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=200)  # ~16 s
+        self.dropped = 0
+        self._loop = loop
+        self._stream = sd.RawInputStream(
+            samplerate=MIC_SAMPLE_RATE, blocksize=FRAME_SAMPLES, channels=1, dtype="int16",
+            device=device, callback=self._callback,
+        )
+
+    def start(self) -> None:
+        self._stream.start()
+
+    def close(self) -> None:
+        try:
+            self._stream.stop()
+            self._stream.close()
+        except Exception:
+            log.debug("closing mic failed", exc_info=True)
+
+    def _callback(self, indata, frames, time_info, status) -> None:  # PortAudio thread
+        if status:
+            log.debug("mic status: %s", status)
+        self._loop.call_soon_threadsafe(self._put, bytes(indata))
+
+    def _put(self, frame: bytes) -> None:  # event-loop thread
+        if self.queue.full():  # never block the audio thread; drop the oldest frame
+            try:
+                self.queue.get_nowait()
+                self.dropped += 1
+            except asyncio.QueueEmpty:
+                pass
+        self.queue.put_nowait(frame)
+
+
+class SpeakerOutput:
+    """Plays 16-bit mono PCM from a background thread.
+
+    play() only queues audio and returns at once, so the next sentence can be
+    synthesised while this one plays. stop() cuts playback within ~50 ms.
+    """
+
+    def __init__(
+        self, sample_rate: int, device: int | str | None = None, *, stream=None, chunk_ms: int = 50
+    ) -> None:
+        if stream is None:
+            import sounddevice as sd
+
+            stream = sd.RawOutputStream(samplerate=sample_rate, channels=1, dtype="int16", device=device)
+            stream.start()
+        self.sample_rate = sample_rate
+        self._stream = stream
+        latency = getattr(stream, "latency", 0.0) or 0.0
+        if isinstance(latency, (tuple, list)):
+            latency = latency[-1]
+        self.tail_seconds = float(latency) + 0.15  # device buffer + room echo
+        self._chunk_bytes = max(2, int(sample_rate * chunk_ms / 1000) * 2)
+        self._queue: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._gen = 0
+        self._pending = 0
+        self._carry = b""  # half a sample left over from an odd-sized chunk
+        self._thread = threading.Thread(target=self._run, name="speaker", daemon=True)
+        self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        return self._pending > 0
+
+    def play(self, pcm: bytes) -> None:
+        data = self._carry + pcm
+        if len(data) % 2:
+            self._carry, data = data[-1:], data[:-1]
+        else:
+            self._carry = b""
+        if not data:
+            return
+        with self._lock:
+            self._pending += 1
+            gen = self._gen
+        self._queue.put((gen, data))
+
+    def stop(self) -> None:
+        with self._lock:
+            self._gen += 1
+            self._pending = 0
+            self._carry = b""
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+
+    async def drain(self) -> None:
+        while self._pending > 0:
+            await asyncio.sleep(0.02)
+
+    def close(self) -> None:
+        self.stop()
+        self._queue.put(None)
+        self._thread.join(timeout=1)
+        try:
+            self._stream.stop()
+            self._stream.close()
+        except Exception:
+            log.debug("closing speaker failed", exc_info=True)
+
+    def _run(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            gen, data = item
+            for i in range(0, len(data), self._chunk_bytes):
+                if gen != self._gen:
+                    break
+                try:
+                    self._stream.write(data[i : i + self._chunk_bytes])
+                except Exception:
+                    log.exception("speaker write failed")
+                    break
+            with self._lock:
+                if gen == self._gen and self._pending > 0:
+                    self._pending -= 1
+
+
+class NullOutput:
+    """No speaker (text mode without TTS keys)."""
+
+    tail_seconds = 0.0
+
+    def __init__(self, sample_rate: int = 24000) -> None:
+        self.sample_rate = sample_rate
+
+    def play(self, pcm: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class NullTTS:
+    async def stream(self, text: str, language: str):
+        return
+        yield b""  # pragma: no cover  (makes this an async generator)
