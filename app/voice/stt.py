@@ -1,4 +1,4 @@
-"""Streaming speech-to-text. Audio in: 8 kHz mu-law (exactly what Twilio sends)."""
+"""Streaming speech-to-text (Deepgram). Phone calls send 8 kHz mu-law; the laptop sends 16 kHz PCM."""
 
 from __future__ import annotations
 
@@ -34,7 +34,10 @@ class STTSession(Protocol):
 
 
 class STTProvider(Protocol):
-    async def open(self, language: str, model: str, on_event: OnEvent) -> STTSession: ...
+    async def open(
+        self, language: str, model: str, on_event: OnEvent,
+        *, encoding: str = "mulaw", sample_rate: int = 8000,
+    ) -> STTSession: ...
 
 
 class DeepgramSTT:
@@ -43,12 +46,16 @@ class DeepgramSTT:
     def __init__(self, api_key: str) -> None:
         self._key = api_key
 
-    async def open(self, language: str, model: str, on_event: OnEvent) -> DeepgramSession:
+    async def open(
+        self, language: str, model: str, on_event: OnEvent,
+        *, encoding: str = "mulaw", sample_rate: int = 8000,
+    ) -> DeepgramSession:
+        """'mulaw'/8000 for phone calls (Twilio); 'linear16'/16000 for a laptop mic."""
         from websockets.asyncio.client import connect
 
         query = urlencode({
-            "encoding": "mulaw",
-            "sample_rate": 8000,
+            "encoding": encoding,
+            "sample_rate": sample_rate,
             "channels": 1,
             "model": model,
             "language": language,
