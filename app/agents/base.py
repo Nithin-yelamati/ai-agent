@@ -1,0 +1,348 @@
+"""Shared building blocks for the three agents. See docs/AGENTS.md.
+
+    Coordinator (Hemanth) ──ask_laptop_agent──────────▶ Laptop agent (Jai Surya)
+                          ──ask_communication_agent───▶ Communication agent (Nithin)
+
+Every agent is a ToolLoopAgent: an LLM plus a list of tools. The LLM decides
+which tools to call; this module runs them (in parallel when the LLM asks for
+several at once), feeds the results back, and stops when the LLM answers.
+
+Nothing here depends on a specific LLM vendor. Gemini (or anything else) is
+plugged in through the small `LLM` protocol below.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import logging
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+log = logging.getLogger(__name__)
+
+# ---- LLM interface (implemented once, e.g. app/agents/gemini.py) -----------
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class LLMMessage:
+    role: str  # "user" | "assistant" | "tool"
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)  # assistant asking for tools
+    tool_call_id: str | None = None  # tool result: which call it answers
+    name: str | None = None  # tool result: tool name
+
+
+@dataclass
+class LLMResponse:
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class LLM(Protocol):
+    async def generate(
+        self, *, system: str, messages: list[LLMMessage], tools: list[dict]
+    ) -> LLMResponse:
+        """`tools` are JSON-schema function declarations: {"name", "description", "parameters"}."""
+        ...
+
+
+# ---- Tools ------------------------------------------------------------------
+
+ToolHandler = Callable[..., Awaitable[Any] | Any]
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str  # the LLM reads this to decide when to use the tool: be specific
+    parameters: dict  # JSON schema: {"type": "object", "properties": {...}, "required": [...]}
+    handler: ToolHandler
+    confirm: str | None = None  # if set, ask the user first, e.g. "Call {to} and ask: {task}?"
+    timeout: float = 30.0
+
+    def declaration(self) -> dict:
+        return {"name": self.name, "description": self.description, "parameters": self.parameters}
+
+
+def params(required: list[str] | None = None, **properties: dict) -> dict:
+    """Shorthand for a JSON-schema object: params(["to"], to={"type": "string", ...})."""
+    return {"type": "object", "properties": properties, "required": required or []}
+
+
+# ---- Agent interface ------------------------------------------------------------
+
+
+@dataclass
+class Task:
+    instruction: str  # plain-language job, e.g. "open VS Code"
+    context: dict = field(default_factory=dict)  # language, user_id, anything useful
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+
+@dataclass
+class Confirmation:
+    id: str
+    question: str  # what to ask the user, e.g. "Call +9198... and ask: are you free at 6?"
+    agent: str = ""
+
+
+@dataclass
+class AgentResult:
+    ok: bool
+    summary: str  # one or two short spoken-style sentences for the coordinator
+    data: dict = field(default_factory=dict)  # structured results (tool outputs)
+    needs_confirmation: Confirmation | None = None
+    error: str | None = None
+
+    def for_llm(self) -> dict:
+        out: dict[str, Any] = {"ok": self.ok, "summary": self.summary}
+        if self.data:
+            out["data"] = self.data
+        if self.needs_confirmation:
+            out["needs_confirmation"] = {
+                "confirmation_id": self.needs_confirmation.id,
+                "question": self.needs_confirmation.question,
+            }
+        if self.error:
+            out["error"] = self.error
+        return out
+
+
+class Agent(Protocol):
+    name: str  # short id: "laptop", "communication"
+    description: str  # what it can do; the coordinator reads this to decide where to send work
+
+    async def run(self, task: Task) -> AgentResult: ...
+    async def confirm(self, confirmation_id: str, approved: bool) -> AgentResult: ...
+
+
+# ---- Usage tracking (one API key, so track cost per agent ourselves) -----------
+
+
+@dataclass
+class UsageTracker:
+    calls: dict[str, int] = field(default_factory=dict)
+    input_tokens: dict[str, int] = field(default_factory=dict)
+    output_tokens: dict[str, int] = field(default_factory=dict)
+
+    def record(self, agent: str, response: LLMResponse) -> None:
+        self.calls[agent] = self.calls.get(agent, 0) + 1
+        self.input_tokens[agent] = self.input_tokens.get(agent, 0) + response.input_tokens
+        self.output_tokens[agent] = self.output_tokens.get(agent, 0) + response.output_tokens
+        log.info("llm call agent=%s model=%s in=%d out=%d", agent, response.model,
+                 response.input_tokens, response.output_tokens)
+
+    def summary(self) -> dict[str, dict[str, int]]:
+        return {
+            a: {"calls": n, "input_tokens": self.input_tokens.get(a, 0),
+                "output_tokens": self.output_tokens.get(a, 0)}
+            for a, n in self.calls.items()
+        }
+
+
+# ---- The tool loop every agent uses --------------------------------------------
+
+
+@dataclass
+class _Pending:
+    messages: list[LLMMessage]
+    calls: list[ToolCall]
+    steps_left: int
+    created: float = field(default_factory=time.monotonic)
+
+
+class ToolLoopAgent:
+    """LLM + tools. Subclass it, or construct it with a list of tools."""
+
+    max_steps = 6  # LLM round-trips per task; stops runaway loops
+    confirm_ttl = 300.0  # seconds a pending confirmation stays valid
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        description: str,
+        instructions: str,
+        tools: list[Tool],
+        llm: LLM,
+        usage: UsageTracker | None = None,
+    ) -> None:
+        self.name = name
+        self.description = description
+        self.instructions = instructions
+        self.llm = llm
+        self.usage = usage or UsageTracker()
+        self.tools = {t.name: t for t in tools}
+        self._pending: dict[str, _Pending] = {}
+
+    # public -----------------------------------------------------------------
+
+    async def run(self, task: Task) -> AgentResult:
+        prompt = task.instruction
+        if task.context:
+            prompt += "\n\nContext: " + json.dumps(task.context, ensure_ascii=False, default=str)
+        return await self._loop([LLMMessage(role="user", content=prompt)], self.max_steps)
+
+    async def confirm(self, confirmation_id: str, approved: bool) -> AgentResult:
+        self._purge()
+        pending = self._pending.pop(confirmation_id, None)
+        if pending is None:
+            return AgentResult(ok=False, summary="That request expired. Please ask again.",
+                               error="unknown_or_expired_confirmation")
+        if not approved:
+            return AgentResult(ok=True, summary="Okay, I won't do that.", data={"cancelled": True})
+        messages = pending.messages
+        done = await self._run_tools(pending.calls, messages)
+        return await self._loop(messages, pending.steps_left, {c.name: r for c, r in done})
+
+    # loop -------------------------------------------------------------------
+
+    async def _loop(
+        self, messages: list[LLMMessage], steps_left: int, data: dict[str, Any] | None = None
+    ) -> AgentResult:
+        declarations = [t.declaration() for t in self.tools.values()]
+        data = dict(data or {})
+        while steps_left > 0:
+            steps_left -= 1
+            try:
+                response = await self.llm.generate(system=self.instructions, messages=messages,
+                                                   tools=declarations)
+            except Exception as exc:
+                log.exception("%s: LLM call failed", self.name)
+                return AgentResult(ok=False, summary="Sorry, I couldn't reach the AI service.",
+                                   error=f"llm_error: {exc}")
+            self.usage.record(self.name, response)
+            if not response.tool_calls:
+                return AgentResult(ok=True, summary=response.text.strip(), data=data)
+
+            messages.append(LLMMessage(role="assistant", content=response.text,
+                                       tool_calls=response.tool_calls))
+            risky = [c for c in response.tool_calls if c.name in self.tools and self.tools[c.name].confirm]
+            if risky:
+                return self._ask_first(messages, response.tool_calls, risky, steps_left)
+            for call, result in await self._run_tools(response.tool_calls, messages):
+                data[call.name] = result
+        return AgentResult(ok=False, summary="Sorry, that took too many steps. Try asking more simply.",
+                           data=data, error="max_steps")
+
+    def _ask_first(self, messages, calls, risky, steps_left) -> AgentResult:
+        self._purge()
+        cid = uuid.uuid4().hex[:10]
+        self._pending[cid] = _Pending(messages=messages, calls=calls, steps_left=steps_left)
+        questions = [_format(self.tools[c.name].confirm, c.args) for c in risky]
+        question = " Also, ".join(questions)
+        return AgentResult(ok=True, summary=question,
+                           needs_confirmation=Confirmation(id=cid, question=question, agent=self.name))
+
+    async def _run_tools(self, calls: list[ToolCall], messages: list[LLMMessage]):
+        results = await asyncio.gather(*(self._execute(c) for c in calls))  # in parallel
+        for call, result in zip(calls, results, strict=True):
+            messages.append(LLMMessage(role="tool", name=call.name, tool_call_id=call.id,
+                                       content=json.dumps(result, ensure_ascii=False, default=str)))
+        return list(zip(calls, results, strict=True))
+
+    async def _execute(self, call: ToolCall) -> dict:
+        tool = self.tools.get(call.name)
+        if tool is None:
+            return {"error": f"unknown tool {call.name!r}; available: {sorted(self.tools)}"}
+        args, problem = _check_args(tool, call.args or {})
+        if problem:
+            return {"error": problem}
+        started = time.monotonic()
+        try:
+            out = tool.handler(**args)
+            if inspect.isawaitable(out):
+                out = await asyncio.wait_for(out, timeout=tool.timeout)
+        except TimeoutError:
+            return {"error": f"{call.name} timed out after {tool.timeout:.0f}s"}
+        except Exception as exc:
+            log.exception("%s: tool %s failed", self.name, call.name)
+            return {"error": f"{call.name} failed: {exc}"}
+        finally:
+            log.info("tool agent=%s tool=%s took=%.2fs", self.name, call.name, time.monotonic() - started)
+        return out if isinstance(out, dict) else {"result": out}
+
+    def _purge(self) -> None:
+        now = time.monotonic()
+        for cid in [k for k, p in self._pending.items() if now - p.created > self.confirm_ttl]:
+            del self._pending[cid]
+
+
+def _check_args(tool: Tool, args: dict) -> tuple[dict, str | None]:
+    props = tool.parameters.get("properties", {})
+    missing = [r for r in tool.parameters.get("required", []) if r not in args]
+    if missing:
+        return {}, f"missing required argument(s) for {tool.name}: {missing}"
+    return {k: v for k, v in args.items() if k in props}, None  # drop invented arguments
+
+
+def _format(template: str, args: dict) -> str:
+    class Safe(dict):
+        def __missing__(self, key: str) -> str:
+            return "?"
+
+    return template.format_map(Safe(args))
+
+
+# ---- Delegation: the coordinator calls other agents as tools ---------------------
+
+
+class AgentRegistry:
+    def __init__(self) -> None:
+        self.agents: dict[str, Agent] = {}
+        self._confirm_owner: dict[str, str] = {}  # confirmation id -> agent name
+
+    def register(self, agent: Agent) -> None:
+        self.agents[agent.name] = agent
+
+    def delegation_tools(self) -> list[Tool]:
+        """Tools for the coordinator: ask_<agent>_agent for each agent, plus confirm_action."""
+        tools = [self._ask_tool(agent) for agent in self.agents.values()]
+        tools.append(Tool(
+            name="confirm_action",
+            description="After the user answers a confirmation question from another agent, "
+                        "pass their answer here. approved=true only if the user clearly said yes.",
+            parameters=params(["confirmation_id", "approved"],
+                              confirmation_id={"type": "string"}, approved={"type": "boolean"}),
+            handler=self._confirm,
+        ))
+        return tools
+
+    def _ask_tool(self, agent: Agent) -> Tool:
+        async def handler(instruction: str) -> dict:
+            result = await agent.run(Task(instruction=instruction))
+            if result.needs_confirmation:
+                self._confirm_owner[result.needs_confirmation.id] = agent.name
+            return result.for_llm()
+
+        return Tool(
+            name=f"ask_{agent.name}_agent",
+            description=f"{agent.description} Give a complete, self-contained instruction.",
+            parameters=params(["instruction"], instruction={"type": "string"}),
+            handler=handler,
+            timeout=90.0,
+        )
+
+    async def _confirm(self, confirmation_id: str, approved: bool) -> dict:
+        owner = self._confirm_owner.pop(confirmation_id, None)
+        if owner is None:
+            return {"ok": False, "error": "unknown confirmation_id"}
+        result = await self.agents[owner].confirm(confirmation_id, approved)
+        if result.needs_confirmation:
+            self._confirm_owner[result.needs_confirmation.id] = owner
+        return result.for_llm()

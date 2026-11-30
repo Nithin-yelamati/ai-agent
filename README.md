@@ -20,7 +20,8 @@ Built by Nithin, Hemanth and Jai Surya.
           └──── Firebase (Firestore + Auth) ──┘
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the shared contracts.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the shared contracts, and
+[docs/AGENTS.md](docs/AGENTS.md) for the multi-agent brain (Coordinator + Laptop + Communication agents).
 
 ## Features (roadmap)
 
@@ -177,6 +178,7 @@ app/
   db/               Firebase init + call storage
   voice/            Nithin: Twilio calls, realtime + simple voice, outbound calls
   desktop/          Nithin: laptop assistant (mic, speakers, wake word)
+  agents/           multi-agent brain: shared framework + one file per agent (docs/AGENTS.md)
   brain/            Hemanth: LLM + memory (stub.py is a placeholder)
   tools/            Jai Surya: calendar, Gmail, reminders, WhatsApp, ...
 frontend/           Jai Surya: app UI
