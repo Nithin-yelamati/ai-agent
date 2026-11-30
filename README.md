@@ -98,13 +98,22 @@ Check a call: `GET /calls/{call_id}` (same API key header).
 
 > On a Twilio trial account you can only call numbers you have verified in the console.
 
-## Firebase setup (once, by one person)
+## Firebase
 
-1. [console.firebase.google.com](https://console.firebase.google.com) → create project → add all 3 of us as members.
-2. Build → Firestore Database → create (region `asia-south1`, Mumbai).
-3. Project settings → Service accounts → *Generate new private key* → save as
-   `firebase-service-account.json` in the repo root (**gitignored, share privately, never commit**).
-4. In `.env`: `USE_FIRESTORE=true`, `FIREBASE_PROJECT_ID=...`.
+Already set up: project **agent** (`gen-lang-client-0022262906`), Firestore `(default)` in
+`asia-south1` (Mumbai), production rules (no client access; the backend uses the Admin SDK).
+Nithin is Owner; Hemanth and Jai Surya are Editors.
+[Open console](https://console.firebase.google.com/project/gen-lang-client-0022262906/overview)
+
+Connect from your laptop (no key files to share):
+
+1. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install).
+2. `gcloud auth application-default login` (sign in with the Gmail that was invited).
+3. `gcloud auth application-default set-quota-project gen-lang-client-0022262906`
+4. `.env` from `.env.example` already has `USE_FIRESTORE=true` and the project ID.
+
+For a deployed server, use a service-account key in `FIREBASE_CREDENTIALS` instead
+(**never commit it**, it's gitignored).
 
 Shared helper for every track: `from app.db.firebase import get_firestore`.
 
