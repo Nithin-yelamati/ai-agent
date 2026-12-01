@@ -165,10 +165,11 @@ class CoordinatorBrain:
             # Built on first use: the voice container itself creates this brain, so asking for
             # the container here (instead of in from_settings) avoids a loop.
             from app.agents.communication import CommunicationAgent
+            from app.agents.laptop import LaptopAgent
             from app.voice.container import get_container
 
-            # Jai Surya: register the Laptop agent here once app/agents/laptop.py exists.
-            return [CommunicationAgent(get_container(), specialist, usage)]
+            return [CommunicationAgent(get_container(), specialist, usage),
+                    LaptopAgent(specialist, usage, owner=settings.owner_name)]
 
         if settings.use_firestore:
             from app.db.firebase import get_firestore

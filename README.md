@@ -26,11 +26,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the share
 ## Features (roadmap)
 
 **Laptop control** (Tools – Jai Surya)
-- [ ] Open, close and switch apps ("open VS Code", "close Chrome")
-- [ ] System controls: volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown
-- [ ] Files: find, open, move ("find my resume PDF")
+- [x] Open, close and switch apps ("open VS Code", "close Chrome")
+- [ ] System controls: volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown (all but Wi-Fi / Bluetooth done)
+- [x] Files: find, open, move ("find my resume PDF")
 - [ ] Screen reading: "what's on my screen?", "read this error and fix it"
-- [ ] Typing / dictation into any app
+- [x] Typing / dictation into any app (any language)
 - [ ] Browser tasks: search, play on YouTube, fill forms
 
 **Daily assistant** (Tools – Jai Surya)
@@ -180,7 +180,7 @@ app/
   desktop/          Nithin: laptop assistant (mic, speakers, wake word)
   agents/           multi-agent brain: shared framework + one file per agent (docs/AGENTS.md)
   brain/            Hemanth: LLM + memory (stub.py is a placeholder)
-  tools/            Jai Surya: calendar, Gmail, reminders, WhatsApp, ...
+  tools/            Jai Surya: apps, system, files, screen, keyboard (laptop agent); calendar, Gmail, ... next
 frontend/           Jai Surya: app UI
 tests/
 ```

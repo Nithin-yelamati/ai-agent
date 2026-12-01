@@ -4,3 +4,4 @@
 sounddevice>=0.5     # mic + speakers (bundles PortAudio on Windows/macOS)
 numpy>=1.26
 openwakeword>=0.6    # offline wake word ("hey jarvis"); downloads its model on first run
+Pillow>=10.0         # screenshots (app/tools/screen.py)
