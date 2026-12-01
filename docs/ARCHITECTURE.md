@@ -121,8 +121,8 @@ Check your tools any time with `pytest tests/test_tools_contract.py`, or in code
 |---|---|---|
 | `calls/{call_id}` + `turns/` | Voice | call record, transcript, result |
 | `call_finalize_locks/{call_id}` | Voice | makes call finalisation run once |
-| `users/{uid}` | Brain | profile, preferences, language |
-| `memories/{id}` | Brain | long-term facts + `embedding` (Firestore vector search) |
+| `users/{uid}/contacts/{id}` | Brain | owner's contacts: name, phone (+country code), relation, aliases (`app/brain/memory.py`) |
+| `users/{uid}/memories/{id}` | Brain | facts the owner asked it to remember (keyword recall; vector search later) |
 | `reminders/{id}` | Tools | scheduled tasks, e.g. daily reminder calls |
 | `settings/owner_status` | Voice | busy / available switch (`PUT /owner/status`) |
 

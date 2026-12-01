@@ -30,9 +30,11 @@ from app.agents.base import (
     AgentRegistry,
     AgentResult,
     LLMMessage,
+    Tool,
     ToolLoopAgent,
     UsageTracker,
 )
+from app.brain.memory import DEFAULT_USER, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.config import Settings
 from app.contracts import HANGUP, BrainOutput, CallContext, CallResult, Turn
 from app.voice.languages import get_language
@@ -46,6 +48,7 @@ COORDINATOR_INSTRUCTIONS = """You are {owner}'s personal voice assistant, an AI.
 
 How to reply:
 - One or two short sentences. No lists, no markdown, no emojis.
+- Never mention agents, tools or confirmation ids: speak as one assistant ("Should I call Amma...?").
 - Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
   If {owner} mixes Telugu or Hindi with English, reply the same way.
 
@@ -58,7 +61,15 @@ How to work:
 - If an agent returns needs_confirmation, ask {owner} that question in your own words and stop.
 - If Context has pending_confirmation and {owner} answers it (yes / no / cancel), call confirm_action
   with that confirmation_id. approved=true only for a clear yes.
-- If you can't do something, say so plainly. Never claim something was done unless a tool said so."""
+- If you can't do something, say so plainly. Never claim something was done unless a tool said so.
+
+Memory:
+- Context.known_contacts has the contacts {owner} just mentioned, with their numbers: use them
+  ("call Amma" -> pass Amma's number to the agent). Otherwise use find_contact.
+- If a contact isn't saved, ask {owner} for the number, then offer to save it.
+- When {owner} gives you a lasting fact or preference, or says "remember ...", save it with remember.
+  Context.remembered_facts may already answer a question; otherwise use recall.
+- Delete contacts or facts only when {owner} clearly asks."""
 
 TASK_CALL_INSTRUCTIONS = """You are an AI assistant on a phone call, calling on behalf of {owner}.
 You already introduced yourself and asked: "{task}"
@@ -97,12 +108,12 @@ class Coordinator(ToolLoopAgent):
     max_steps = 4  # delegate (+ maybe confirm) + answer; keeps voice latency low
 
     def __init__(self, *, owner: str, registry: AgentRegistry, llm: LLM,
-                 usage: UsageTracker | None = None) -> None:
+                 usage: UsageTracker | None = None, extra_tools: list[Tool] | None = None) -> None:
         super().__init__(
             name="coordinator",
             description="Talks to the owner and delegates to the specialist agents.",
             instructions=COORDINATOR_INSTRUCTIONS.format(owner=owner),
-            tools=registry.delegation_tools(),
+            tools=registry.delegation_tools() + list(extra_tools or []),
             llm=llm,
             usage=usage,
         )
@@ -129,10 +140,14 @@ class CoordinatorBrain:
         call_llm: LLM | None = None,
         usage: UsageTracker | None = None,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+        memory: Memory | None = None,
+        user_id: str = DEFAULT_USER,  # one owner until Firebase Auth exists
     ) -> None:
         self.llm = llm
         self.call_llm = call_llm or llm  # outbound task calls: cheap model, no tools
         self.owner = owner_name
+        self.memory = memory or Memory(InMemoryStore())
+        self.user_id = user_id
         self.usage = usage or UsageTracker()
         self.clock = clock
         self._agents = agents
@@ -155,8 +170,15 @@ class CoordinatorBrain:
             # Jai Surya: register the Laptop agent here once app/agents/laptop.py exists.
             return [CommunicationAgent(get_container(), specialist, usage)]
 
+        if settings.use_firestore:
+            from app.db.firebase import get_firestore
+
+            store = FirestoreMemoryStore(get_firestore(settings))
+        else:
+            log.warning("USE_FIRESTORE is off: contacts and memories are lost on restart")
+            store = InMemoryStore()
         return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
-                   agents=agents, owner_name=settings.owner_name, usage=usage)
+                   agents=agents, owner_name=settings.owner_name, usage=usage, memory=Memory(store))
 
     @property
     def coordinator(self) -> Coordinator:
@@ -165,7 +187,8 @@ class CoordinatorBrain:
             for agent in self._agents() if callable(self._agents) else self._agents:
                 registry.register(agent)
             self._coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
-                                            usage=self.usage)
+                                            usage=self.usage,
+                                            extra_tools=memory_tools(self.memory, self.user_id))
         return self._coordinator
 
     # ---- Brain contract ------------------------------------------------------
@@ -209,6 +232,10 @@ class CoordinatorBrain:
             "now": self.clock().strftime("%A %d %B %Y, %I:%M %p"),
             "channel": "laptop" if ctx.direction == "local" else "phone call",
         }
+        try:
+            context.update(await self.memory.context_for(self.user_id, user_text))
+        except Exception:  # memory is a bonus: never fail the reply because of it
+            log.exception("memory lookup failed")
         pending = self._get_pending(ctx.call_id)
         if pending:
             context["pending_confirmation"] = pending
