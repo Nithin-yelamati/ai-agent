@@ -28,6 +28,11 @@ class Language:
     message_greeting: str
     message_ask_more: str
     message_thanks: str
+    # owner calling from their own number must say their PIN first ({owner} is filled in)
+    pin_prompt: str
+    pin_wrong: str
+    pin_ok: str
+    pin_locked: str
 
 
 LANGUAGES: dict[str, Language] = {
@@ -46,6 +51,10 @@ LANGUAGES: dict[str, Language] = {
                          "Please tell me your name and your message.",
         message_ask_more="Thanks. And what's your message for {owner}?",
         message_thanks="Thank you, I'll pass this on to {owner}. Bye!",
+        pin_prompt="Hi {owner}. Please say your PIN, or type it on the keypad.",
+        pin_wrong="That's not right. Please try again.",
+        pin_ok="Thanks, you're verified. How can I help?",
+        pin_locked="Sorry, I can't verify you. Goodbye.",
     ),
     "hi-IN": Language(
         code="hi-IN",
@@ -62,6 +71,10 @@ LANGUAGES: dict[str, Language] = {
                          "कृपया अपना नाम और संदेश बताइए।",
         message_ask_more="धन्यवाद। {owner} के लिए आपका संदेश क्या है?",
         message_thanks="धन्यवाद, मैं यह संदेश {owner} तक पहुँचा दूँगा। नमस्ते।",
+        pin_prompt="नमस्ते {owner}। कृपया अपना पिन बोलिए या कीपैड पर दबाइए।",
+        pin_wrong="यह सही नहीं है। कृपया फिर से कोशिश करें।",
+        pin_ok="धन्यवाद, आपकी पहचान हो गई। मैं क्या मदद करूँ?",
+        pin_locked="माफ़ कीजिए, मैं आपकी पहचान नहीं कर पाया। नमस्ते।",
     ),
     "te-IN": Language(
         code="te-IN",
@@ -78,6 +91,10 @@ LANGUAGES: dict[str, Language] = {
                          "దయచేసి మీ పేరు, మీ సందేశం చెప్పండి.",
         message_ask_more="ధన్యవాదాలు. {owner} కి మీ సందేశం ఏమిటి?",
         message_thanks="ధన్యవాదాలు, మీ సందేశాన్ని {owner} కి తెలియజేస్తాను. ఉంటాను.",
+        pin_prompt="నమస్కారం {owner}. దయచేసి మీ పిన్ చెప్పండి, లేదా కీప్యాడ్‌లో నొక్కండి.",
+        pin_wrong="అది సరైనది కాదు. దయచేసి మళ్ళీ ప్రయత్నించండి.",
+        pin_ok="ధన్యవాదాలు, మీరు ధృవీకరించబడ్డారు. నేను ఎలా సహాయం చేయగలను?",
+        pin_locked="క్షమించండి, మిమ్మల్ని ధృవీకరించలేకపోయాను. ఉంటాను.",
     ),
 }
 

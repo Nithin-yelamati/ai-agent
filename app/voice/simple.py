@@ -14,6 +14,7 @@ from app.contracts import HANGUP, Brain, BrainOutput, Turn
 from app.db.call_store import CallStore
 from app.voice.calls import context_from_record
 from app.voice.languages import get_language
+from app.voice.messages import PIN_PLACEHOLDER
 from app.voice.twiml import gather_twiml, say_hangup_twiml
 
 MAX_SILENT_PROMPTS = 2
@@ -43,13 +44,15 @@ class SimpleFlow:
             f"{base}/voice/simple/turn?cid={call_id}&silent={silent + 1}",
         )
 
-    def _reply(self, call_id: str, language: str, text: str, hangup: bool, silent: int = 0) -> str:
+    def _reply(self, call_id: str, language: str, text: str, hangup: bool, silent: int = 0,
+               keypad: bool = False) -> str:
         lang = get_language(language)
         if hangup:
             return say_hangup_twiml(text, voice=lang.twilio_voice, language=lang.code)
         action, no_input = self._urls(call_id, silent)
         return gather_twiml(
-            text, voice=lang.twilio_voice, language=lang.code, action_url=action, no_input_url=no_input
+            text, voice=lang.twilio_voice, language=lang.code, action_url=action, no_input_url=no_input,
+            keypad=keypad,
         )
 
     async def start(self, call_id: str) -> str:
@@ -63,7 +66,7 @@ class SimpleFlow:
         except Exception:
             text, hangup = get_language(rec.language).error, True
         await self.store.add_turn(call_id, Turn(role="assistant", text=text))
-        return self._reply(call_id, rec.language, text, hangup)
+        return self._reply(call_id, rec.language, text, hangup, keypad=rec.purpose == "verify")
 
     async def turn(self, call_id: str, speech: str | None, silent: int = 0) -> str:
         rec = await self.store.get_call(call_id)
@@ -75,16 +78,19 @@ class SimpleFlow:
         if not speech:
             if silent > MAX_SILENT_PROMPTS:
                 return self._reply(call_id, rec.language, lang.goodbye, hangup=True)
-            return self._reply(call_id, rec.language, lang.no_input, hangup=False, silent=silent)
+            return self._reply(call_id, rec.language, lang.no_input, hangup=False, silent=silent,
+                               keypad=rec.purpose == "verify")
 
         history = await self.store.get_turns(call_id)
-        await self.store.add_turn(call_id, Turn(role="user", text=speech))
+        secret = rec.purpose == "verify"  # never store the PIN in the transcript
+        await self.store.add_turn(call_id, Turn(role="user", text=PIN_PLACEHOLDER if secret else speech))
+        ctx = context_from_record(rec)
         try:
-            text, hangup = await collect(
-                self.brain.respond(context_from_record(rec), history, speech)
-            )
+            text, hangup = await collect(self.brain.respond(ctx, history, speech))
         except Exception:
             text, hangup = lang.error, True
         if text:
             await self.store.add_turn(call_id, Turn(role="assistant", text=text))
-        return self._reply(call_id, rec.language, text or lang.no_input, hangup)
+        # ctx.purpose changes from "verify" to "assistant" once the PIN is right
+        return self._reply(call_id, rec.language, text or lang.no_input, hangup,
+                           keypad=ctx.purpose == "verify")
