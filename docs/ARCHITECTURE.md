@@ -113,7 +113,7 @@ class LaptopAgent(ToolLoopAgent):
 | Tests for the plain functions (mock the OS calls); the agent itself is tested with a scripted fake LLM like `tests/test_agents.py` | review |
 
 Check your tools any time with `pytest tests/test_tools_contract.py`, or in code:
-`from app.tools.contract import check_tools; print(check_tools(get_tools()))`.
+`from app.agents.tool_contract import check_tools; print(check_tools(get_tools()))`.
 
 ## Firestore collections
 

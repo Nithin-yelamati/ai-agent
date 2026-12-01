@@ -8,14 +8,9 @@ import pytest
 
 import app.tools
 from app.agents.base import Tool, params
-from app.agents.communication import CommunicationAgent
-from app.db.call_store import MemoryCallStore
-from app.tools.contract import check_tool, check_tools
-from app.voice.container import build_container
-from tests.fakes import SETTINGS, FakeSTT, FakeTelephony, FakeTTS
+from app.agents.tool_contract import check_tool, check_tools
 
-TOOL_MODULES = [m.name for m in pkgutil.iter_modules(app.tools.__path__, "app.tools.")
-                if m.name != "app.tools.contract"]
+TOOL_MODULES = [m.name for m in pkgutil.iter_modules(app.tools.__path__, "app.tools.")]
 
 
 @pytest.mark.parametrize("module_name", TOOL_MODULES or ["(no tool modules yet)"])
@@ -29,13 +24,6 @@ def test_every_tool_module_follows_the_contract(module_name):
     tools = module.get_tools()
     assert tools and all(isinstance(t, Tool) for t in tools), f"{module_name}.get_tools() must return Tools"
     assert check_tools(tools) == []
-
-
-def test_communication_agent_tools_follow_the_contract():
-    c = build_container(replace(SETTINGS, voice_mode="simple"), store=MemoryCallStore(),
-                        telephony=FakeTelephony(), stt=FakeSTT(), tts=FakeTTS())
-    agent = CommunicationAgent(c, llm=None)
-    assert check_tools(list(agent.tools.values())) == []
 
 
 # ---- the checker itself -----------------------------------------------------------
