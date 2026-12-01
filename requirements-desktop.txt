@@ -7,3 +7,4 @@ openwakeword>=0.6    # offline wake word ("hey jarvis"); downloads its model on 
 Pillow>=10.0         # screenshots (app/tools/screen.py)
 google-api-python-client>=2.100   # Google Calendar + Gmail (app/tools/google.py)
 google-auth-oauthlib>=1.2          # one-time Google login: python -m app.tools.google
+playwright>=1.45     # fill in web forms (app/tools/forms.py); uses your installed Chrome

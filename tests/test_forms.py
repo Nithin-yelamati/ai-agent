@@ -1,0 +1,187 @@
+"""Web forms (Jai Surya). Logic tests use a fake browser; one end-to-end test drives a real
+headless Chrome and is skipped where Playwright or Chrome isn't installed (e.g. CI)."""
+
+import asyncio
+
+import pytest
+
+from app.agents.base import Task
+from app.agents.laptop import LaptopAgent
+from app.tools import forms
+from tests.test_agents import ScriptedLLM, call
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+
+
+FIELDS = [
+    {"id": "f0", "kind": "text", "label": "Full name", "required": True, "value": "", "name": "name"},
+    {"id": "f1", "kind": "email", "label": "Email address", "required": True, "value": "", "name": "email"},
+    {"id": "f2", "kind": "password", "label": "Choose a password", "required": True, "value": "", "name": "pw"},
+    {"id": "f3", "kind": "radio", "label": "Size", "value": "", "name": "size",
+     "options": [{"id": "f3", "text": "Small"}, {"id": "f4", "text": "Medium"}, {"id": "f5", "text": "Extra large"}]},
+    {"id": "f6", "kind": "text", "label": "Enter OTP", "required": False, "value": "", "name": "code"},
+    {"id": "f7", "kind": "text", "label": "Card number", "required": False, "value": "", "name": "cc",
+     "autocomplete": "cc-number"},
+]
+
+
+class FakeBrowser:
+    def __init__(self):
+        self.fields = [dict(f) for f in FIELDS]
+        self.filled = {}
+        self.submitted = False
+        self._lock = asyncio.Lock()
+
+    async def scan(self):
+        for f in self.fields:
+            if f["id"] in self.filled:
+                f["value"] = self.filled[f["id"]]
+        return {"title": "Sign up", "url": "https://example.com/signup", "fields": self.fields}
+
+    async def fill(self, field, value):
+        if field["kind"] == "radio":
+            option = forms.pick_option(field["options"], value)
+            if option is None:
+                return "no option"
+            value = option["text"]
+        self.filled[field["id"]] = value
+        return None
+
+    async def open(self, url):
+        self.opened = url
+
+    async def submit(self):
+        self.submitted = True
+        return {"clicked": "Sign up", "page_changed": True}
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    fake = FakeBrowser()
+    monkeypatch.setattr(forms, "BROWSER", fake)
+    return fake
+
+
+# ---- pure helpers -------------------------------------------------------------------------
+
+
+def test_secret_fields_are_recognised():
+    secret = {f["label"] for f in FIELDS if forms.is_secret(f)}
+    assert secret == {"Choose a password", "Enter OTP", "Card number"}
+    assert forms.is_secret({"kind": "text", "label": "UPI PIN"})
+    assert not forms.is_secret({"kind": "text", "label": "Pincode"})  # an address field, not a PIN
+    assert not forms.is_secret({"kind": "text", "label": "Spinning class"})
+
+
+def test_pick_option_and_find_field():
+    options = FIELDS[3]["options"]
+    assert forms.pick_option(options, "medium")["text"] == "Medium"
+    assert forms.pick_option(options, "extra")["text"] == "Extra large"
+    assert forms.pick_option(options, "XL size") is None
+    assert forms.find_field(FIELDS, "f1")["label"] == "Email address"
+    assert forms.find_field(FIELDS, "email")["id"] == "f1"
+    assert forms.find_field(FIELDS, "nothing like it") is None
+
+
+def test_for_llm_trims_and_flags():
+    out = forms.for_llm({"title": "T", "url": "u", "fields": FIELDS})
+    pw = next(f for f in out["fields"] if f["id"] == "f2")
+    assert pw == {"id": "f2", "label": "Choose a password", "type": "password", "required": True, "secret": True}
+    assert next(f for f in out["fields"] if f["id"] == "f3")["options"] == ["Small", "Medium", "Extra large"]
+    assert forms.for_llm({"title": "T", "url": "u", "fields": []})["note"].startswith("No form fields")
+
+
+# ---- tools -----------------------------------------------------------------------------------
+
+
+def test_fill_skips_secrets_and_reports_what_is_left(browser):
+    out = run(forms.fill_form([
+        {"field": "Full name", "value": "Jai Surya"},
+        {"field": "f2", "value": "hunter2"},
+        {"field": "Size", "value": "medium"},
+        {"field": "Shoe size", "value": "9"},
+    ]))
+    assert out["filled"] == ["Full name", "Size"]
+    assert "hunter2" not in browser.filled.values()
+    assert {"field": "Choose a password", "error": "secret field: the owner must type it"} in out["problems"]
+    assert any(p["field"] == "Shoe size" for p in out["problems"])
+    assert out["still_required"] == ["Email address"]  # the password is the owner's job, not "missing"
+    assert out["owner_must_type"] == ["Choose a password", "Enter OTP", "Card number"]
+
+
+def test_open_rejects_non_web_addresses(browser):
+    assert "isn't a web address" in run(forms.open_form_page("file:///C:/Users"))["error"]
+    out = run(forms.open_form_page("example.com/signup"))
+    assert browser.opened == "https://example.com/signup" and out["title"] == "Sign up"
+
+
+def test_my_details_never_store_secrets_or_ids():
+    assert run(forms.save_my_details("Email", "jai@example.com")) == {"saved": "email"}
+    assert run(forms.save_my_details("home address", "Hyderabad")) == {"saved": "home_address"}
+    for name in ("password", "card number", "Aadhaar number", "PAN", "passport no", "UPI PIN"):
+        assert "don't save" in run(forms.save_my_details(name, "x"))["error"]
+    assert run(forms.get_my_details())["details"] == {"email": "jai@example.com", "home_address": "Hyderabad"}
+    assert run(forms.forget_my_detail("Home Address")) == {"forgot": "home_address"}
+    assert "Nothing saved" in run(forms.forget_my_detail("home address"))["error"]
+
+
+def test_agent_submits_only_after_yes(browser):
+    llm = ScriptedLLM(call(("submit_form", {})))
+    result = run(LaptopAgent(llm).run(Task("submit the form")))
+    assert result.needs_confirmation and "Submit the form now?" in result.summary
+    assert browser.submitted is False
+
+
+# ---- real browser (skipped without Playwright / Chrome) -------------------------------------
+
+PAGE = """<html><head><title>Register</title></head><body>
+<form onsubmit="event.preventDefault(); document.body.innerHTML='<h1>Registered!</h1>'">
+ <label for=n>Full name</label><input id=n required>
+ <label>City <select><option value="">Choose</option><option>Hyderabad</option><option>Chennai</option></select></label>
+ <fieldset><legend>Size</legend><label><input type=radio name=s> Small</label>
+   <label><input type=radio name=s> Medium</label></fieldset>
+ <label><input type=checkbox required> I agree</label>
+ <label>Password <input type=password></label>
+ <div role=radiogroup aria-label="Heard from">
+  <div role=radio aria-checked=false aria-label=Friend style="height:20px"
+       onclick="this.setAttribute('aria-checked','true')">Friend</div></div>
+ <button type=submit>Register</button></form></body></html>"""
+
+
+def test_real_chrome_fills_and_submits():
+    pytest.importorskip("playwright")
+
+    async def scenario():
+        real = forms.FormBrowser(headless=True)
+        try:
+            page = await real.page()
+        except Exception as exc:  # no Chrome/Edge/bundled Chromium here
+            pytest.skip(f"no browser: {exc}")
+        forms.BROWSER = real
+        try:
+            await page.set_content(PAGE)
+            seen = await forms.read_form()
+            assert [f["type"] for f in seen["fields"]] == ["text", "select", "radio", "checkbox", "password", "radio"]
+            out = await forms.fill_form([
+                {"field": "Full name", "value": "Jai Surya"}, {"field": "City", "value": "hyderabad"},
+                {"field": "Size", "value": "medium"}, {"field": "I agree", "value": "yes"},
+                {"field": "Password", "value": "secret"}, {"field": "Heard from", "value": "friend"}])
+            assert out["still_required"] == [] and out["owner_must_type"] == ["Password"]
+            assert await page.evaluate("document.querySelector('input[type=password]').value") == ""
+            done = await forms.submit_form()
+            assert done["clicked"] == "Register" and done["page_says"] == "Registered!"
+        finally:
+            await real.close()
+
+    saved = forms.BROWSER
+    try:
+        run(scenario())
+    finally:
+        forms.BROWSER = saved

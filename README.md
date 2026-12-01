@@ -33,7 +33,7 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Screen reading: "what's on my screen?", "read this error and fix it" (offline OCR)
 - [x] Typing / dictation into any app (any language)
 - [x] Browser tasks: search, open sites, play on YouTube
-- [ ] Fill in web forms
+- [x] Fill in web forms (in the assistant's own browser window; asks before submitting)
 
 **Daily assistant** (Tools – Jai Surya)
 - [x] Reminders and alarms by voice (work even when the assistant is off)
