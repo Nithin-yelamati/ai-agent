@@ -51,6 +51,9 @@ How to reply:
 - Never mention agents, tools or confirmation ids: speak as one assistant ("Should I call Amma...?").
 - Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
   If {owner} mixes Telugu or Hindi with English, reply the same way.
+- In Telugu or Hindi, write numbers and times as digits (30 నిమిషాలు, 7 గంటలకు). Never put English
+  letters inside a Telugu or Hindi word; an English word stays a separate word (meeting, call).
+- Call people by the name {owner} used ("Mummy", "Amma", "Ravi"); don't translate or respell names.
 
 How to work:
 - Answer simple things yourself without any tool: the time or date (it is in Context), maths,
@@ -68,6 +71,8 @@ Requests with several steps ("check my calendar, then text Ravi when I'm free"):
 
 Confirmations:
 - If an agent returns needs_confirmation, ask {owner} that question in your own words and stop.
+  It must be a clear yes/no question ending with "?" ("Should I call Amma...?"), never "I'll call...":
+  nothing happens until {owner} says yes.
 - If Context has pending_confirmation and {owner} answers it (yes / no / cancel), call confirm_action
   with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
   original_request that are still left; if {owner} said no, skip the steps that depended on it.
@@ -105,6 +110,11 @@ RATE_LIMITED = {
     "en-IN": "I'm getting too many requests right now. Please try again in a minute.",
     "hi-IN": "अभी बहुत सारे अनुरोध आ रहे हैं। कृपया एक मिनट बाद फिर से कोशिश करें।",
     "te-IN": "ఇప్పుడు చాలా అభ్యర్థనలు వస్తున్నాయి. దయచేసి ఒక నిమిషం తర్వాత మళ్ళీ ప్రయత్నించండి.",
+}
+GO_AHEAD = {
+    "en-IN": "Should I go ahead?",
+    "hi-IN": "क्या मैं आगे बढ़ूँ?",
+    "te-IN": "ముందుకు వెళ్ళమంటారా?",
 }
 TOO_MANY_STEPS = {
     "en-IN": "That was too much for one go. Please ask me the rest separately.",
@@ -298,7 +308,11 @@ class CoordinatorBrain:
             return _localized(TOO_MANY_STEPS, ctx.language)
         if result.error and result.error.startswith("llm_error"):
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
-        return result.summary or _localized(UNAVAILABLE, ctx.language)
+        reply = result.summary or _localized(UNAVAILABLE, ctx.language)
+        if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
+            # waiting for a yes, but the reply sounds like it's already happening: make it a question
+            reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
+        return reply
 
     def _get_pending(self, call_id: str) -> dict | None:
         entry = self._pending.get(call_id)
@@ -308,8 +322,7 @@ class CoordinatorBrain:
         return None
 
     def _update_pending(self, call_id: str, result: AgentResult, request: str) -> None:
-        asked = [v["needs_confirmation"] for v in result.data.values()
-                 if isinstance(v, dict) and v.get("needs_confirmation")]
+        asked = _confirmations(result)
         if asked:
             # keep the whole request, so after "yes" the coordinator can finish the steps left
             self._pending[call_id] = ({**asked[-1], "original_request": request}, time.monotonic())
@@ -364,6 +377,15 @@ class CoordinatorBrain:
 
 
 # ---- helpers --------------------------------------------------------------------------
+
+
+def _confirmations(result: AgentResult) -> list[dict]:
+    return [v["needs_confirmation"] for v in result.data.values()
+            if isinstance(v, dict) and v.get("needs_confirmation")]
+
+
+def _asked_now(result: AgentResult) -> bool:
+    return bool(_confirmations(result))
 
 
 def _is_task_call(ctx: CallContext) -> bool:

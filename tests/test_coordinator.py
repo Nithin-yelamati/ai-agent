@@ -443,3 +443,18 @@ def test_too_many_steps_gets_a_clear_spoken_message():
     out = collect(brain(llm, [daily]).respond(local("te-IN"), [], "do everything"))
     assert out == ["ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి."]
     assert len(daily.tasks) == 6
+
+
+def test_confirmation_reply_is_always_a_question():
+    llm = ScriptedLLM(call("ask_communication_agent", instruction="Call Amma"),
+                      say("అమ్మకు ఫోన్ చేసి కనుక్కుంటాను."))  # sounds like it's already calling
+    out = collect(brain(llm).respond(local("te-IN"), [], "Ammaki phone chey"))
+    assert out == ["అమ్మకు ఫోన్ చేసి కనుక్కుంటాను. ముందుకు వెళ్ళమంటారా?"]
+
+
+def test_proper_question_and_plain_answers_are_left_alone():
+    llm = ScriptedLLM(call("ask_communication_agent", instruction="Call Amma"), say("Should I call Amma?"),
+                      say("It's 6 pm."))
+    b = brain(llm)
+    assert collect(b.respond(local(), [], "call amma")) == ["Should I call Amma?"]
+    assert collect(b.respond(local(call_id="other"), [], "time?")) == ["It's 6 pm."]
