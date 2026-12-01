@@ -17,6 +17,32 @@ log = logging.getLogger("app.desktop")
 
 MODES = ("wake", "push", "always", "text")
 
+# Words speech-to-text gets wrong unless told about them. Contacts are added from memory.
+COMMON_KEYTERMS = [
+    "VS Code", "Visual Studio Code", "Chrome", "WhatsApp", "YouTube", "Spotify", "Notepad",
+    "File Explorer", "Gmail", "Telegram", "Instagram", "Jarvis",
+]
+
+
+def static_keyterms(settings: Settings) -> list[str]:
+    extra = [t.strip() for t in settings.local_keyterms.split(",") if t.strip()]
+    return [settings.owner_name, *extra, *COMMON_KEYTERMS]
+
+
+def contact_keyterm_source(brain):
+    """Contact names (and nicknames) from the brain's memory, if it has one (CoordinatorBrain)."""
+    memory = getattr(brain, "memory", None)
+    user_id = getattr(brain, "user_id", None)
+    store = getattr(memory, "store", None)
+    if store is None or user_id is None:
+        return None
+
+    async def load() -> list[str]:
+        contacts = await store.list_contacts(user_id)
+        return [n for c in contacts for n in c.names() if n]
+
+    return load
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m app.desktop", description="Talk to your assistant.")
@@ -142,10 +168,14 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
         barge_in=settings.local_barge_in,
         continuous=args.mode == "always",
         beeps=not (args.no_beep or text_mode),
+        keyterms=static_keyterms(settings),
     )
     printer = Printer(args.mode, settings.wake_word)
+    if args.mode == "wake":
+        options.wake_phrases = [printer.wake_phrase]
     assistant = LocalAssistant(brain=brain, stt=stt, tts=tts, output=output, language=lang,
-                               options=options, on_status=printer)
+                               options=options, on_status=printer,
+                               keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
 
     print(f"AI assistant ({lang.code}, mode: {args.mode}). Ctrl+C to quit.")

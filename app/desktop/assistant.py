@@ -25,11 +25,13 @@ import asyncio
 import enum
 import logging
 import math
+import re
 import struct
+import time
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
@@ -77,6 +79,48 @@ class AssistantOptions:
     continuous: bool = False  # never go idle; no wake word needed
     history_turns: int = 20  # turns sent to the brain
     beeps: bool = True
+    keyterms: list[str] = field(default_factory=list)  # rare words to recognise: names, apps
+    wake_phrases: list[str] = field(default_factory=list)  # stripped if heard again, e.g. "hey jarvis"
+
+
+KeytermSource = Callable[[], Awaitable[list[str]]]
+KEYTERM_REFRESH_SECONDS = 120.0
+
+_GOODBYES = (
+    "bye", "bye bye", "goodbye", "good bye", "that's all", "thats all", "that is all", "nothing else",
+    "stop listening", "go to sleep", "see you", "see you later", "thank you bye", "thanks bye",
+    "alvida", "अलविदा", "बाय", "बस इतना ही", "ఉంటాను", "బై", "సరే ఉంటాను",
+)
+
+
+_PUNCT = re.compile(r"[.,!?;:\"“”‘’()\[\]{}\-–—…।॥]")
+
+
+def _words(text: str) -> list[str]:
+    # split on punctuation/space only: \w would break Telugu/Hindi vowel signs apart
+    return _PUNCT.sub(" ", text.lower()).split()
+
+
+def is_goodbye(text: str) -> bool:
+    """A short sign-off like "okay bye" / "that's all, thanks" (not "call Ravi and say bye")."""
+    words = _words(text)
+    if not words or len(words) > 6:
+        return False
+    joined = " " + " ".join(words) + " "
+    return any(f" {g} " in joined for g in _GOODBYES)
+
+
+def strip_wake_phrase(text: str, phrases: list[str]) -> str:
+    """Remove a wake phrase said again at the start: "Hey, Jarvis. What's the time?" -> "What's the time?"."""
+    for phrase in phrases:
+        words = _words(phrase)
+        if not words:
+            continue
+        pattern = r"^\W*" + r"\W+".join(re.escape(w) for w in words) + r"\b\W*"
+        new = re.sub(pattern, "", text, count=1, flags=re.IGNORECASE)
+        if new != text:
+            return new.strip()
+    return text.strip()
 
 
 def tone(freq: float, ms: int, sample_rate: int, volume: float = 0.2) -> bytes:
@@ -103,8 +147,13 @@ class LocalAssistant:
         store: TurnStore | None = None,
         on_status: StatusCallback | None = None,
         session_id: str | None = None,
+        keyterm_source: KeytermSource | None = None,
     ) -> None:
         self.brain, self.stt, self.tts, self.output = brain, stt, tts, output
+        self._keyterm_source = keyterm_source
+        self._dynamic_terms: list[str] = []
+        self._terms_fetched = 0.0
+        self._ending = False  # the user said goodbye: go idle after this reply
         self.lang = language
         self.opts = options
         self.store = store
@@ -138,7 +187,21 @@ class LocalAssistant:
     # ---- public API --------------------------------------------------------
 
     async def start(self) -> None:
+        await self._refresh_keyterms()
         self._status("state", self.state.value)
+
+    def keyterms(self) -> list[str]:
+        return [*self.opts.keyterms, *self._dynamic_terms]
+
+    async def _refresh_keyterms(self) -> None:
+        """Names from the brain's contacts etc. Never blocks a reply for long, never fails it."""
+        if self._keyterm_source is None:
+            return
+        self._terms_fetched = time.monotonic()
+        try:
+            self._dynamic_terms = list(await asyncio.wait_for(self._keyterm_source(), timeout=3))
+        except Exception:
+            log.warning("could not load key terms (contacts)", exc_info=True)
 
     async def on_wake(self) -> None:
         """Wake word heard (or push-to-talk pressed)."""
@@ -219,10 +282,12 @@ class LocalAssistant:
         async def on_event(event: STTEvent) -> None:
             await self._on_stt(gen, event)
 
+        if self._keyterm_source and time.monotonic() - self._terms_fetched > KEYTERM_REFRESH_SECONDS:
+            self._spawn(self._refresh_keyterms())  # picks up new contacts for next time
         try:
             session = await self.stt.open(
                 self.opts.stt_language, self.opts.stt_model, on_event,
-                encoding="linear16", sample_rate=MIC_SAMPLE_RATE,
+                encoding="linear16", sample_rate=MIC_SAMPLE_RATE, keyterms=self.keyterms(),
             )
         except Exception as exc:
             log.exception("could not connect speech-to-text")
@@ -271,8 +336,11 @@ class LocalAssistant:
     async def _end_user_turn(self) -> None:
         if not self._words:
             return
-        text = " ".join(self._words)
+        text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)
         self._words.clear()
+        if not text:  # they only said the wake word again: keep listening
+            self._restart_timer(self.opts.no_speech_seconds)
+            return
         self._cancel_timer()
         if not self.opts.barge_in:
             self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
@@ -284,6 +352,7 @@ class LocalAssistant:
         earlier = self.history[-self.opts.history_turns :] if self.opts.history_turns else []
         self._status("user", text)
         self._record(Turn(role="user", text=text))
+        self._ending = not self.opts.continuous and is_goodbye(text)
         self._set_state(State.RESPONDING)
         self._responding = asyncio.create_task(self._reply(self.brain.respond(self.ctx, earlier, text)))
 
@@ -329,7 +398,8 @@ class LocalAssistant:
         self._responding = None
         if self._closed:
             return
-        if hangup:
+        ending, self._ending = self._ending, False
+        if hangup or ending:
             await self._go_idle()
         elif self.opts.continuous:
             await self._start_listening(self.opts.max_turn_seconds, beep=False)
