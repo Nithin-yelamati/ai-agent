@@ -1,6 +1,6 @@
 """Contract 3 checker (Hemanth): is a Tool safe to hand to the LLM? See docs/ARCHITECTURE.md.
 
-    from app.tools.contract import check_tools
+    from app.agents.tool_contract import check_tools
     assert check_tools(get_tools()) == []      # list of problems, empty = OK
 
 tests/test_tools_contract.py runs this on every module in app/tools/ that has get_tools(),
