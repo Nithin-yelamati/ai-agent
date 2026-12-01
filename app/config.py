@@ -71,6 +71,9 @@ class Settings:
     local_tts_sample_rate: int = 24000  # ElevenLabs pcm_<rate>
     local_keyterms: str = ""  # extra words to recognise better, comma-separated: "Srikar, Infosys"
 
+    # Daily assistant tools (Jai Surya)
+    home_city: str = ""  # default city for weather and the morning briefing
+
     @property
     def realtime_available(self) -> bool:
         return bool(self.deepgram_api_key and self.elevenlabs_api_key and self.elevenlabs_voice_id)
@@ -120,6 +123,7 @@ class Settings:
             local_followup_seconds=float(e("LOCAL_FOLLOWUP_SECONDS", str(cls.local_followup_seconds))),
             local_tts_sample_rate=int(e("LOCAL_TTS_SAMPLE_RATE", str(cls.local_tts_sample_rate))),
             local_keyterms=e("LOCAL_KEYTERMS", ""),
+            home_city=e("HOME_CITY", ""),
         )
 
 

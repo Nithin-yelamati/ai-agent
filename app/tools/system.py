@@ -1,7 +1,8 @@
 """System tools (Jai Surya): volume, brightness, lock, sleep, shut down / restart.
 
 Volume uses the keyboard's volume keys (each press moves Windows volume by 2), so it needs
-no extra packages. Wi-Fi and Bluetooth need admin rights and are not here yet.
+no extra packages. Wi-Fi and Bluetooth use the same radio switches as Windows' quick settings
+(Windows.Devices.Radios), so no admin rights are needed.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import asyncio
 
 from app.agents.base import Tool, params
-from app.tools._shell import NOT_WINDOWS, is_windows, powershell, run
+from app.tools._shell import NOT_WINDOWS, WINRT_AWAIT, is_windows, powershell, run
 
 VK_VOLUME_MUTE = 0xAD
 VK_VOLUME_DOWN = 0xAE
@@ -123,6 +124,58 @@ async def cancel_shutdown() -> dict:
     return {"cancelled": True}
 
 
+RADIOS = WINRT_AWAIT + r"""
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null
+$all = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) `
+  ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$r = $all | Where-Object { "$($_.Kind)" -eq $env:ARG_KIND } | Select-Object -First 1
+if (-not $r) { 'missing'; exit }
+if ($env:ARG_STATE) {
+  $res = Await ($r.SetStateAsync($env:ARG_STATE)) ([Windows.Devices.Radios.RadioAccessStatus])
+  "$res"
+} else { "$($r.State)" }
+"""
+WIFI_OFF_DELAY = 8  # seconds: the reply needs the internet before Wi-Fi goes off
+
+
+async def _radio(kind: str, state: str = "") -> str:
+    out = await powershell(RADIOS, kind=kind, state=state)
+    lines = out.stdout.strip().splitlines()
+    return lines[-1].strip() if lines else "error"
+
+
+async def _switch(kind: str, label: str, on: bool) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    result = await _radio(kind, "On" if on else "Off")
+    if result == "missing":
+        return {"error": f"This laptop has no {label}."}
+    if result != "Allowed":
+        return {"error": f"Windows didn't let me switch {label} ({result})."}
+    return {label: "on" if on else "off"}
+
+
+async def set_bluetooth(on: bool) -> dict:
+    return await _switch("Bluetooth", "Bluetooth", on)
+
+
+async def set_wifi(on: bool) -> dict:
+    if on or not is_windows():
+        return await _switch("WiFi", "Wi-Fi", on)
+    # Turning Wi-Fi off cuts the assistant off too, so do it after the reply has been spoken.
+    asyncio.get_running_loop().call_later(
+        WIFI_OFF_DELAY, lambda: asyncio.ensure_future(_switch("WiFi", "Wi-Fi", False)))
+    return {"Wi-Fi": f"turning off in {WIFI_OFF_DELAY} seconds"}
+
+
+async def radio_status() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    wifi, bluetooth = await asyncio.gather(_radio("WiFi"), _radio("Bluetooth"))
+    return {"wifi": wifi.lower(), "bluetooth": bluetooth.lower()}
+
+
 def get_tools() -> list[Tool]:
     percent = {"type": "integer", "description": "0 to 100"}
     return [
@@ -147,4 +200,12 @@ def get_tools() -> list[Tool]:
              params(), restart_computer, confirm="Restart the laptop? Unsaved work will be lost."),
         Tool("cancel_shutdown", "Cancel a shutdown or restart that hasn't happened yet.",
              params(), cancel_shutdown),
+        Tool("set_wifi",
+             "Turn Wi-Fi on or off. Off disconnects the internet, so the assistant stops working "
+             "online until Wi-Fi is back on.",
+             params(["on"], on={"type": "boolean"}), set_wifi,
+             confirm="Change Wi-Fi (on = {on})? Turning it off also disconnects me from the internet."),
+        Tool("set_bluetooth", "Turn Bluetooth on or off.", params(["on"], on={"type": "boolean"}),
+             set_bluetooth),
+        Tool("radio_status", "Is Wi-Fi on? Is Bluetooth on?", params(), radio_status),
     ]

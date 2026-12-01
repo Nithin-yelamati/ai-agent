@@ -1,0 +1,237 @@
+"""Offline fallback for basic commands (Jai Surya).
+
+Wraps the real brain in the laptop app. When the AI service can't be reached (no internet,
+Gemini down, or out of quota) simple commands still work, matched by patterns and run
+straight on the laptop tools: open/switch apps, volume, brightness, mute, lock, screenshot,
+Wi-Fi/Bluetooth on, the time, quick reminders, notes and to-dos.
+
+Risky commands (close, shut down, send) are never run offline: they need the AI's
+confirmation flow. Speaking offline also needs offline speech-to-text, which we don't have
+yet, so with no internet at all this works in text mode (python -m app.desktop --mode text).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import socket
+import time
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import AsyncIterator
+
+from app.contracts import BrainOutput, CallContext, CallResult, Turn
+from app.tools import apps, files, notes, reminders, screen, system
+from app.tools._shell import known_folder
+
+log = logging.getLogger(__name__)
+
+AI_HOST = ("generativelanguage.googleapis.com", 443)
+OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app, change the "
+                "volume or brightness, lock the laptop, take a screenshot, set a quick reminder, or "
+                "add a note or to-do.")
+
+Handler = Callable[[re.Match], Awaitable[str]]
+
+
+def _done(result: dict, ok: str) -> str:
+    return result["error"] if "error" in result else ok
+
+
+async def _open(m: re.Match) -> str:
+    name = m["name"]
+    if known_folder(name):
+        return _done(await files.open_file(name), f"Opening {name}.")
+    return _done(await apps.open_app(name), f"Opening {name}.")
+
+
+async def _switch(m: re.Match) -> str:
+    return _done(await apps.switch_to_app(m["name"]), f"Switched to {m['name']}.")
+
+
+async def _volume(m: re.Match) -> str:
+    r = await system.set_volume(int(m["n"]))
+    return _done(r, f"Volume set to {r.get('volume')}.")
+
+
+async def _louder(m: re.Match) -> str:
+    return _done(await system.change_volume(20), "Turned it up.")
+
+
+async def _quieter(m: re.Match) -> str:
+    return _done(await system.change_volume(-20), "Turned it down.")
+
+
+async def _mute(m: re.Match) -> str:
+    return _done(await system.toggle_mute(), "Done.")
+
+
+async def _brightness(m: re.Match) -> str:
+    r = await system.set_brightness(int(m["n"]))
+    return _done(r, f"Brightness set to {r.get('brightness')}.")
+
+
+async def _lock(m: re.Match) -> str:
+    return _done(await system.lock_screen(), "Locking the laptop.")
+
+
+async def _screenshot(m: re.Match) -> str:
+    r = await screen.take_screenshot()
+    return _done(r, f"Screenshot saved in {r.get('folder')}.")
+
+
+async def _bluetooth(m: re.Match) -> str:
+    state = (m["state"] or m["state2"]).lower()
+    return _done(await system.set_bluetooth(state == "on"), f"Bluetooth is {state}.")
+
+
+async def _wifi_on(m: re.Match) -> str:
+    return _done(await system.set_wifi(True), "Wi-Fi is on.")
+
+
+async def _cancel_shutdown(m: re.Match) -> str:
+    return _done(await system.cancel_shutdown(), "Cancelled.")
+
+
+async def _time(m: re.Match) -> str:
+    return f"It's {datetime.now():%H:%M}."
+
+
+async def _date(m: re.Match) -> str:
+    return f"Today is {datetime.now():%A %d %B %Y}."
+
+
+async def _remind_in(m: re.Match) -> str:
+    minutes = int(m["n"]) * (60 if m["unit"].lower().startswith("h") else 1)
+    r = await reminders.set_reminder(m["text"], in_minutes=minutes)
+    return _done(r, f"Okay, I'll remind you {r.get('when')}.")
+
+
+async def _remind_at(m: re.Match) -> str:
+    r = await reminders.set_reminder(m["text"], time=m["time"], day=m["day"] or "")
+    return _done(r, f"Okay, I'll remind you {r.get('when')}.")
+
+
+async def _note(m: re.Match) -> str:
+    return _done(await notes.add_note(m["text"] or m["text2"]), "Noted.")
+
+
+async def _todo(m: re.Match) -> str:
+    return _done(await notes.add_todo(m["text"]), f"Added {m['text']} to your to-do list.")
+
+
+def _p(pattern: str) -> re.Pattern:
+    return re.compile(rf"^{pattern}$", re.IGNORECASE)
+
+
+# Order matters: the first match wins.
+COMMANDS: list[tuple[re.Pattern, Handler]] = [
+    (_p(r"what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time"), _time),
+    (_p(r"what(?:'s| is) (?:the date|today'?s date)(?: today)?|what day is it(?: today)?"), _date),
+    (_p(r"remind me in (?P<n>\d+) (?P<unit>minutes?|mins?|hours?|hrs?) to (?P<text>.+)"), _remind_in),
+    (_p(r"remind me (?:(?P<day>today|tomorrow) )?at (?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?) "
+        r"(?:(?:today|tomorrow) )?to (?P<text>.+)"), _remind_at),
+    (_p(r"(?:add|take|make) (?:a )?note(?: that)?:? (?P<text>.+)|note:? (?P<text2>.+)"), _note),
+    (_p(r"add (?P<text>.+?) to (?:my )?(?:to-?do|todo)(?: list)?"), _todo),
+    (_p(r"(?:set )?(?:the )?volume (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _volume),
+    (_p(r"(?:turn (?:the )?volume up|volume up|louder|increase (?:the )?volume)"), _louder),
+    (_p(r"(?:turn (?:the )?volume down|volume down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"),
+     _quieter),
+    (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
+    (_p(r"(?:set )?(?:the )?(?:screen )?brightness (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _brightness),
+    (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
+    (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
+    (_p(r"(?:turn|switch) (?P<state>on|off) (?:the )?bluetooth|bluetooth (?P<state2>on|off)"), _bluetooth),
+    (_p(r"(?:turn|switch) on (?:the )?wi-?fi|wi-?fi on"), _wifi_on),
+    (_p(r"cancel (?:the )?(?:shutdown|shut down|restart)"), _cancel_shutdown),
+    (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
+    (_p(r"(?:open|launch|start|run) (?:the )?(?P<name>.+?)(?: app)?"), _open),
+]
+
+
+def clean(text: str) -> str:
+    t = re.sub(r"[.!?]+$", "", text.strip())
+    t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you)[, ]+", "", t, flags=re.I)
+    t = re.sub(r"^(?:please)[, ]+", "", t, flags=re.I)
+    return re.sub(r"[, ]+please$", "", t, flags=re.I).strip()
+
+
+async def handle(text: str) -> str | None:
+    """Run a basic command; None if it isn't one."""
+    t = clean(text)
+    for pattern, handler in COMMANDS:
+        m = pattern.match(t)
+        if m:
+            try:
+                return await handler(m)
+            except Exception as exc:
+                log.exception("offline command failed: %s", t)
+                return f"That didn't work: {exc}"
+    return None
+
+
+class OnlineCheck:
+    """Can we reach the AI service? Cached briefly so it costs nothing per turn."""
+
+    def __init__(self, host: tuple[str, int] = AI_HOST, timeout: float = 1.5) -> None:
+        self.host, self.timeout = host, timeout
+        self._value: bool | None = None
+        self._checked = 0.0
+
+    def _probe(self) -> bool:
+        try:
+            socket.create_connection(self.host, timeout=self.timeout).close()
+            return True
+        except OSError:
+            return False
+
+    async def __call__(self) -> bool:
+        ttl = 20.0 if self._value else 5.0
+        if self._value is None or time.monotonic() - self._checked > ttl:
+            self._value = await asyncio.to_thread(self._probe)
+            self._checked = time.monotonic()
+        return self._value
+
+
+def _ai_down_messages() -> set[str]:
+    try:
+        from app.agents.coordinator import RATE_LIMITED, UNAVAILABLE
+    except Exception:  # pragma: no cover - coordinator deps missing
+        return set()
+    return {m.strip() for table in (RATE_LIMITED, UNAVAILABLE) for m in table.values()}
+
+
+class OfflineFallbackBrain:
+    """Brain wrapper: the real brain when it works, basic commands when it can't."""
+
+    def __init__(self, primary, is_online: Callable[[], Awaitable[bool]] | None = None) -> None:
+        self.primary = primary
+        self.is_online = is_online or OnlineCheck()
+        self.ai_down = _ai_down_messages()
+
+    def __getattr__(self, name: str):  # memory, user_id, ... (used for speech key terms)
+        return getattr(self.primary, name)
+
+    def opening(self, ctx: CallContext) -> AsyncIterator[BrainOutput]:
+        return self.primary.opening(ctx)
+
+    async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
+        if not await self.is_online():
+            yield await handle(user_text) or OFFLINE_HELP
+            return
+        first = True
+        async for chunk in self.primary.respond(ctx, history, user_text):
+            if first and isinstance(chunk, str) and chunk.strip() in self.ai_down:
+                local = await handle(user_text)  # AI is down: maybe we can do it ourselves
+                yield local or chunk
+                return
+            first = False
+            yield chunk
+
+    async def summarize(self, ctx: CallContext, history: list[Turn]) -> CallResult:
+        try:
+            return await self.primary.summarize(ctx, history)
+        except Exception as exc:
+            log.warning("summary failed (offline?): %s", exc)
+            return CallResult(summary="Session ended (summary unavailable offline).", outcome="completed")

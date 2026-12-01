@@ -1,24 +1,48 @@
-"""Screen tools (Jai Surya): screenshots. Reading the screen aloud comes later (needs a vision model)."""
+"""Screen tools (Jai Surya): screenshots, and reading the text on screen.
+
+read_screen uses Windows' built-in OCR (Windows.Media.Ocr, offline, no key), so the agent can
+answer "what's on my screen?" or "read this error" from the text.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from app.agents.base import Tool, params
-from app.tools._shell import home, known_folder
+from app.tools._shell import NOT_WINDOWS, WINRT_AWAIT, home, is_windows, known_folder, powershell
+
+MAX_TEXT = 4000
+
+OCR = WINRT_AWAIT + r"""
+[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics,ContentType=WindowsRuntime] | Out-Null
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:ARG_PATH)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) `
+  ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) `
+  ([Windows.Graphics.Imaging.BitmapDecoder])
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+$stream.Dispose()
+$result.Lines | ForEach-Object { $_.Text }
+"""
 
 
 def screenshot_folder() -> Path:
     return (known_folder("pictures") or home()) / "Screenshots"
 
 
-def _grab(path: Path) -> None:
+def _grab(path: Path, all_screens: bool = True) -> None:
     from PIL import ImageGrab  # Pillow, from requirements-desktop.txt
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    ImageGrab.grab(all_screens=True).save(path)
+    ImageGrab.grab(all_screens=all_screens).save(path)
 
 
 async def take_screenshot() -> dict:
@@ -30,8 +54,39 @@ async def take_screenshot() -> dict:
     return {"saved": path.name, "folder": str(path.parent), "path": str(path)}
 
 
+async def ocr(path: Path) -> list[str]:
+    out = await powershell(OCR, timeout=30, path=str(path))
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or "OCR failed").strip()[:200])
+    return [line for line in out.stdout.splitlines() if line.strip()]
+
+
+async def read_screen() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    fd, name = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    path = Path(name)
+    try:
+        try:
+            await asyncio.to_thread(_grab, path, False)  # main screen: where the user is looking
+        except ImportError:
+            return {"error": "Reading the screen needs Pillow: pip install -r requirements-desktop.txt"}
+        lines = await ocr(path)
+    finally:
+        path.unlink(missing_ok=True)  # the screen may show private things: don't keep it
+    text = "\n".join(line.strip() for line in lines if line.strip())
+    if not text:
+        return {"text": "", "note": "No readable text on the screen."}
+    return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT}
+
+
 def get_tools() -> list[Tool]:
     return [
+        Tool("read_screen",
+             "Read the text currently on the main screen (OCR), to answer 'what's on my screen?', "
+             "'read this error', or to help with what the owner is looking at.",
+             params(), read_screen, timeout=40),
         Tool("take_screenshot",
              "Take a screenshot of the whole screen and save it in Pictures/Screenshots.",
              params(), take_screenshot),

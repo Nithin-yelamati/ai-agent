@@ -1,0 +1,155 @@
+"""Reminders and alarms (Jai Surya).
+
+Each one is a Windows scheduled task (folder \\AIAgent\\ in Task Scheduler) that runs notify.ps1
+at the set time and shows a notification: reminders also speak, alarms ring until dismissed.
+Using Task Scheduler means they still go off after a restart or when the assistant isn't running.
+The text lives in <data dir>/reminders.json; the task only gets the store path and an id.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from app.agents.base import Tool, params
+from app.tools import _when
+from app.tools._shell import NOT_WINDOWS, JsonStore, is_windows, new_id, powershell
+
+STORE = JsonStore("reminders.json", {"items": {}})
+NOTIFY_SCRIPT = Path(__file__).with_name("notify.ps1")
+TASK_FOLDER = "\\AIAgent\\"
+REPEATS = ("none", "daily", "weekdays", "weekly")
+
+REGISTER = r"""
+$at = [datetime]::ParseExact($env:ARG_AT, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+switch ($env:ARG_REPEAT) {
+  'daily'    { $t = New-ScheduledTaskTrigger -Daily -At $at }
+  'weekdays' { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At $at }
+  'weekly'   { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $at.DayOfWeek -At $at }
+  default    { $t = New-ScheduledTaskTrigger -Once -At $at }
+}
+$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $env:ARG_ARGS
+$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+     -WakeToRun:($env:ARG_WAKE -eq '1')
+Register-ScheduledTask -TaskName $env:ARG_NAME -TaskPath $env:ARG_FOLDER -Action $a -Trigger $t -Settings $s `
+  -Description 'AI assistant reminder' -Force | Out-Null
+'ok'
+"""
+
+UNREGISTER = ("Unregister-ScheduledTask -TaskName $env:ARG_NAME -TaskPath $env:ARG_FOLDER "
+              "-Confirm:$false -ErrorAction SilentlyContinue; 'ok'")
+
+
+def task_name(item_id: str) -> str:
+    return f"reminder-{item_id}"
+
+
+def task_arguments(item_id: str) -> str:
+    return (f'-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass '
+            f'-File "{NOTIFY_SCRIPT}" -Store "{STORE.path}" -Id {item_id}')
+
+
+def _now() -> datetime:
+    return datetime.now().replace(microsecond=0)
+
+
+async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float, repeat: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    repeat = (repeat or "none").lower()
+    if repeat not in REPEATS:
+        return {"error": f"repeat must be one of {', '.join(REPEATS)}"}
+    now = _now()
+    try:
+        when = _when.resolve(time, day, in_minutes, now=now)
+    except _when.WhenError as exc:
+        return {"error": str(exc)}
+
+    item_id = new_id()
+    data = STORE.load()
+    data["items"][item_id] = {"kind": kind, "text": text.strip(), "at": when.isoformat(), "repeat": repeat}
+    STORE.save(data)  # before the task exists, so it can always find its text
+
+    out = await powershell(REGISTER, at=when.isoformat(), repeat=repeat, args=task_arguments(item_id),
+                           name=task_name(item_id), folder=TASK_FOLDER, wake="1" if kind == "alarm" else "0")
+    if "ok" not in out.stdout:
+        data = STORE.load()
+        data["items"].pop(item_id, None)
+        STORE.save(data)
+        return {"error": "Windows didn't accept the reminder: " + (out.stderr or out.stdout).strip()[:200]}
+    result = {"id": item_id, "when": _when.spoken(when, now)}
+    if repeat != "none":
+        result["repeat"] = repeat
+    return result
+
+
+async def set_reminder(text: str, time: str = "", day: str = "", in_minutes: float = 0,
+                       repeat: str = "none") -> dict:
+    if not text.strip():
+        return {"error": "What should I remind you about?"}
+    return await _schedule("reminder", text, time, day, in_minutes, repeat)
+
+
+async def set_alarm(time: str = "", day: str = "", in_minutes: float = 0, repeat: str = "none",
+                    label: str = "") -> dict:
+    return await _schedule("alarm", label or "Alarm", time, day, in_minutes, repeat)
+
+
+def upcoming(now: datetime | None = None) -> list[dict]:
+    """Reminders and alarms still to come, soonest first. One-offs that already went off are dropped."""
+    now = now or _now()
+    data = STORE.load()
+    items = []
+    for item_id, item in data["items"].items():
+        when = datetime.fromisoformat(item["at"])
+        if item["repeat"] == "none" and when <= now:
+            continue
+        items.append({"id": item_id, **item, "_at": when})
+    items.sort(key=lambda i: i["_at"])
+    return items
+
+
+async def list_reminders() -> dict:
+    now = _now()
+    items = upcoming(now)
+    return {"reminders": [
+        {"id": i["id"], "kind": i["kind"], "text": i["text"],
+         "when": _when.spoken(i["_at"], now) if i["repeat"] == "none" else f"{i['repeat']} at {i['_at']:%H:%M}"}
+        for i in items[:15]
+    ]}
+
+
+async def cancel_reminder(reminder_id: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    data = STORE.load()
+    item = data["items"].pop(reminder_id, None)
+    if item is None:
+        return {"error": f"No reminder with id {reminder_id}; use list_reminders."}
+    await powershell(UNREGISTER, name=task_name(reminder_id), folder=TASK_FOLDER)
+    STORE.save(data)
+    return {"cancelled": item["text"], "kind": item["kind"]}
+
+
+def get_tools() -> list[Tool]:
+    when = dict(
+        time={"type": "string", "description": "clock time, e.g. '17:30' or '7 am'"},
+        day={"type": "string", "description": "optional: 'today', 'tomorrow', a weekday, or YYYY-MM-DD"},
+        in_minutes={"type": "number", "description": "instead of time: minutes from now"},
+        repeat={"type": "string", "enum": list(REPEATS)},
+    )
+    return [
+        Tool("set_reminder",
+             "Remind the owner about something at a time: a notification pops up on the laptop and is "
+             "read aloud. E.g. 'remind me at 5 pm to call Amma', 'in 20 minutes check the oven'. "
+             "Use repeat for 'every day' / 'every weekday' / 'every week'.",
+             params(["text"], text={"type": "string", "description": "what to remind about"}, **when),
+             set_reminder),
+        Tool("set_alarm",
+             "Set an alarm that rings on the laptop until dismissed, e.g. 'wake me at 6:30 tomorrow'.",
+             params([], label={"type": "string", "description": "optional name"}, **when), set_alarm),
+        Tool("list_reminders", "List the upcoming reminders and alarms with their ids.", params(),
+             list_reminders),
+        Tool("cancel_reminder", "Cancel a reminder or alarm by its id (from list_reminders).",
+             params(["reminder_id"], reminder_id={"type": "string"}), cancel_reminder),
+    ]

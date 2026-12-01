@@ -7,9 +7,12 @@ error instead of crashing, and importing this module never needs Windows-only pa
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
+import threading
+import uuid
 from pathlib import Path
 
 NOT_WINDOWS = {"error": "This only works on Windows for now."}
@@ -25,8 +28,8 @@ async def run(args: list[str], *, env: dict[str, str] | None = None,
     """Run a command in a thread (never blocks the event loop) and capture its output."""
     full_env = {**os.environ, **env} if env else None
     return await asyncio.to_thread(
-        subprocess.run, args, capture_output=True, text=True, timeout=timeout,
-        env=full_env, creationflags=_NO_WINDOW,
+        subprocess.run, args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, env=full_env, creationflags=_NO_WINDOW,
     )
 
 
@@ -34,8 +37,20 @@ async def powershell(script: str, timeout: float = 15, **args: str) -> subproces
     """Run a PowerShell script. Values are passed as $env:ARG_<NAME>, never pasted into the
     script, so a name like "x'; Remove-Item ..." can't inject commands."""
     env = {f"ARG_{k.upper()}": str(v) for k, v in args.items()}
+    script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" + script  # Telugu/Hindi output
     return await run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                      env=env, timeout=timeout)
+
+
+# Awaiting Windows Runtime (WinRT) calls from Windows PowerShell 5.1: prepend to a script, then
+# `Await $operation ([ResultType])`. Used for OCR and the Wi-Fi / Bluetooth radios.
+WINRT_AWAIT = (
+    "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+    "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' "
+    "-and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0];"
+    "function Await($op, [Type]$type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); "
+    "$t.Wait(-1) | Out-Null; $t.Result };"
+)
 
 
 def home() -> Path:
@@ -57,3 +72,44 @@ def known_folder(name: str) -> Path | None:
         if path.is_dir():
             return path
     return None
+
+
+# ---- the assistant's own small files (reminders, notes, Google login) -------------
+
+
+def data_dir() -> Path:
+    """Where the laptop tools keep their data: AGENT_DATA_DIR, default ~/.ai-agent."""
+    path = Path(os.environ.get("AGENT_DATA_DIR") or home() / ".ai-agent")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:6]
+
+
+class JsonStore:
+    """A small JSON file, read and written whole. Writes are atomic, so a crash never leaves
+    half a file. Fine for hundreds of items; it is per laptop, not shared."""
+
+    _lock = threading.Lock()
+
+    def __init__(self, name: str, default: dict | None = None) -> None:
+        self.name = name
+        self.default = default or {}
+
+    @property
+    def path(self) -> Path:
+        return data_dir() / self.name
+
+    def load(self) -> dict:
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return json.loads(json.dumps(self.default))  # fresh copy
+
+    def save(self, data: dict) -> None:
+        with self._lock:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)

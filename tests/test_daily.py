@@ -1,0 +1,485 @@
+"""Daily assistant (Jai Surya): times, reminders, notes, briefing, Google, WhatsApp, browser,
+radios, screen reading, the offline fallback and the widget. No network, no Windows needed."""
+
+import asyncio
+import base64
+import email
+import json
+from datetime import datetime
+
+import httpx
+import pytest
+
+from app.agents.base import Task
+from app.agents.daily import DailyAgent, daily_tools
+from app.agents.tool_contract import check_tools
+from app.contracts import CallContext
+from app.desktop import offline, widget
+from app.tools import _when, briefing, browser, google, notes, reminders, screen, system, whatsapp
+from tests.test_agents import ScriptedLLM, call, say
+from tests.test_laptop import Recorder, done
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+NOW = datetime(2026, 12, 1, 21, 0)  # a Tuesday evening
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    for module in (reminders, system, screen, whatsapp):
+        monkeypatch.setattr(module, "is_windows", lambda: True)
+
+
+# ---- spoken times ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("17:30", (17, 30)), ("5 pm", (17, 0)), ("5:15pm", (17, 15)), ("12 am", (0, 0)), ("7", (7, 0)),
+    ("noon", (12, 0)), ("6.30 a.m.", (6, 30)),
+])
+def test_parse_time(text, expected):
+    assert _when.parse_time(text) == expected
+
+
+def test_resolve_days():
+    assert _when.resolve("7:00", now=NOW) == datetime(2026, 12, 2, 7, 0)  # 7 am already passed -> tomorrow
+    assert _when.resolve("22:00", now=NOW) == datetime(2026, 12, 1, 22, 0)
+    assert _when.resolve("9 am", "friday", now=NOW) == datetime(2026, 12, 4, 9, 0)
+    assert _when.resolve("9 am", "tuesday", now=NOW) == datetime(2026, 12, 8, 9, 0)  # next week
+    assert _when.resolve(in_minutes=15, now=NOW) == datetime(2026, 12, 1, 21, 15)
+    with pytest.raises(_when.WhenError, match="past"):
+        _when.resolve("8:00", "today", now=NOW)
+    with pytest.raises(_when.WhenError):
+        _when.resolve("25:00", now=NOW)
+    assert _when.spoken(datetime(2026, 12, 2, 7, 0), NOW) == "tomorrow at 07:00"
+    assert _when.spoken(datetime(2026, 12, 4, 9, 0), NOW) == "Friday 4 December at 09:00"
+
+
+# ---- reminders --------------------------------------------------------------------
+
+
+def test_reminder_is_scheduled_with_only_an_id(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    out = run(reminders.set_reminder("call Amma'; Remove-Item C:\\", time="5 pm", day="tomorrow"))
+    assert out["when"] == "tomorrow at 17:00"
+    args = ps.calls[0][1]
+    assert args["at"] == "2026-12-02T17:00:00" and args["repeat"] == "none" and args["wake"] == "0"
+    assert f"-Id {out['id']}" in args["args"] and "Amma" not in args["args"]  # text stays in the JSON file
+    assert reminders.STORE.load()["items"][out["id"]]["text"].startswith("call Amma")
+
+
+def test_alarm_wakes_the_laptop_and_repeats(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    out = run(reminders.set_alarm(time="6:30", repeat="weekdays"))
+    assert out["repeat"] == "weekdays" and ps.calls[0][1]["wake"] == "1"
+    assert "repeat must be" in run(reminders.set_alarm(time="6:30", repeat="hourly"))["error"]
+    assert "Say when" in run(reminders.set_alarm())["error"]
+
+
+def test_reminder_rejected_by_windows_is_not_kept(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "powershell", Recorder(done("", stderr="Access denied")))
+    assert "Access denied" in run(reminders.set_reminder("x", in_minutes=5))["error"]
+    assert reminders.STORE.load()["items"] == {}
+
+
+def test_list_and_cancel(monkeypatch, windows):
+    reminders.STORE.save({"items": {
+        "old": {"kind": "reminder", "text": "gone", "at": "2026-12-01T08:00:00", "repeat": "none"},
+        "gym": {"kind": "alarm", "text": "Alarm", "at": "2026-11-01T06:00:00", "repeat": "daily"},
+        "amma": {"kind": "reminder", "text": "call Amma", "at": "2026-12-02T17:00:00", "repeat": "none"},
+    }})
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    listed = run(reminders.list_reminders())["reminders"]
+    assert [(r["id"], r["when"]) for r in listed] == [("gym", "daily at 06:00"), ("amma", "tomorrow at 17:00")]
+
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    assert run(reminders.cancel_reminder("amma")) == {"cancelled": "call Amma", "kind": "reminder"}
+    assert ps.calls[0][1]["name"] == "reminder-amma"
+    assert "amma" not in reminders.STORE.load()["items"]
+    assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
+
+
+# ---- notes and to-dos ----------------------------------------------------------------
+
+
+def test_notes():
+    run(notes.add_note("wifi password is on the router"))
+    run(notes.add_note("Ravi's birthday is 3 March"))
+    assert [n["text"] for n in run(notes.find_notes("birthday"))["notes"]] == ["Ravi's birthday is 3 March"]
+    assert run(notes.find_notes())["total"] == 2
+    nid = run(notes.find_notes("wifi"))["notes"][0]["id"]
+    assert run(notes.delete_note(nid)) == {"deleted": nid}
+    assert "error" in run(notes.add_note("  "))
+
+
+def test_todos():
+    run(notes.add_todo("buy milk"))
+    run(notes.add_todo("pay electricity bill"))
+    run(notes.add_todo("pay phone bill"))
+    assert run(notes.complete_todo("milk")) == {"completed": "buy milk", "open_todos": 2}
+    assert run(notes.complete_todo("pay bill"))["matches"] == ["pay electricity bill", "pay phone bill"]
+    assert run(notes.complete_todo("milk"))["error"].startswith("No open to-do")
+    assert [t["text"] for t in run(notes.list_todos())["todos"]] == ["pay electricity bill", "pay phone bill"]
+    assert run(notes.list_todos(include_done=True))["total"] == 3
+
+
+# ---- weather, news, briefing ---------------------------------------------------------
+
+RSS = """<rss><channel>
+<item><title>India win the series - The Hindu</title><source>The Hindu</source></item>
+<item><title>Rain alert for Hyderabad - Deccan Chronicle</title><source>Deccan Chronicle</source></item>
+</channel></rss>"""
+
+
+def fake_http(monkeypatch, routes: dict):
+    def handler(request: httpx.Request) -> httpx.Response:
+        for prefix, body in routes.items():
+            if str(request.url).startswith(prefix):
+                return httpx.Response(200, json=body) if isinstance(body, dict) else httpx.Response(200, text=body)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(briefing, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+
+def test_weather_and_news(monkeypatch):
+    fake_http(monkeypatch, {
+        briefing.GEOCODE_URL: {"results": [{"name": "Hyderabad", "latitude": 17.4, "longitude": 78.5}]},
+        briefing.FORECAST_URL: {
+            "current": {"temperature_2m": 26.4, "apparent_temperature": 25.1, "weather_code": 3},
+            "daily": {"temperature_2m_max": [27.2], "temperature_2m_min": [16.1],
+                      "precipitation_probability_max": [10], "weather_code": [61]}},
+        briefing.NEWS_URL: RSS,
+    })
+    w = run(briefing.get_weather("Hyderabad"))
+    assert w == {"place": "Hyderabad", "now": "26°C, overcast", "feels_like": "25°C",
+                 "today": "light rain, 16 to 27°C", "chance_of_rain": "10%"}
+    news = run(briefing.get_news("cricket"))
+    assert news["headlines"][0] == {"title": "India win the series", "source": "The Hindu"}
+
+
+def test_briefing_survives_a_failing_source(monkeypatch):
+    async def broken(city=""):
+        raise httpx.ConnectError("no internet")
+
+    async def news(topic="", language="en-IN"):
+        return {"headlines": [{"title": "A"}, {"title": "B"}, {"title": "C"}, {"title": "D"}]}
+
+    async def no_google():
+        return {}
+
+    monkeypatch.setattr(briefing, "get_weather", broken)
+    monkeypatch.setattr(briefing, "get_news", news)
+    monkeypatch.setattr(briefing, "_google_today", no_google)
+    run(notes.add_todo("buy milk"))
+    out = run(briefing.morning_briefing())
+    assert out["weather"] == {"error": "weather unavailable"}
+    assert out["headlines"] == ["A", "B", "C"] and out["open_todos"] == ["buy milk"]
+
+
+# ---- Google ---------------------------------------------------------------------------
+
+
+class Req:
+    def __init__(self, result, log, name, kwargs):
+        self.result, self.log = result, log
+        log.append((name, kwargs))
+
+    def execute(self):
+        return self.result
+
+
+class FakeGoogle:
+    """Mimics the googleapiclient call chains used in app/tools/google.py."""
+
+    def __init__(self, results: dict):
+        self.results, self.log = results, []
+
+    def __getattr__(self, name):
+        def method(*args, **kwargs):
+            if name in self.results:
+                return Req(self.results[name], self.log, name, kwargs)
+            return self
+        return method
+
+
+def b64(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def test_google_not_connected():
+    assert run(google.list_events()) == google.NOT_CONNECTED
+    assert run(google.list_emails()) == google.NOT_CONNECTED
+
+
+def test_calendar(monkeypatch):
+    cal = FakeGoogle({"list": {"items": [
+        {"summary": "Standup", "start": {"dateTime": "2026-12-01T10:00:00+05:30"}},
+        {"summary": "Holiday", "start": {"date": "2026-12-01"}}]}, "insert": {"id": "ev1"}})
+    monkeypatch.setitem(google._services, "calendar", cal)
+    out = run(google.list_events("today"))
+    assert out["events"] == [{"time": "10:00", "title": "Standup", "where": ""},
+                             {"time": "all day", "title": "Holiday", "where": ""}]
+    created = run(google.create_event("Team sync", "16:00", day="2030-01-07", duration_minutes=30))
+    assert created["id"] == "ev1"
+    body = cal.log[-1][1]["body"]
+    assert body["summary"] == "Team sync" and body["start"]["dateTime"].startswith("2030-01-07T16:00:00")
+    assert body["end"]["dateTime"].startswith("2030-01-07T16:30:00")
+
+
+def test_gmail_list_read_and_reply(monkeypatch):
+    headers = [{"name": "From", "value": "Ravi Kumar <ravi@example.com>"},
+               {"name": "Subject", "value": "Project update"},
+               {"name": "Message-ID", "value": "<m1@example.com>"}]
+    message = {"id": "m1", "threadId": "t1", "snippet": "Hi, the build is green",
+               "payload": {"headers": headers, "mimeType": "multipart/alternative", "parts": [
+                   {"mimeType": "text/html", "body": {"data": b64("<p>Hi</p>")}},
+                   {"mimeType": "text/plain", "body": {"data": b64("Hi, the build is green.")}}]}}
+    gmail = FakeGoogle({"list": {"messages": [{"id": "m1"}]}, "get": message, "send": {"id": "sent"}})
+    monkeypatch.setitem(google._services, "gmail", gmail)
+
+    assert run(google.list_emails())["emails"] == [
+        {"id": "m1", "from": "Ravi Kumar", "subject": "Project update", "snippet": "Hi, the build is green"}]
+    assert gmail.log[0][1]["q"] == "in:inbox is:unread"
+    assert run(google.read_email("m1"))["body"] == "Hi, the build is green."
+
+    assert run(google.reply_email("m1", "Thanks, merging now.")) == {
+        "replied_to": "Ravi Kumar", "subject": "Re: Project update"}
+    sent = gmail.log[-1][1]["body"]
+    assert sent["threadId"] == "t1"
+    mime = email.message_from_bytes(base64.urlsafe_b64decode(sent["raw"]))
+    assert mime["To"] == "Ravi Kumar <ravi@example.com>" and mime["In-Reply-To"] == "<m1@example.com>"
+    assert mime.get_payload().strip() == "Thanks, merging now."
+
+
+# ---- WhatsApp, browser, radios, screen ---------------------------------------------------
+
+
+def test_whatsapp_link():
+    assert whatsapp.whatsapp_link("+91 98765-43210", "hi & bye") == \
+        "whatsapp://send?phone=919876543210&text=hi+%26+bye"
+    assert whatsapp.whatsapp_link("98765 43210") is None
+
+
+def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
+    opened, enters = [], []
+    monkeypatch.setattr(whatsapp, "LOAD_SECONDS", 0)
+    monkeypatch.setattr(whatsapp, "_open", opened.append)
+    monkeypatch.setattr(whatsapp, "_press_enter", lambda: enters.append(1))
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: "chrome.exe")
+    assert "didn't send" in run(whatsapp.send_whatsapp("+919876543210", "Running late"))["error"]
+    assert enters == []
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: "WhatsApp.exe")
+    assert run(whatsapp.send_whatsapp("+919876543210", "Running late")) == {"sent_whatsapp_to": "+919876543210"}
+    assert enters == [1] and "text=Running+late" in opened[-1]
+    assert "country code" in run(whatsapp.send_whatsapp("12345", "x"))["error"]
+
+
+def test_browser(monkeypatch):
+    opened = []
+    monkeypatch.setattr(browser, "_open", opened.append)
+    assert browser.site_url("github.com") == "https://github.com"
+    assert browser.site_url("javascript:alert(1)") is None and browser.site_url("cheap flights") is None
+    assert "isn't a web address" in run(browser.open_website("file:///C:/secret"))["error"]
+    run(browser.web_search("cheap flights to Delhi"))
+    assert opened[-1] == "https://www.google.com/search?q=cheap+flights+to+Delhi"
+
+    async def video(q):
+        return "dQw4w9WgXcQ"
+
+    monkeypatch.setattr(browser, "first_video", video)
+    assert run(browser.play_youtube("naatu naatu")) == {"playing": "naatu naatu"}
+    assert opened[-1] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+def test_radios(monkeypatch, windows):
+    ps = Recorder(done("Allowed\n"), done("missing"), done("On"), done("Off"))
+    monkeypatch.setattr(system, "powershell", ps)
+    assert run(system.set_bluetooth(True)) == {"Bluetooth": "on"}
+    assert ps.calls[0][1] == {"kind": "Bluetooth", "state": "On"}
+    assert "no Wi-Fi" in run(system.set_wifi(True))["error"]
+    assert run(system.radio_status()) == {"wifi": "on", "bluetooth": "off"}
+
+
+def test_wifi_off_waits_for_the_reply(monkeypatch, windows):
+    switched = []
+
+    async def switch(kind, label, on):
+        switched.append(on)
+        return {}
+
+    monkeypatch.setattr(system, "_switch", switch)
+    monkeypatch.setattr(system, "WIFI_OFF_DELAY", 0.01)
+
+    async def scenario():
+        out = await system.set_wifi(False)
+        assert switched == []  # not yet: the answer still has to be spoken
+        await asyncio.sleep(0.05)
+        return out
+
+    assert "turning off" in run(scenario())["Wi-Fi"]
+    assert switched == [False]
+
+
+def test_read_screen_deletes_the_capture(monkeypatch, windows):
+    grabbed = []
+    monkeypatch.setattr(screen, "_grab", lambda path, all_screens=True: grabbed.append(path))
+
+    async def ocr(path):
+        return ["TypeError: cannot add int and str", "  "]
+
+    monkeypatch.setattr(screen, "ocr", ocr)
+    assert run(screen.read_screen()) == {"text": "TypeError: cannot add int and str", "truncated": False}
+    assert not grabbed[0].exists()
+
+
+# ---- offline fallback ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def offline_tools(monkeypatch):
+    did = []
+
+    def fake(name, result):
+        async def f(*args, **kwargs):
+            did.append((name, args, kwargs))
+            return result
+        return f
+
+    monkeypatch.setattr(offline.apps, "open_app", fake("open_app", {"opened": "x"}))
+    monkeypatch.setattr(offline.system, "set_volume", fake("set_volume", {"volume": 40}))
+    monkeypatch.setattr(offline.system, "change_volume", fake("change_volume", {}))
+    monkeypatch.setattr(offline.system, "set_bluetooth", fake("set_bluetooth", {}))
+    monkeypatch.setattr(offline.system, "lock_screen", fake("lock_screen", {}))
+    monkeypatch.setattr(offline.reminders, "set_reminder", fake("set_reminder", {"when": "today at 21:10"}))
+    return did
+
+
+@pytest.mark.parametrize("said,tool,reply", [
+    ("Hey Jarvis, open VS Code please.", "open_app", "Opening VS Code."),
+    ("set the volume to 40%", "set_volume", "Volume set to 40."),
+    ("louder", "change_volume", "Turned it up."),
+    ("bluetooth off", "set_bluetooth", "Bluetooth is off."),
+    ("Lock the laptop", "lock_screen", "Locking the laptop."),
+    ("remind me in 10 minutes to check the oven", "set_reminder", "Okay, I'll remind you today at 21:10."),
+])
+def test_offline_commands(offline_tools, said, tool, reply):
+    assert run(offline.handle(said)) == reply
+    assert offline_tools[-1][0] == tool
+
+
+def test_offline_notes_todos_and_unknown(offline_tools):
+    assert run(offline.handle("add a note: parking is on level 2")) == "Noted."
+    assert run(offline.handle("add buy milk to my to-do list")) == "Added buy milk to your to-do list."
+    assert run(notes.find_notes("parking"))["total"] == 1
+    for risky_or_unknown in ("close chrome", "shut down the laptop", "send a message to Ravi", "tell me a joke"):
+        assert run(offline.handle(risky_or_unknown)) is None
+    assert offline_tools == []
+
+
+class EchoBrain:
+    memory = "the memory"
+
+    def __init__(self, reply):
+        self.reply = reply
+
+    async def respond(self, ctx, history, user_text):
+        yield self.reply
+
+
+CTX = CallContext(call_id="c", direction="local", language="en-IN", from_number="local", to_number="local")
+
+
+async def collect(gen):
+    return [x async for x in gen]
+
+
+def test_fallback_brain(offline_tools):
+    async def online():
+        return True
+
+    async def offline_now():
+        return False
+
+    brain = offline.OfflineFallbackBrain(EchoBrain("From the AI."), is_online=online)
+    assert run(collect(brain.respond(CTX, [], "open chrome"))) == ["From the AI."]
+    assert brain.memory == "the memory"  # passes through for speech key terms
+
+    brain.is_online = offline_now
+    assert run(collect(brain.respond(CTX, [], "open chrome"))) == ["Opening chrome."]
+    assert run(collect(brain.respond(CTX, [], "write me a poem"))) == [offline.OFFLINE_HELP]
+
+    from app.agents.coordinator import UNAVAILABLE
+
+    down = offline.OfflineFallbackBrain(EchoBrain(UNAVAILABLE["en-IN"]), is_online=online)
+    assert run(collect(down.respond(CTX, [], "volume 40"))) == ["Volume set to 40."]
+    assert run(collect(down.respond(CTX, [], "write me a poem"))) == [UNAVAILABLE["en-IN"]]
+
+
+# ---- widget ----------------------------------------------------------------------------------
+
+
+def test_widget_lines():
+    assert widget.describe("state", "listening") == ("state", "listening")
+    assert widget.describe("user", "open chrome") == ("heard", "open chrome")
+    assert widget.describe("tool", "open_app") == ("doing", "Done: open app")
+    assert widget.describe("assistant", "x" * 500)[1] == "x" * widget.MAX_CHARS
+    assert widget.describe("something-else", "x") is None
+    seen = []
+    widget.tee(lambda k, t: seen.append(1), lambda k, t: seen.append(2))("user", "hi")
+    assert seen == [1, 2]
+
+
+def test_tool_log_lines_reach_the_widget():
+    got = []
+
+    class W:
+        def status(self, kind, text):
+            got.append((kind, text))
+
+    import logging
+
+    handler = widget.ToolLogHandler(W())
+    handler.emit(logging.LogRecord("app.agents.base", logging.INFO, "", 0,
+                                   "tool agent=%s tool=%s took=%.2fs", ("laptop", "open_app", 0.2), None))
+    assert got == [("tool", "open_app")]
+
+
+# ---- the agent ---------------------------------------------------------------------------------
+
+
+def test_daily_tools_follow_the_contract():
+    tools = daily_tools()
+    assert check_tools(tools) == []
+    assert {t.name for t in tools if t.confirm} == {"delete_note", "reply_email", "send_whatsapp"}
+
+
+def test_daily_agent_sets_a_reminder(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "powershell", Recorder(done("ok")))
+    llm = ScriptedLLM(call(("set_reminder", {"text": "call Amma", "in_minutes": 30})),
+                      say("Okay, I'll remind you in 30 minutes."))
+    result = run(DailyAgent(llm, owner="Jai Surya").run(Task("remind me in 30 minutes to call Amma")))
+    assert result.ok and result.data["set_reminder"]["id"]
+    assert json.loads(llm.requests[1]["messages"][-1].content)["id"] == result.data["set_reminder"]["id"]
+
+
+def test_daily_agent_whatsapp_needs_yes(monkeypatch, windows):
+    opened = []
+    monkeypatch.setattr(whatsapp, "_open", opened.append)
+    llm = ScriptedLLM(call(("send_whatsapp", {"phone": "+919876543210", "text": "Running late"})))
+    result = run(DailyAgent(llm).run(Task("whatsapp Ravi I'm running late")))
+    assert result.needs_confirmation and "Running late" in result.summary
+    assert opened == []

@@ -1,4 +1,5 @@
-"""Laptop agent (Jai Surya): apps, windows, volume, brightness, power, files, screenshots, typing.
+"""Laptop agent (Jai Surya): apps, windows, volume, brightness, Wi-Fi/Bluetooth, power, files,
+screen reading, typing and the browser.
 
 It wraps the plain tool functions in app/tools/ (one module per area, see docs/ARCHITECTURE.md
 Contract 3). Anything that can lose work (closing an app, sleep, shut down, moving files)
@@ -8,11 +9,11 @@ asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import apps, files, keyboard, screen, system
+from app.tools import apps, browser, files, keyboard, screen, system
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
-Windows laptop: apps and windows, volume, brightness, lock/sleep/shut down, files, screenshots
-and typing.
+Windows laptop: apps and windows, volume, brightness, Wi-Fi and Bluetooth, lock/sleep/shut down,
+files, the screen, typing and the web browser.
 
 Rules:
 - Pass app names as the user said them ("VS Code", "Chrome"); open_app knows common names.
@@ -21,6 +22,9 @@ Rules:
   top two or three and ask which one. Never invent paths; only use paths find_file returned.
 - Before type_text, bring the app the user named to the front with switch_to_app (or open_app).
 - Volume and brightness are 0 to 100. A plain "louder" / "quieter" is change_volume by 20 / -20.
+- "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
+  error, say in one or two sentences what it means and how to fix it.
+- Web: play_youtube for songs and videos, open_website for an address, web_search for anything else.
 - Reply in one or two short sentences that can be read aloud. No lists, no markdown, and no
   full file paths unless asked; say the file name instead.
 - Say clearly what you did, or what went wrong."""
@@ -28,7 +32,7 @@ Rules:
 
 def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
-            + keyboard.get_tools())
+            + keyboard.get_tools() + browser.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):
@@ -36,8 +40,10 @@ class LaptopAgent(ToolLoopAgent):
         super().__init__(
             name="laptop",
             description="Controls the owner's Windows laptop: opens, closes and switches apps; sets "
-                        "volume and brightness; locks, sleeps, shuts down or restarts it; finds, opens "
-                        "and moves files; takes screenshots; types text into the app in front.",
+                        "volume and brightness; turns Wi-Fi and Bluetooth on/off; locks, sleeps, shuts "
+                        "down or restarts it; finds, opens and moves files; reads the text on screen and "
+                        "takes screenshots; types text into the app in front; searches the web, opens "
+                        "websites and plays YouTube.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=laptop_tools(),
             llm=llm,
