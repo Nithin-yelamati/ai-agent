@@ -105,8 +105,13 @@ Then set `BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain` in `.env`.
 
 On outbound task calls ("call Amma and ask...") `CoordinatorBrain` talks to someone who is **not** the owner,
 so it uses a separate tool-less prompt: it asks the task, ends the call once it has the answer, and
-summarises the result into `CallResult.data`. Only the owner (laptop, or calling from their own number)
-ever reaches the Coordinator and its agents.
+summarises the result into `CallResult.data`. Only the owner ever reaches the Coordinator:
+
+- **Laptop** (`direction == "local"`) → full Coordinator: every agent and all memory tools.
+- **Phone** (owner's number + correct `OWNER_PIN`, see `PinGate` in app/voice/messages.py) →
+  `phone_coordinator`: only the agents in `PHONE_AGENTS` (Communication) plus `find_contact`, and
+  no `remembered_facts` in the context. New agents are laptop-only unless added to `PHONE_AGENTS`;
+  only add one there if its tools are safe for someone who might have stolen the owner's phone.
 
 ## Models, key and cost
 
