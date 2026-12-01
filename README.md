@@ -20,25 +20,28 @@ Built by Nithin, Hemanth and Jai Surya.
           └──── Firebase (Firestore + Auth) ──┘
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the shared contracts, and
-[docs/AGENTS.md](docs/AGENTS.md) for the multi-agent brain (Coordinator + Laptop + Communication agents).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the shared contracts,
+[docs/AGENTS.md](docs/AGENTS.md) for the multi-agent brain (Coordinator + Laptop + Daily + Communication agents),
+and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the widget and offline mode.
 
 ## Features (roadmap)
 
 **Laptop control** (Tools – Jai Surya)
 - [x] Open, close and switch apps ("open VS Code", "close Chrome")
-- [ ] System controls: volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown (all but Wi-Fi / Bluetooth done)
+- [x] System controls: volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown
 - [x] Files: find, open, move ("find my resume PDF")
-- [ ] Screen reading: "what's on my screen?", "read this error and fix it"
+- [x] Screen reading: "what's on my screen?", "read this error and fix it" (offline OCR)
 - [x] Typing / dictation into any app (any language)
-- [ ] Browser tasks: search, play on YouTube, fill forms
+- [x] Browser tasks: search, open sites, play on YouTube
+- [ ] Fill in web forms
 
 **Daily assistant** (Tools – Jai Surya)
-- [ ] Reminders and alarms by voice
-- [ ] Calendar: "what's my day look like?", "schedule a meeting at 4"
-- [ ] WhatsApp, SMS, Gmail: read out and reply by voice
-- [ ] Morning briefing: weather, calendar, messages, news
-- [ ] Notes and to-dos
+- [x] Reminders and alarms by voice (work even when the assistant is off)
+- [x] Calendar: "what's my day look like?", "schedule a meeting at 4" (Google Calendar, one-time login)
+- [x] Gmail: read out and reply by voice
+- [x] WhatsApp: send messages (reading them needs an API WhatsApp doesn't offer)
+- [x] Morning briefing: weather, calendar, email, reminders, to-dos, news
+- [x] Notes and to-dos
 
 **Voice & calls** (Voice – Nithin)
 - [x] Make and take phone calls (realtime + simple modes, barge-in)
@@ -58,8 +61,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the share
 - [ ] Confirms before risky actions (deleting files, sending messages, calling)
 
 **App** (Jai Surya)
-- [ ] Floating desktop widget showing what it heard and what it's doing
-- [ ] Offline fallback for basic commands
+- [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
+- [x] Offline fallback for basic commands (when the AI service is unreachable)
 
 ## Quick start
 
@@ -180,7 +183,7 @@ app/
   desktop/          Nithin: laptop assistant (mic, speakers, wake word)
   agents/           multi-agent brain: shared framework + one file per agent (docs/AGENTS.md)
   brain/            Hemanth: LLM + memory (stub.py is a placeholder)
-  tools/            Jai Surya: apps, system, files, screen, keyboard (laptop agent); calendar, Gmail, ... next
+  tools/            Jai Surya: laptop tools + reminders, notes, briefing, Google, WhatsApp (docs/TOOLS.md)
 frontend/           Jai Surya: app UI
 tests/
 ```

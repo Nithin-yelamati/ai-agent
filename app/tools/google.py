@@ -1,0 +1,254 @@
+"""Google Calendar + Gmail (Jai Surya).
+
+One-time setup (see docs/TOOLS.md): put an OAuth "Desktop app" client file at GOOGLE_CLIENT_SECRETS
+(default <data dir>/google_client_secret.json), then run
+
+    python -m app.tools.google          # opens the browser to sign in; saves the login locally
+
+The login token stays on this laptop (<data dir>/google_token.json); never commit or share it.
+Needs: pip install -r requirements-desktop.txt (google-api-python-client, google-auth-oauthlib).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import os
+import re
+from datetime import datetime, timedelta
+from email.message import EmailMessage
+from email.utils import parseaddr
+from pathlib import Path
+
+from app.agents.base import Tool, params
+from app.tools import _when
+from app.tools._shell import data_dir
+
+SCOPES = [
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
+]
+NOT_CONNECTED = {"error": "Google isn't connected yet. Run: python -m app.tools.google"}
+MAX_BODY = 1500
+
+_services: dict[str, object] = {}  # built once per run; tests put fakes here
+
+
+def token_path() -> Path:
+    return data_dir() / "google_token.json"
+
+
+def client_secrets_path() -> Path:
+    return Path(os.environ.get("GOOGLE_CLIENT_SECRETS") or data_dir() / "google_client_secret.json")
+
+
+def is_connected() -> bool:
+    return bool(_services) or token_path().exists()
+
+
+def _credentials():
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    creds = Credentials.from_authorized_user_file(str(token_path()), SCOPES)
+    if not creds.valid and creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+        token_path().write_text(creds.to_json(), encoding="utf-8")
+    return creds
+
+
+def service(api: str):
+    """'calendar' or 'gmail' client, or None when Google isn't connected."""
+    if api not in _services:
+        if not token_path().exists():
+            return None
+        from googleapiclient.discovery import build
+
+        version = "v3" if api == "calendar" else "v1"
+        _services[api] = build(api, version, credentials=_credentials(), cache_discovery=False)
+    return _services[api]
+
+
+def login() -> None:
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    secrets = client_secrets_path()
+    if not secrets.exists():
+        raise SystemExit(f"Put your OAuth client file at {secrets} first (see docs/TOOLS.md).")
+    creds = InstalledAppFlow.from_client_secrets_file(str(secrets), SCOPES).run_local_server(port=0)
+    token_path().write_text(creds.to_json(), encoding="utf-8")
+    print(f"Google connected. Login saved to {token_path()}")
+
+
+def _run(request):
+    return asyncio.to_thread(request.execute)
+
+
+def _local(dt: datetime) -> str:
+    return dt.astimezone().isoformat()  # naive local time -> RFC 3339 with offset
+
+
+# ---- Calendar -------------------------------------------------------------------
+
+
+def _event_summary(e: dict) -> dict:
+    start = e.get("start", {})
+    if "dateTime" in start:
+        when = datetime.fromisoformat(start["dateTime"]).strftime("%H:%M")
+    else:
+        when = "all day"
+    return {"time": when, "title": e.get("summary", "(no title)"), "where": e.get("location", "")}
+
+
+async def list_events(day: str = "today") -> dict:
+    cal = service("calendar")
+    if cal is None:
+        return NOT_CONNECTED
+    try:
+        chosen = _when.parse_day(day or "today", datetime.now().date())
+    except _when.WhenError as exc:
+        return {"error": str(exc)}
+    start = datetime.combine(chosen, datetime.min.time())
+    result = await _run(cal.events().list(
+        calendarId="primary", timeMin=_local(start), timeMax=_local(start + timedelta(days=1)),
+        singleEvents=True, orderBy="startTime", maxResults=15))
+    events = [_event_summary(e) for e in result.get("items", [])]
+    return {"day": f"{chosen:%A %d %B}", "events": events}
+
+
+async def create_event(title: str, time: str, day: str = "", duration_minutes: int = 60,
+                       location: str = "") -> dict:
+    cal = service("calendar")
+    if cal is None:
+        return NOT_CONNECTED
+    try:
+        start = _when.resolve(time, day, now=datetime.now())
+    except _when.WhenError as exc:
+        return {"error": str(exc)}
+    end = start + timedelta(minutes=max(5, int(duration_minutes)))
+    body = {"summary": title, "start": {"dateTime": _local(start)}, "end": {"dateTime": _local(end)}}
+    if location:
+        body["location"] = location
+    event = await _run(cal.events().insert(calendarId="primary", body=body))
+    return {"created": title, "when": _when.spoken(start, datetime.now()), "id": event.get("id")}
+
+
+# ---- Gmail ----------------------------------------------------------------------
+
+
+def _headers(msg: dict) -> dict[str, str]:
+    return {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
+
+
+def _sender(value: str) -> str:
+    name, addr = parseaddr(value)
+    return name or addr
+
+
+def _plain_text(part: dict) -> str:
+    """First text/plain body in a Gmail message payload (falls back to stripped HTML)."""
+    stack, html = [part], ""
+    while stack:
+        p = stack.pop(0)
+        data = p.get("body", {}).get("data")
+        if data:
+            text = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+            if p.get("mimeType") == "text/plain":
+                return text
+            if p.get("mimeType") == "text/html" and not html:
+                html = re.sub(r"<[^>]+>", " ", text)
+        stack.extend(p.get("parts", []))
+    return re.sub(r"\s+", " ", html).strip()
+
+
+async def count_unread() -> dict:
+    gmail = service("gmail")
+    if gmail is None:
+        return NOT_CONNECTED
+    label = await _run(gmail.users().labels().get(userId="me", id="INBOX"))
+    return {"unread": label.get("messagesUnread", 0)}
+
+
+async def list_emails(unread_only: bool = True, limit: int = 5, query: str = "") -> dict:
+    gmail = service("gmail")
+    if gmail is None:
+        return NOT_CONNECTED
+    q = " ".join(filter(None, ["in:inbox", "is:unread" if unread_only else "", query]))
+    found = await _run(gmail.users().messages().list(userId="me", q=q, maxResults=max(1, min(int(limit), 10))))
+    ids = [m["id"] for m in found.get("messages", [])]
+    msgs = await asyncio.gather(*(
+        _run(gmail.users().messages().get(userId="me", id=i, format="metadata",
+                                          metadataHeaders=["From", "Subject"])) for i in ids))
+    return {"emails": [
+        {"id": m["id"], "from": _sender(_headers(m).get("from", "")),
+         "subject": _headers(m).get("subject", "(no subject)"), "snippet": m.get("snippet", "")[:150]}
+        for m in msgs
+    ]}
+
+
+async def read_email(email_id: str) -> dict:
+    gmail = service("gmail")
+    if gmail is None:
+        return NOT_CONNECTED
+    m = await _run(gmail.users().messages().get(userId="me", id=email_id, format="full"))
+    h = _headers(m)
+    body = _plain_text(m.get("payload", {}))
+    return {"from": _sender(h.get("from", "")), "subject": h.get("subject", ""),
+            "body": body[:MAX_BODY] + (" ..." if len(body) > MAX_BODY else "")}
+
+
+async def reply_email(email_id: str, text: str) -> dict:
+    gmail = service("gmail")
+    if gmail is None:
+        return NOT_CONNECTED
+    original = await _run(gmail.users().messages().get(
+        userId="me", id=email_id, format="metadata",
+        metadataHeaders=["From", "Reply-To", "Subject", "Message-ID", "References"]))
+    h = _headers(original)
+    to = h.get("reply-to") or h.get("from", "")
+    if not to:
+        return {"error": "I can't tell who sent that email."}
+    msg = EmailMessage()
+    msg["To"] = to
+    subject = h.get("subject", "")
+    msg["Subject"] = subject if subject.lower().startswith("re:") else f"Re: {subject}"
+    if h.get("message-id"):
+        msg["In-Reply-To"] = h["message-id"]
+        msg["References"] = f"{h.get('references', '')} {h['message-id']}".strip()
+    msg.set_content(text)
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
+    await _run(gmail.users().messages().send(
+        userId="me", body={"raw": raw, "threadId": original.get("threadId")}))
+    return {"replied_to": _sender(to), "subject": msg["Subject"]}
+
+
+def get_tools() -> list[Tool]:
+    day = {"type": "string", "description": "'today', 'tomorrow', a weekday, or YYYY-MM-DD"}
+    return [
+        Tool("list_events", "Read the owner's Google Calendar for a day (default today).",
+             params([], day=day), list_events),
+        Tool("create_event",
+             "Add an event to the owner's Google Calendar, e.g. 'meeting at 4 pm tomorrow for 30 minutes'.",
+             params(["title", "time"], title={"type": "string"},
+                    time={"type": "string", "description": "start time, e.g. '16:00'"}, day=day,
+                    duration_minutes={"type": "integer", "description": "default 60"},
+                    location={"type": "string"}),
+             create_event),
+        Tool("list_emails",
+             "List emails in the owner's Gmail inbox (unread by default), with sender, subject and id. "
+             "query takes Gmail search words, e.g. 'from:amazon'.",
+             params([], unread_only={"type": "boolean"}, limit={"type": "integer", "description": "max 10"},
+                    query={"type": "string"}),
+             list_emails),
+        Tool("read_email", "Read one email (by id from list_emails) so it can be read out.",
+             params(["email_id"], email_id={"type": "string"}), read_email),
+        Tool("reply_email", "Reply to an email (by id from list_emails) with the owner's words.",
+             params(["email_id", "text"], email_id={"type": "string"},
+                    text={"type": "string", "description": "the reply, written as the owner"}),
+             reply_email, confirm='Reply to that email with: "{text}"?'),
+    ]
+
+
+if __name__ == "__main__":
+    login()
