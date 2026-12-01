@@ -1,0 +1,49 @@
+"""Daily agent (Jai Surya): reminders and alarms, notes and to-dos, weather and news, the morning
+briefing, Google Calendar, Gmail and WhatsApp.
+
+Kept separate from the Laptop agent so each specialist has a short tool list (the LLM picks
+tools better that way). Sending anything to another person asks the user first.
+"""
+
+from __future__ import annotations
+
+from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
+from app.tools import briefing, google, notes, reminders, whatsapp
+
+INSTRUCTIONS = """You are the Daily agent of {owner}'s personal assistant. You handle {owner}'s
+reminders and alarms, notes and to-do list, weather and news, the morning briefing, Google
+Calendar, Gmail and WhatsApp.
+
+Rules:
+- Times: pass the clock time as said ("17:30", "7 am") and the day as "today", "tomorrow", a
+  weekday or YYYY-MM-DD. For "in 20 minutes" use in_minutes. "Every day" -> repeat daily.
+- To cancel a reminder or tick off a to-do you don't have an id for, list them first.
+- Email: list_emails, then read_email for the one {owner} asks about. Summarise long emails in a
+  sentence or two instead of reading every word. Reply only with words {owner} approved.
+- WhatsApp needs the number with country code; if you only have a name, say you need the number.
+  You can't read WhatsApp messages, only send them or open a chat.
+- Morning briefing: one call to morning_briefing, then a short, friendly spoken summary: weather,
+  two or three headlines, today's calendar and reminders, how many to-dos and unread emails.
+- If Google isn't connected, say it needs a one-time setup on the laptop (python -m app.tools.google).
+- Reply in one or two short sentences that can be read aloud (a briefing may be four or five).
+  No lists, no markdown. Say clearly what you did, or what went wrong."""
+
+
+def daily_tools() -> list[Tool]:
+    return (reminders.get_tools() + notes.get_tools() + briefing.get_tools() + google.get_tools()
+            + whatsapp.get_tools())
+
+
+class DailyAgent(ToolLoopAgent):
+    def __init__(self, llm: LLM, usage: UsageTracker | None = None, owner: str = "the owner") -> None:
+        super().__init__(
+            name="daily",
+            description="The owner's daily organiser: sets, lists and cancels reminders and alarms; keeps "
+                        "notes and a to-do list; tells the weather and news; gives the morning briefing; "
+                        "reads and adds Google Calendar events; reads, summarises and replies to Gmail; "
+                        "sends WhatsApp messages from the laptop.",
+            instructions=INSTRUCTIONS.format(owner=owner),
+            tools=daily_tools(),
+            llm=llm,
+            usage=usage,
+        )

@@ -21,7 +21,8 @@ Three agents, one shared framework (`app/agents/base.py`), one Gemini API key in
 | Agent | Owner | File | Status |
 |---|---|---|---|
 | Coordinator | Hemanth | `app/agents/coordinator.py` | **done**: answers simple things itself, delegates, remembers confirmations per call; `CoordinatorBrain` plugs into voice + laptop |
-| Laptop | Jai Surya | `app/agents/laptop.py` | **done** (first tools): open/close/switch/list apps, volume, brightness, lock, sleep, shutdown/restart, find/open/move files, screenshot, type text. Tools in `app/tools/` |
+| Laptop | Jai Surya | `app/agents/laptop.py` | **done**: apps, volume, brightness, Wi-Fi/Bluetooth, power, files, read screen (OCR), screenshot, typing, browser/YouTube ([TOOLS.md](TOOLS.md)) |
+| Daily | Jai Surya | `app/agents/daily.py` | **done**: reminders + alarms, notes + to-dos, weather, news, morning briefing, Google Calendar, Gmail, WhatsApp ([TOOLS.md](TOOLS.md)) |
 | Communication | Nithin | `app/agents/communication.py` | **done**: place_call, send_sms, set_busy, get_busy_status, list_messages, get_call_result |
 | Gemini adapter | Hemanth | `app/agents/gemini.py` | **done** |
 

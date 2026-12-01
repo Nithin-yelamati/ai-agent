@@ -1,0 +1,95 @@
+"""Notes and to-dos (Jai Surya), kept in <data dir>/notes.json on the laptop. Works offline."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from app.agents.base import Tool, params
+from app.tools._shell import JsonStore, new_id
+
+STORE = JsonStore("notes.json", {"notes": [], "todos": []})
+SHOW = 10
+
+
+def _today() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _has_words(text: str, query: str) -> bool:
+    low = text.lower()
+    return all(w in low for w in query.lower().split())
+
+
+async def add_note(text: str) -> dict:
+    if not text.strip():
+        return {"error": "The note is empty."}
+    data = STORE.load()
+    note = {"id": new_id(), "text": text.strip(), "date": _today()}
+    data["notes"].append(note)
+    STORE.save(data)
+    return {"saved_note": note["text"], "id": note["id"]}
+
+
+async def find_notes(query: str = "") -> dict:
+    notes = [n for n in STORE.load()["notes"] if _has_words(n["text"], query)]
+    notes.reverse()  # newest first
+    return {"notes": notes[:SHOW], "total": len(notes)}
+
+
+async def delete_note(note_id: str) -> dict:
+    data = STORE.load()
+    kept = [n for n in data["notes"] if n["id"] != note_id]
+    if len(kept) == len(data["notes"]):
+        return {"error": f"No note with id {note_id}; use find_notes."}
+    data["notes"] = kept
+    STORE.save(data)
+    return {"deleted": note_id}
+
+
+async def add_todo(text: str) -> dict:
+    if not text.strip():
+        return {"error": "The to-do is empty."}
+    data = STORE.load()
+    todo = {"id": new_id(), "text": text.strip(), "done": False, "date": _today()}
+    data["todos"].append(todo)
+    STORE.save(data)
+    return {"added_todo": todo["text"], "id": todo["id"],
+            "open_todos": sum(not t["done"] for t in data["todos"])}
+
+
+async def list_todos(include_done: bool = False) -> dict:
+    todos = [t for t in STORE.load()["todos"] if include_done or not t["done"]]
+    return {"todos": todos[:SHOW * 2], "total": len(todos)}
+
+
+async def complete_todo(item: str) -> dict:
+    """`item` is an id, or words from the to-do ("milk" ticks off "buy milk")."""
+    data = STORE.load()
+    open_todos = [t for t in data["todos"] if not t["done"]]
+    hits = [t for t in open_todos if t["id"] == item] or [t for t in open_todos if _has_words(t["text"], item)]
+    if not hits:
+        return {"error": f"No open to-do matches {item!r}."}
+    if len(hits) > 1:
+        return {"error": "Several to-dos match; which one?", "matches": [t["text"] for t in hits[:5]]}
+    hits[0]["done"] = True
+    STORE.save(data)
+    return {"completed": hits[0]["text"], "open_todos": len(open_todos) - 1}
+
+
+def get_tools() -> list[Tool]:
+    return [
+        Tool("add_note", "Save a note the owner dictates, e.g. 'note: the wifi password is on the router'.",
+             params(["text"], text={"type": "string"}), add_note),
+        Tool("find_notes", "Find saved notes containing some words, newest first; empty query = latest notes.",
+             params([], query={"type": "string"}), find_notes),
+        Tool("delete_note", "Delete a saved note by its id (from find_notes).",
+             params(["note_id"], note_id={"type": "string"}), delete_note,
+             confirm="Delete that note?"),
+        Tool("add_todo", "Add an item to the owner's to-do list, e.g. 'buy milk'.",
+             params(["text"], text={"type": "string"}), add_todo),
+        Tool("list_todos", "Read the to-do list (open items; include_done for finished ones too).",
+             params([], include_done={"type": "boolean"}), list_todos),
+        Tool("complete_todo",
+             "Tick off a to-do as done, by its id or by words from it, e.g. 'milk' for 'buy milk'.",
+             params(["item"], item={"type": "string"}), complete_todo),
+    ]

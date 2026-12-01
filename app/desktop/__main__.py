@@ -55,6 +55,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--list-devices", action="store_true", help="show audio devices and exit")
     p.add_argument("--no-beep", action="store_true", help="no beeps when it starts/stops listening")
     p.add_argument("--silent", action="store_true", help="text mode: print replies without speaking")
+    p.add_argument("--widget", action="store_true",
+                   help="show a small always-on-top window with what it heard and is doing")
+    p.add_argument("--no-offline", action="store_true",
+                   help="don't fall back to basic offline commands when the AI service is unreachable")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -143,6 +147,10 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     from app.desktop.audio import NullOutput, NullTTS
 
     brain = load_brain(settings)
+    if not args.no_offline:
+        from app.desktop.offline import OfflineFallbackBrain
+
+        brain = OfflineFallbackBrain(brain)
     if voice_out:
         from app.desktop.audio import SpeakerOutput
         from app.voice.tts import ElevenLabsTTS
@@ -173,8 +181,17 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     printer = Printer(args.mode, settings.wake_word)
     if args.mode == "wake":
         options.wake_phrases = [printer.wake_phrase]
+    on_status = printer
+    if args.widget:
+        from app.desktop.widget import Widget, tee
+
+        widget = Widget().start()
+        if widget.available:
+            on_status = tee(printer, widget)
+        else:
+            print("(The widget needs a desktop with tkinter; continuing without it.)")
     assistant = LocalAssistant(brain=brain, stt=stt, tts=tts, output=output, language=lang,
-                               options=options, on_status=printer,
+                               options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
 
