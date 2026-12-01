@@ -9,7 +9,7 @@ asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import apps, browser, files, keyboard, screen, system
+from app.tools import apps, browser, files, forms, keyboard, screen, system
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
 Windows laptop: apps and windows, volume, brightness, Wi-Fi and Bluetooth, lock/sleep/shut down,
@@ -25,6 +25,12 @@ Rules:
 - "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
   error, say in one or two sentences what it means and how to fix it.
 - Web: play_youtube for songs and videos, open_website for an address, web_search for anything else.
+- Web forms happen in your own browser window (not the owner's Chrome): open_form_page with the
+  link, then get_my_details and fill_form with everything you know, in one call. Then tell the owner,
+  briefly, what's still required and ask for it; fields marked secret (passwords, OTPs, card details)
+  the owner types in that window themselves. Only submit_form when the owner asks you to submit.
+  Offer to save new details they give you (save_my_details), never secrets or ID numbers.
+  If a site needs a login, ask the owner to log in in that window once, then use read_form.
 - Reply in one or two short sentences that can be read aloud. No lists, no markdown, and no
   full file paths unless asked; say the file name instead.
 - Say clearly what you did, or what went wrong."""
@@ -32,7 +38,7 @@ Rules:
 
 def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
-            + keyboard.get_tools() + browser.get_tools())
+            + keyboard.get_tools() + browser.get_tools() + forms.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):
@@ -43,7 +49,8 @@ class LaptopAgent(ToolLoopAgent):
                         "volume and brightness; turns Wi-Fi and Bluetooth on/off; locks, sleeps, shuts "
                         "down or restarts it; finds, opens and moves files; reads the text on screen and "
                         "takes screenshots; types text into the app in front; searches the web, opens "
-                        "websites and plays YouTube.",
+                        "websites and plays YouTube; fills in web forms (and remembers the owner's "
+                        "details for them).",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=laptop_tools(),
             llm=llm,

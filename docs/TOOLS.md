@@ -5,7 +5,7 @@ Two specialist agents use the tools in `app/tools/` (one module per area, Contra
 
 | Agent | Tools |
 |---|---|
-| **Laptop** (`app/agents/laptop.py`) | `apps` open/close/switch/list · `system` volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown · `files` find/open/move · `screen` screenshot, read the screen (OCR) · `keyboard` type text · `browser` search, open site, play YouTube |
+| **Laptop** (`app/agents/laptop.py`) | `apps` open/close/switch/list · `system` volume, brightness, Wi-Fi, Bluetooth, lock, sleep, shutdown · `files` find/open/move · `screen` screenshot, read the screen (OCR) · `keyboard` type text · `browser` search, open site, play YouTube · `forms` fill in web forms |
 | **Daily** (`app/agents/daily.py`) | `reminders` reminders + alarms · `notes` notes + to-dos · `briefing` weather, news, morning briefing · `google` Calendar + Gmail · `whatsapp` send / open chat |
 
 They're split so that each LLM picks from a short list of tools. Anything that deletes, sends, shuts down or can
@@ -14,7 +14,7 @@ lose work asks first (`confirm=`).
 ## Setup
 
 ```bash
-pip install -r requirements-desktop.txt   # Pillow (screen), Google client libraries
+pip install -r requirements-desktop.txt   # Pillow (screen), Google client libraries, Playwright (forms)
 ```
 
 `.env`:
@@ -53,6 +53,31 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   and says so. Reading WhatsApp messages isn't possible this way.
 - **Weather and news** use free sources with no keys: Open-Meteo, and Google News RSS in en/hi/te.
 
+## Filling in web forms
+
+> "Fill in the registration form at example.com/register with my details."
+
+1. **`open_form_page`** opens the link in the **assistant's own Chrome window** and lists the fields
+   (label, type, options, required). Chrome doesn't let programs take over your everyday window, so the
+   assistant has its own window with a saved profile (`<data dir>/browser-profile`). Log in to a site there
+   once and it stays logged in. It uses your installed Chrome (or Edge), so there's no extra download.
+2. **`get_my_details`** fetches your saved details (name, email, phone, address...), and **`fill_form`** fills
+   everything it can in one go. This works for text boxes, dropdowns, radio buttons, checkboxes, dates, and
+   Google-Forms-style buttons.
+3. It tells you what's **still required** and asks you for it, and offers to remember new details
+   (`save_my_details`).
+4. **`submit_form`** only runs after you say yes. Then it reads back what the page says, e.g. "Thanks, you're
+   registered".
+
+Never filled, even if you ask: **passwords, OTPs, card numbers, CVVs, PINs**. They're marked secret, and
+you type them in that window yourself. Saved details stay on the laptop (`profile.json`). Passwords, card
+details and ID numbers (Aadhaar, PAN, passport) are never saved. Field matching is strict ("Shoe size" will
+never fill "Size").
+
+Limits: dropdowns built from custom widgets (not a real `<select>`) and file uploads aren't supported yet,
+and CAPTCHAs are for you to solve. For a multi-page form, say "next" and it submits the page (after a yes)
+and reads the next one.
+
 ## Desktop app extras
 
 ```bash
@@ -70,6 +95,6 @@ python -m app.desktop --no-offline        # turn off the offline fallback
 
 ## Not done yet
 
-- Filling in web forms (needs browser automation, e.g. Playwright).
+- Custom (non-`<select>`) dropdowns and file uploads in web forms.
 - Reading WhatsApp and SMS aloud (no personal WhatsApp API; SMS goes through Nithin's Communication agent).
 - Offline speech-to-text.
