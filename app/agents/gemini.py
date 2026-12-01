@@ -13,16 +13,21 @@ Try it with your own key (GEMINI_API_KEY in .env):
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import uuid
 from collections import OrderedDict
 from typing import Any
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.agents.base import LLMMessage, LLMResponse, ToolCall
 from app.config import Settings
+
+log = logging.getLogger(__name__)
 
 
 class GeminiLLM:
@@ -30,6 +35,8 @@ class GeminiLLM:
     except a small cache of thought signatures, keyed by tool-call id)."""
 
     max_signatures = 1024
+    server_error_retries = 1  # one quick retry on a 5xx
+    retry_delay = 0.5
 
     def __init__(
         self,
@@ -69,9 +76,18 @@ class GeminiLLM:
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=self.temperature,
         )
-        response = await self.client.aio.models.generate_content(
-            model=self.model, contents=self._contents(messages), config=config
-        )
+        contents = self._contents(messages)
+        for attempt in range(self.server_error_retries + 1):
+            try:
+                response = await self.client.aio.models.generate_content(
+                    model=self.model, contents=contents, config=config
+                )
+                break
+            except genai_errors.ServerError:  # 5xx: Google had a hiccup. Not 429: retrying burns quota.
+                if attempt == self.server_error_retries:
+                    raise
+                log.warning("Gemini server error, retrying once")
+                await asyncio.sleep(self.retry_delay)
         return self._parse(response)
 
     # ---- framework -> Gemini -------------------------------------------------

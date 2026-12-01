@@ -291,3 +291,95 @@ def test_loads_as_brain_impl_without_container_loop():
     c = build_container(s, store=MemoryCallStore(), telephony=FakeTelephony(), stt=FakeSTT(), tts=FakeTTS())
     assert isinstance(c.brain.main, CoordinatorBrain)
     assert c.brain.main._coordinator is None  # agents are built on first use, not at startup
+
+
+# ---- multi-step requests -------------------------------------------------------------------
+
+
+class PlainAgent:
+    """A specialist that just does the job and reports back."""
+
+    def __init__(self, name: str, summary: str, data: dict | None = None) -> None:
+        self.name, self.description = name, f"The {name} agent."
+        self.summary, self.data = summary, data or {}
+        self.tasks: list[Task] = []
+
+    async def run(self, task: Task) -> AgentResult:
+        self.tasks.append(task)
+        return AgentResult(ok=True, summary=self.summary, data=self.data)
+
+    async def confirm(self, confirmation_id, approved):
+        return AgentResult(ok=False, summary="nothing pending")
+
+
+def test_dependent_steps_run_in_order_with_real_values():
+    daily = PlainAgent("daily", "You're free from 5 pm to 7 pm.", {"free": "17:00-19:00"})
+    comm = FakeAgent()
+    llm = ScriptedLLM(
+        call("ask_daily_agent", instruction="When am I free this evening?"),
+        call("ask_communication_agent", instruction="Text +919812345678: I'm free at 5 pm, call me."),
+        say("You're free at 5. Should I text Ravi that you're free at 5 pm?"),
+    )
+    out = collect(brain(llm, [daily, comm]).respond(local(), [], "Check when I'm free and text Ravi"))
+    assert out == ["You're free at 5. Should I text Ravi that you're free at 5 pm?"]
+    assert daily.tasks[0].instruction == "When am I free this evening?"
+    assert "5 pm" in comm.tasks[0].instruction  # second step used the first step's result
+    second_request = llm.requests[1]["messages"]
+    assert any(m.role == "tool" and "17:00-19:00" in m.content for m in second_request)
+    assert {t["name"] for t in llm.requests[0]["tools"]} >= {"ask_daily_agent", "ask_communication_agent"}
+
+
+def test_after_yes_the_remaining_steps_are_finished():
+    comm, daily = FakeAgent(), PlainAgent("daily", "Reminder set for 6 pm.")
+    llm = ScriptedLLM(
+        call("ask_communication_agent", instruction="Call +919812345678, ask if free at 6"),
+        say("Should I call Ravi and ask if he's free at 6?"),
+        call("confirm_action", confirmation_id="conf1", approved=True),
+        call("ask_daily_agent", instruction="Remind me at 6 pm to meet Ravi"),
+        say("Calling Ravi now, and I've set a reminder for 6."),
+    )
+    b = brain(llm, [comm, daily])
+    request = "Ask Ravi if he's free at 6, then remind me at 6 to meet him"
+    collect(b.respond(local(), [], request))
+    out = collect(b.respond(local(), [Turn("user", request), Turn("assistant", "Should I call Ravi...?")], "yes"))
+    assert out == ["Calling Ravi now, and I've set a reminder for 6."]
+    pending = context_of(llm, 2)["pending_confirmation"]
+    assert pending["confirmation_id"] == "conf1" and pending["original_request"] == request
+    assert comm.confirmed == [("conf1", True)] and daily.tasks  # step after the confirmation ran
+
+
+def test_new_confirmation_after_yes_keeps_the_original_request():
+    comm = FakeAgent()
+    llm = ScriptedLLM(
+        call("ask_communication_agent", instruction="call A"), say("Call A?"),
+        call("confirm_action", confirmation_id="conf1", approved=True),
+        call("ask_communication_agent", instruction="call B"), say("Done A. Call B too?"),
+        say("ok"),
+    )
+    b = brain(llm, [comm])
+    collect(b.respond(local(), [], "Call A, then call B"))
+    collect(b.respond(local(), [], "yes"))
+    collect(b.respond(local(), [], "hmm"))
+    assert context_of(llm)["pending_confirmation"]["original_request"] == "Call A, then call B"
+
+
+def test_unrelated_question_does_not_inherit_the_old_request():
+    comm = FakeAgent()
+    llm = ScriptedLLM(
+        call("ask_communication_agent", instruction="call A"), say("Call A?"),
+        call("ask_communication_agent", instruction="call B"), say("Call B?"),
+        say("ok"),
+    )
+    b = brain(llm, [comm])
+    collect(b.respond(local(), [], "Call A"))
+    collect(b.respond(local(), [], "Actually, call B"))  # no confirm_action: a new request
+    collect(b.respond(local(), [], "hmm"))
+    assert context_of(llm)["pending_confirmation"]["original_request"] == "Actually, call B"
+
+
+def test_too_many_steps_gets_a_clear_spoken_message():
+    daily = PlainAgent("daily", "ok")
+    llm = ScriptedLLM(*[call("ask_daily_agent", instruction=f"step {i}") for i in range(6)])
+    out = collect(brain(llm, [daily]).respond(local("te-IN"), [], "do everything"))
+    assert out == ["ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి."]
+    assert len(daily.tasks) == 6
