@@ -1,0 +1,150 @@
+"""System tools (Jai Surya): volume, brightness, lock, sleep, shut down / restart.
+
+Volume uses the keyboard's volume keys (each press moves Windows volume by 2), so it needs
+no extra packages. Wi-Fi and Bluetooth need admin rights and are not here yet.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from app.agents.base import Tool, params
+from app.tools._shell import NOT_WINDOWS, is_windows, powershell, run
+
+VK_VOLUME_MUTE = 0xAD
+VK_VOLUME_DOWN = 0xAE
+VK_VOLUME_UP = 0xAF
+KEYEVENTF_KEYUP = 0x2
+VOLUME_STEP = 2  # percent per key press on Windows
+SHUTDOWN_DELAY = 15  # seconds, so "cancel the shutdown" still works
+
+
+def _press(vk: int, times: int) -> None:
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    for _ in range(times):
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+
+
+def _clamp(value: float, low: int = 0, high: int = 100) -> int:
+    return max(low, min(high, round(value)))
+
+
+async def set_volume(level: int) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    level = _clamp(level)
+    # We can't read the current level without extra packages, so go to 0 and count up.
+    await asyncio.to_thread(_press, VK_VOLUME_DOWN, 100 // VOLUME_STEP)
+    await asyncio.to_thread(_press, VK_VOLUME_UP, level // VOLUME_STEP)
+    return {"volume": level - level % VOLUME_STEP}
+
+
+async def change_volume(by: int) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    by = _clamp(by, -100, 100)
+    presses = abs(by) // VOLUME_STEP
+    if presses:
+        await asyncio.to_thread(_press, VK_VOLUME_UP if by > 0 else VK_VOLUME_DOWN, presses)
+    return {"changed_by": presses * VOLUME_STEP * (1 if by > 0 else -1)}
+
+
+async def toggle_mute() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    await asyncio.to_thread(_press, VK_VOLUME_MUTE, 1)
+    return {"toggled_mute": True}
+
+
+async def set_brightness(level: int) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    level = _clamp(level)
+    script = ("$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods "
+              "-ErrorAction SilentlyContinue | Select-Object -First 1;"
+              "if (-not $m) { 'unsupported'; exit }"
+              "Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness "
+              "-Arguments @{Timeout=1; Brightness=[byte]$env:ARG_LEVEL} | Out-Null; 'ok'")
+    out = await powershell(script, level=str(level))
+    if "ok" not in out.stdout:
+        return {"error": "This screen's brightness can't be changed from here (external monitor?)."}
+    return {"brightness": level}
+
+
+async def lock_screen() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    import ctypes
+
+    ctypes.windll.user32.LockWorkStation()
+    return {"locked": True}
+
+
+def _suspend() -> None:
+    import ctypes
+
+    ctypes.windll.powrprof.SetSuspendState(False, True, False)  # sleep, not hibernate
+
+
+async def sleep_computer() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    # Start sleeping after we've replied, so the answer still gets spoken.
+    asyncio.get_running_loop().call_later(3, _suspend)
+    return {"sleeping_in_seconds": 3}
+
+
+async def _shutdown(flag: str, done: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    out = await run(["shutdown", flag, "/t", str(SHUTDOWN_DELAY)])
+    if out.returncode != 0:
+        return {"error": (out.stderr or out.stdout).strip()[:200] or "shutdown failed"}
+    return {done: True, "in_seconds": SHUTDOWN_DELAY, "cancel_with": "cancel_shutdown"}
+
+
+async def shutdown_computer() -> dict:
+    return await _shutdown("/s", "shutting_down")
+
+
+async def restart_computer() -> dict:
+    return await _shutdown("/r", "restarting")
+
+
+async def cancel_shutdown() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    out = await run(["shutdown", "/a"])
+    if out.returncode != 0:
+        return {"error": "There was no shutdown or restart to cancel."}
+    return {"cancelled": True}
+
+
+def get_tools() -> list[Tool]:
+    percent = {"type": "integer", "description": "0 to 100"}
+    return [
+        Tool("set_volume", "Set the speaker volume to a level from 0 to 100, e.g. 'volume 30'.",
+             params(["level"], level=percent), set_volume),
+        Tool("change_volume",
+             "Turn the volume up or down by an amount: positive is louder, negative is quieter. "
+             "Use about 20 for a plain 'louder' / 'quieter'.",
+             params(["by"], by={"type": "integer", "description": "-100 to 100"}), change_volume),
+        Tool("toggle_mute", "Mute the speakers, or unmute them if they are muted.", params(), toggle_mute),
+        Tool("set_brightness", "Set the laptop screen brightness from 0 to 100.",
+             params(["level"], level=percent), set_brightness),
+        Tool("lock_screen", "Lock the laptop (shows the sign-in screen). Nothing is closed.",
+             params(), lock_screen),
+        Tool("sleep_computer", "Put the laptop to sleep a few seconds from now.", params(), sleep_computer,
+             confirm="Put the laptop to sleep?"),
+        Tool("shutdown_computer",
+             f"Shut down the laptop in {SHUTDOWN_DELAY} seconds (cancel_shutdown stops it). Unsaved work is lost.",
+             params(), shutdown_computer, confirm="Shut down the laptop? Unsaved work will be lost."),
+        Tool("restart_computer",
+             f"Restart the laptop in {SHUTDOWN_DELAY} seconds (cancel_shutdown stops it). Unsaved work is lost.",
+             params(), restart_computer, confirm="Restart the laptop? Unsaved work will be lost."),
+        Tool("cancel_shutdown", "Cancel a shutdown or restart that hasn't happened yet.",
+             params(), cancel_shutdown),
+    ]

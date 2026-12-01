@@ -1,0 +1,275 @@
+"""Laptop tools + Laptop agent (Jai Surya). OS calls are mocked, so this runs on any CI machine."""
+
+import asyncio
+import os
+import subprocess
+import time
+
+import pytest
+
+from app.agents.base import AgentRegistry, Task
+from app.agents.laptop import LaptopAgent, laptop_tools
+from app.agents.tool_contract import check_tools
+from app.tools import _shell, apps, files, keyboard, screen, system
+from tests.test_agents import ScriptedLLM, call, say, tool_results
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def done(stdout="", returncode=0, stderr=""):
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
+
+
+class Recorder:
+    """Stands in for _shell.run / _shell.powershell: records calls, returns scripted output."""
+
+    def __init__(self, *outputs):
+        self.outputs = list(outputs)
+        self.calls = []
+
+    async def __call__(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self.outputs.pop(0) if self.outputs else done()
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    for module in (apps, system, keyboard):
+        monkeypatch.setattr(module, "is_windows", lambda: True)
+
+
+# ---- apps ---------------------------------------------------------------------
+
+
+def test_find_app_tries_known_launch_targets_in_order(monkeypatch):
+    monkeypatch.setattr(apps, "_app_paths", lambda exe: None)
+    monkeypatch.setattr(apps, "_start_menu",
+                        lambda n: r"C:\SM\Visual Studio Code.lnk" if n == "Visual Studio Code" else None)
+    monkeypatch.setattr(apps.shutil, "which", lambda n: None)
+    assert apps.find_app("  the VS  Code app ") == r"C:\SM\Visual Studio Code.lnk"
+    assert apps.find_app("Settings") == "ms-settings:"
+
+
+def test_find_app_unknown_name_uses_start_menu_then_path(monkeypatch):
+    monkeypatch.setattr(apps, "_app_paths", lambda exe: None)
+    monkeypatch.setattr(apps, "_start_menu", lambda n: None)
+    monkeypatch.setattr(apps.shutil, "which", lambda n: r"C:\Tools\zoom.exe" if n == "zoom.exe" else None)
+    assert apps.find_app("Zoom") == r"C:\Tools\zoom.exe"
+    assert apps.find_app("Nothing Here") is None
+
+
+def test_open_app(monkeypatch, windows):
+    launched = []
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\chrome.exe" if n == "Chrome" else None)
+    monkeypatch.setattr(apps, "_launch", launched.append)
+    assert run(apps.open_app("Chrome")) == {"opened": "Chrome"}
+    assert launched == [r"C:\chrome.exe"]
+    assert "couldn't find" in run(apps.open_app("Foo"))["error"]
+
+
+def test_tools_say_so_when_not_on_windows(monkeypatch):
+    monkeypatch.setattr(apps, "is_windows", lambda: False)
+    monkeypatch.setattr(system, "is_windows", lambda: False)
+    assert run(apps.open_app("Chrome")) == _shell.NOT_WINDOWS
+    assert run(system.set_volume(50)) == _shell.NOT_WINDOWS
+
+
+def test_close_app_is_graceful_and_protects_windows(monkeypatch, windows):
+    shell = Recorder(done('"chrome.exe","123"'), done("SUCCESS"))
+    monkeypatch.setattr(apps, "run", shell)
+    assert run(apps.close_app("Google Chrome")) == {"closed": "Google Chrome"}
+    assert shell.calls[1][0][0] == ["taskkill", "/IM", "chrome.exe"]  # no /F: app may ask to save
+
+    assert "won't close" in run(apps.close_app("File Explorer"))["error"]
+    monkeypatch.setattr(apps, "run", Recorder(done("INFO: No tasks are running")))
+    assert "isn't running" in run(apps.close_app("Notepad"))["error"]
+
+
+def test_switch_to_app_passes_the_name_as_data_not_code(monkeypatch, windows):
+    ps = Recorder(done("Inbox - Google Chrome\n"), done(""))
+    monkeypatch.setattr(apps, "powershell", ps)
+    assert run(apps.switch_to_app("Chrome")) == {"switched_to": "Inbox - Google Chrome"}
+    script, kwargs = ps.calls[0][0][0], ps.calls[0][1]
+    assert kwargs == {"query": "chrome", "process": "chrome"} and "chrome" not in script.lower()
+    assert "no open window" in run(apps.switch_to_app("x'; Remove-Item C:\\")).get("error", "")
+
+
+def test_list_open_apps(monkeypatch, windows):
+    monkeypatch.setattr(apps, "powershell", Recorder(done('{"ProcessName":"Code","MainWindowTitle":"x.py"}')))
+    assert run(apps.list_open_apps()) == {"apps": [{"app": "Code", "window": "x.py"}]}
+
+
+# ---- system -------------------------------------------------------------------
+
+
+@pytest.fixture
+def presses(monkeypatch, windows):
+    pressed = []
+    monkeypatch.setattr(system, "_press", lambda vk, times: pressed.append((vk, times)))
+    return pressed
+
+
+def test_set_volume_goes_to_zero_then_up(presses):
+    assert run(system.set_volume(37)) == {"volume": 36}
+    assert presses == [(system.VK_VOLUME_DOWN, 50), (system.VK_VOLUME_UP, 18)]
+    presses.clear()
+    assert run(system.set_volume(150)) == {"volume": 100}
+    assert presses[-1] == (system.VK_VOLUME_UP, 50)
+
+
+def test_change_volume(presses):
+    assert run(system.change_volume(-20)) == {"changed_by": -20}
+    assert presses == [(system.VK_VOLUME_DOWN, 10)]
+
+
+def test_shutdown_waits_and_can_be_cancelled(monkeypatch, windows):
+    shell = Recorder(done(), done())
+    monkeypatch.setattr(system, "run", shell)
+    assert run(system.shutdown_computer())["in_seconds"] == system.SHUTDOWN_DELAY
+    assert run(system.cancel_shutdown()) == {"cancelled": True}
+    assert [c[0][0] for c in shell.calls] == [["shutdown", "/s", "/t", "15"], ["shutdown", "/a"]]
+
+
+def test_brightness_on_a_screen_without_support(monkeypatch, windows):
+    monkeypatch.setattr(system, "powershell", Recorder(done("unsupported")))
+    assert "can't be changed" in run(system.set_brightness(50))["error"]
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(system, "powershell", ps)
+    assert run(system.set_brightness(70)) == {"brightness": 70}
+    assert ps.calls[0][1] == {"level": "70"}
+
+
+# ---- files --------------------------------------------------------------------
+
+
+@pytest.fixture
+def profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(_shell, "home", lambda: tmp_path)
+    monkeypatch.setattr(files, "home", lambda: tmp_path)
+
+    def make(rel: str, age_days: float = 0) -> str:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+        stamp = time.time() - age_days * 86400
+        os.utime(path, (stamp, stamp))
+        return str(path)
+
+    return make
+
+
+def test_find_file_matches_all_words_newest_first(profile):
+    new = profile("Documents/Resume_2025.pdf", age_days=1)
+    old = profile("Downloads/resume-old.pdf", age_days=30)
+    profile("Downloads/resume.docx")
+    profile("Documents/node_modules/resume.pdf")
+    profile("Documents/.cache/resume.pdf")
+
+    out = run(files.find_file("resume pdf"))
+    assert [f["path"] for f in out["files"]] == [new, old]
+    assert out["files"][0]["folder"] == "Documents"
+
+    in_downloads = run(files.find_file("resume", folder="my downloads"))
+    assert {f["name"] for f in in_downloads["files"]} == {"resume-old.pdf", "resume.docx"}
+    assert "couldn't find a folder" in run(files.find_file("x", folder="nowhere"))["error"]
+
+
+def test_find_file_stops_at_the_time_budget(profile, monkeypatch):
+    profile("Documents/a/notes.txt")
+    monkeypatch.setattr(files, "SEARCH_SECONDS", -1)
+    assert "stopped early" in run(files.find_file("notes"))["note"]
+
+
+def test_open_file_refuses_programs(profile, monkeypatch):
+    opened = []
+    monkeypatch.setattr(files, "_open", opened.append)
+    doc = profile("Documents/plan.pdf")
+    assert run(files.open_file(doc)) == {"opened": "plan.pdf"}
+    assert "program or script" in run(files.open_file(profile("Downloads/setup.exe")))["error"]
+    assert "no file" in run(files.open_file(doc + ".missing"))["error"]
+    assert len(opened) == 1
+
+
+def test_move_file_never_overwrites(profile, tmp_path):
+    src = profile("Downloads/photo.jpg")
+    (tmp_path / "Pictures").mkdir()
+    assert run(files.move_file(src, "pictures"))["moved"] == "photo.jpg"
+    assert (tmp_path / "Pictures/photo.jpg").exists() and not os.path.exists(src)
+
+    again = profile("Downloads/photo.jpg")
+    assert "didn't overwrite" in run(files.move_file(again, "Pictures"))["error"]
+    assert "no folder" in run(files.move_file(again, "Nowhere"))["error"]
+
+
+# ---- screen + keyboard ------------------------------------------------------------
+
+
+def test_screenshot_saved_in_pictures(profile, tmp_path, monkeypatch):
+    (tmp_path / "Pictures").mkdir()
+    saved = []
+    monkeypatch.setattr(screen, "_grab", saved.append)
+    out = run(screen.take_screenshot())
+    assert out["folder"] == str(tmp_path / "Pictures" / "Screenshots")
+    assert saved[0].name.startswith("assistant-") and saved[0].suffix == ".png"
+
+
+def test_key_events_unicode_and_safe_new_lines():
+    events = keyboard.key_events("a\nత😀")
+    unicode = keyboard.KEYEVENTF_UNICODE
+    up = keyboard.KEYEVENTF_KEYUP
+    assert events[:2] == [(0, ord("a"), unicode), (0, ord("a"), unicode | up)]
+    # new line = Shift+Enter, so a chat app never sends the message by itself
+    assert events[2:6] == [(keyboard.VK_SHIFT, 0, 0), (keyboard.VK_RETURN, 0, 0),
+                           (keyboard.VK_RETURN, 0, up), (keyboard.VK_SHIFT, 0, up)]
+    assert events[6] == (0, ord("త"), unicode)
+    assert [e[1] for e in events[8:]] == [0xD83D, 0xD83D, 0xDE00, 0xDE00]  # emoji = surrogate pair
+
+
+def test_type_text(monkeypatch, windows):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    assert run(keyboard.type_text("hi")) == {"typed_characters": 2}
+    assert len(sent[0]) == 4
+    assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
+
+
+# ---- the agent ------------------------------------------------------------------
+
+
+def test_laptop_tools_follow_the_contract():
+    tools = laptop_tools()
+    assert check_tools(tools) == []
+    risky = {t.name for t in tools if t.confirm}
+    assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file"}
+
+
+def test_laptop_agent_opens_an_app(monkeypatch, windows):
+    monkeypatch.setattr(apps, "find_app", lambda n: "code.lnk")
+    monkeypatch.setattr(apps, "_launch", lambda target: None)
+    llm = ScriptedLLM(call(("open_app", {"name": "VS Code"})), say("VS Code is open."))
+    agent = LaptopAgent(llm, owner="Jai Surya")
+    result = run(agent.run(Task("open VS Code")))
+    assert result.ok and result.summary == "VS Code is open."
+    assert tool_results(llm, 1) == {"open_app": {"opened": "VS Code"}}
+    assert "Jai Surya" in llm.requests[0]["system"]
+
+
+def test_laptop_agent_closes_only_after_yes(monkeypatch, windows):
+    shell = Recorder(done('"chrome.exe"'), done("SUCCESS"))
+    monkeypatch.setattr(apps, "run", shell)
+    llm = ScriptedLLM(call(("close_app", {"name": "Chrome"})), say("Closed Chrome."))
+    agent = LaptopAgent(llm)
+    first = run(agent.run(Task("close chrome")))
+    assert first.needs_confirmation and "Close Chrome?" in first.summary
+    assert shell.calls == []  # nothing happened yet
+    second = run(agent.confirm(first.needs_confirmation.id, approved=True))
+    assert second.summary == "Closed Chrome." and second.data["close_app"] == {"closed": "Chrome"}
+
+
+def test_coordinator_can_delegate_to_laptop():
+    registry = AgentRegistry()
+    registry.register(LaptopAgent(ScriptedLLM()))
+    names = [t.name for t in registry.delegation_tools()]
+    assert "ask_laptop_agent" in names
