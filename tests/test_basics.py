@@ -60,3 +60,20 @@ def test_settings_ws_url_and_language_fallback():
     assert Settings(public_base_url="https://abc.ngrok.app").stream_ws_url == "wss://abc.ngrok.app/voice/stream"
     assert get_language("xx-XX").code == "en-IN"
     assert get_language("te-IN").stt_code is None
+
+
+def test_deepgram_keyterms_query():
+    from urllib.parse import parse_qs
+
+    from app.voice.stt import MAX_KEYTERMS, build_listen_query
+
+    q = parse_qs(build_listen_query(language="en-IN", model="nova-3", encoding="linear16", sample_rate=16000,
+                                    keyterms=["Hemanth", "VS  Code", "hemanth", ""]))
+    assert q["keyterm"] == ["Hemanth", "VS Code"] and "keywords" not in q
+    q = parse_qs(build_listen_query(language="hi", model="nova-2", encoding="mulaw", sample_rate=8000,
+                                    keyterms=["Hemanth"]))
+    assert q["keywords"] == ["Hemanth:2"] and q["encoding"] == ["mulaw"]
+    many = [f"name{i}" for i in range(80)]
+    q = parse_qs(build_listen_query(language="en", model="nova-3", encoding="linear16", sample_rate=16000,
+                                    keyterms=many))
+    assert len(q["keyterm"]) == MAX_KEYTERMS

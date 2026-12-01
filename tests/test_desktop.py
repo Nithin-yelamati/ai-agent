@@ -59,7 +59,7 @@ class SlowBrain(EchoBrain):
             await asyncio.sleep(0.01)
 
 
-def make(brain=None, stt=None, **opts):
+def make(brain=None, stt=None, keyterm_source=None, **opts):
     stt = stt or FakeSTT()
     tts, out, store = FakeTTS(), FakeOutput(), MemoryCallStore()
     events: list[tuple[str, str]] = []
@@ -67,7 +67,7 @@ def make(brain=None, stt=None, **opts):
     options = AssistantOptions(stt_language="en-IN", stt_model="nova-3", **settings)
     a = LocalAssistant(brain=brain or EchoBrain(), stt=stt, tts=tts, output=out,
                        language=get_language("en-IN"), options=options, store=store,
-                       on_status=lambda k, t: events.append((k, t)))
+                       on_status=lambda k, t: events.append((k, t)), keyterm_source=keyterm_source)
     return a, stt, tts, out, store, events
 
 
@@ -80,7 +80,7 @@ def test_wake_listen_reply_followup_then_idle():
         a, stt, tts, out, store, events = make()
         await a.on_wake()
         assert a.state is State.LISTENING
-        assert stt.open_kwargs == {"encoding": "linear16", "sample_rate": 16000}
+        assert stt.open_kwargs == {"encoding": "linear16", "sample_rate": 16000, "keyterms": []}
         assert out.played[0] == a._beep_on
 
         await a.on_audio(FRAME)  # during the beep: ignored so it doesn't hear itself
@@ -357,3 +357,82 @@ def test_speaker_stop_cuts_playback_quickly():
 def test_tone_is_valid_pcm():
     pcm = tone(880, 100, 24000)
     assert len(pcm) == 2400 * 2
+
+
+# ---- recognising names, goodbye, repeated wake word --------------------------------
+
+def test_contact_names_are_sent_to_speech_to_text():
+    async def scenario():
+        async def contacts():
+            return ["Hemanth", "Jai Surya", "Amma"]
+
+        a, stt, *_ = make(keyterm_source=contacts, keyterms=["Nithin", "VS Code"], beeps=False)
+        await a.start()
+        await a.on_wake()
+        assert stt.open_kwargs["keyterms"] == ["Nithin", "VS Code", "Hemanth", "Jai Surya", "Amma"]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_broken_contact_lookup_never_blocks_listening():
+    async def scenario():
+        async def broken():
+            raise ConnectionError("firestore down")
+
+        a, stt, *_ = make(keyterm_source=broken, keyterms=["Nithin"], beeps=False)
+        await a.start()
+        await a.on_wake()
+        assert a.state is State.LISTENING
+        assert stt.open_kwargs["keyterms"] == ["Nithin"]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_goodbye_ends_the_conversation():
+    async def scenario():
+        a, stt, tts, *_ = make(beeps=False)
+        await a.on_wake()
+        await say(stt, "Okay. Bye.")
+        await a.wait_idle()
+        assert tts.spoken  # it still answers before going quiet
+        assert a.state is State.IDLE  # no 8 s follow-up window
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_long_sentence_with_bye_is_not_a_goodbye():
+    async def scenario():
+        a, stt, *_ = make(beeps=False)
+        await a.on_wake()
+        await say(stt, "call Ravi and say bye to him")
+        await a.wait_idle()
+        assert a.state is State.LISTENING
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_repeated_wake_word_is_stripped():
+    async def scenario():
+        brain = EchoBrain()
+        a, stt, tts, *_ = make(brain=brain, wake_phrases=["hey jarvis"], beeps=False)
+        await a.on_wake()
+        await say(stt, "Hey, Jarvis.")  # only the wake word: ignored, still listening
+        assert a.state is State.LISTENING and brain.calls == []
+        await say(stt, "Hey Jarvis, what's the time?")
+        await a.wait_idle()
+        assert brain.calls[-1][1] == "what's the time?"
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_goodbye_detection_languages():
+    from app.desktop.assistant import is_goodbye
+
+    assert is_goodbye("Okay. Bye.") and is_goodbye("that's all, thanks") and is_goodbye("bye-bye")
+    assert is_goodbye("సరే ఉంటాను") and is_goodbye("अलविदा!")
+    assert not is_goodbye("call Ravi and say bye to him") and not is_goodbye("what time is it")
