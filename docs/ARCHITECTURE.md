@@ -115,6 +115,25 @@ class LaptopAgent(ToolLoopAgent):
 Check your tools any time with `pytest tests/test_tools_contract.py`, or in code:
 `from app.agents.tool_contract import check_tools; print(check_tools(get_tools()))`.
 
+## Brain API (for the app, done)
+
+`app/brain/routes.py`, same `X-API-Key` header as `/calls`. Chat goes through the same Brain as the
+laptop and phone (`BRAIN_IMPL`), so all three behave the same.
+
+| Endpoint | Body → reply |
+|---|---|
+| `POST /brain/chat` | `{"text", "session_id"?, "language"?}` → `{"session_id", "reply", "ended"}` |
+| `DELETE /brain/chat/{session_id}` | forget the conversation |
+| `GET / POST /brain/contacts` | list / save `{"name", "phone", "relation"?, "aliases"?}` (updates by name) |
+| `DELETE /brain/contacts/{id}` | |
+| `GET / POST /brain/memories` | list (newest first) / save `{"text"}` |
+| `DELETE /brain/memories/{id}` | |
+
+- Send back the `session_id` you got: it keeps the conversation (last 40 turns, 30 min idle), so a
+  "yes" to "Should I call Amma?" works. `ended: true` means start a new session.
+- Phone numbers are normalised to `+country code`; anything else is a 422.
+- Contacts and memories need `BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain` (else 501).
+
 ## Firestore collections
 
 | Collection | Owner | Notes |
