@@ -70,7 +70,8 @@ async def simple_turn(
     cid: str, silent: int = 0, p: dict = Depends(twilio_params),
     c: VoiceContainer = Depends(get_container),
 ):
-    return _xml(await c.simple.turn(cid, p.get("SpeechResult"), silent))
+    # keypad digits (PIN) arrive as Digits, speech as SpeechResult
+    return _xml(await c.simple.turn(cid, p.get("SpeechResult") or p.get("Digits"), silent))
 
 
 @router.post("/voice/status")

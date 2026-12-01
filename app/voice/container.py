@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from app.brain import load_brain
@@ -11,7 +12,7 @@ from app.contracts import Brain
 from app.db.call_store import CallRecord, CallStore, FirestoreCallStore, MemoryCallStore
 from app.voice.calls import CallFinalizer, OutboundService, resolve_mode
 from app.voice.languages import get_language
-from app.voice.messages import Availability, MessageTaker, RoutingBrain, same_number
+from app.voice.messages import Availability, MessageTaker, PinGate, RoutingBrain, same_number, valid_pin
 from app.voice.realtime import RealtimeSession, SendJson
 from app.voice.security import StreamTokens
 from app.voice.simple import SimpleFlow
@@ -19,6 +20,8 @@ from app.voice.stt import DeepgramSTT, STTProvider
 from app.voice.tts import ElevenLabsTTS, TTSProvider
 from app.voice.twilio_rest import Telephony, TwilioRest
 from app.voice.twiml import dial_twiml, hangup_twiml, stream_twiml
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -62,7 +65,12 @@ class VoiceContainer:
             return await self.answer(call_id)
         s = self.settings
         if same_number(rec.from_number, s.owner_phone_number):
-            return await self.answer(call_id)  # the owner talking to their own assistant
+            if s.owner_pin:  # caller ID can be faked: prove it with the PIN first
+                await self.store.update_call(call_id, purpose="verify",
+                                             report_to=s.owner_phone_number, report_via="sms")
+                return await self.answer(call_id)
+            log.warning("call from the owner's number but OWNER_PIN is not set: taking a message")
+            return await self.take_message(call_id)
         status = await self.availability.get()
         if s.forward_calls and s.owner_phone_number and not status.is_busy():
             await self.store.update_call(call_id, purpose="forwarded")
@@ -109,8 +117,15 @@ def build_container(
             store = FirestoreCallStore(get_firestore(settings))
         else:
             store = MemoryCallStore()
-    # message calls always go to the predictable MessageTaker, everything else to the main brain
-    brain = RoutingBrain(brain or load_brain(settings), MessageTaker(settings.owner_name))
+    if settings.owner_pin and not valid_pin(settings.owner_pin):
+        log.warning("OWNER_PIN must be 4-8 digits: ignoring it, calls from your number will leave a message")
+        settings = replace(settings, owner_pin="")
+    # message calls -> MessageTaker, unverified owner calls -> PinGate, the rest -> main brain
+    brain = RoutingBrain(
+        brain or load_brain(settings),
+        MessageTaker(settings.owner_name),
+        PinGate(settings.owner_name, settings.owner_pin, store) if settings.owner_pin else None,
+    )
     telephony = telephony or TwilioRest(
         settings.twilio_account_sid, settings.twilio_auth_token, settings.twilio_phone_number
     )
