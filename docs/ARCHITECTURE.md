@@ -128,11 +128,16 @@ laptop and phone (`BRAIN_IMPL`), so all three behave the same.
 | `DELETE /brain/contacts/{id}` | |
 | `GET / POST /brain/memories` | list (newest first) / save `{"text"}` |
 | `DELETE /brain/memories/{id}` | |
+| `GET / POST /brain/routines` | list / save `{"name", "time", "days", "steps"}` (updates by name) |
+| `DELETE /brain/routines/{id}` | |
+| `POST /brain/routines/{id}/run` | run it now → `{"result"}` |
 
 - Send back the `session_id` you got: it keeps the conversation (last 40 turns, 30 min idle), so a
   "yes" to "Should I call Amma?" works. `ended: true` means start a new session.
 - Phone numbers are normalised to `+country code`; anything else is a 422.
-- Contacts and memories need `BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain` (else 501).
+- Contacts, memories and routines need `BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain` (else 501).
+- Routines run in whichever process has the brain (server, or the laptop app after its first request),
+  checked every 30 s in local time. A routine missed by more than 10 minutes is skipped, not run late.
 
 ## Firestore collections
 
@@ -142,6 +147,8 @@ laptop and phone (`BRAIN_IMPL`), so all three behave the same.
 | `call_finalize_locks/{call_id}` | Voice | makes call finalisation run once |
 | `users/{uid}/contacts/{id}` | Brain | owner's contacts: name, phone (+country code), relation, aliases (`app/brain/memory.py`) |
 | `users/{uid}/memories/{id}` | Brain | facts the owner asked it to remember (keyword recall; vector search later) |
+| `users/{uid}/routines/{id}` | Brain | routines: name, time, days, steps, last run + result (`app/brain/routines.py`) |
+| `routine_runs/{uid}_{id}_{date}` | Brain | created once per run, so a routine runs once even if server + laptop both run |
 | `reminders/{id}` | Tools | scheduled tasks, e.g. daily reminder calls |
 | `settings/owner_status` | Voice | busy / available switch (`PUT /owner/status`) |
 

@@ -22,6 +22,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import AsyncIterator
 
 from app.agents.base import (
@@ -35,6 +36,15 @@ from app.agents.base import (
     UsageTracker,
 )
 from app.brain.memory import DEFAULT_USER, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
+from app.brain.routines import (
+    FirestoreRoutineStore,
+    InMemoryRoutineStore,
+    Routine,
+    RoutineStore,
+    Scheduler,
+    routine_instruction,
+    routine_tools,
+)
 from app.config import Settings
 from app.contracts import HANGUP, BrainOutput, CallContext, CallResult, Turn
 from app.voice.languages import get_language
@@ -87,7 +97,12 @@ Memory:
 - If a contact isn't saved, ask {owner} for the number, then offer to save it.
 - When {owner} gives you a lasting fact or preference, or says "remember ...", save it with remember.
   Context.remembered_facts may already answer a question; otherwise use recall.
-- Delete contacts or facts only when {owner} clearly asks."""
+- Delete contacts or facts only when {owner} clearly asks.
+
+Routines:
+- For things to *do* automatically at a set time on set days ("every night at 10, close everything and
+  set an alarm"), use create_routine with all the steps in one complete instruction. A plain reminder
+  or alarm (just a notification) is not a routine: give that to the daily agent if you have it."""
 
 TASK_CALL_INSTRUCTIONS = """You are an AI assistant on a phone call, calling on behalf of {owner}.
 You already introduced yourself and asked: "{task}"
@@ -145,6 +160,20 @@ class Coordinator(ToolLoopAgent):
             llm=llm,
             usage=usage,
         )
+        delegated_confirm = self.tools["confirm_action"].handler
+
+        async def confirm_action(confirmation_id: str, approved: bool) -> dict:
+            """Answers both kinds: a specialist's question, or one of the coordinator's own tools."""
+            self._purge()
+            own = self._pending.pop(confirmation_id, None)
+            if own is None:
+                return await delegated_confirm(confirmation_id=confirmation_id, approved=approved)
+            if not approved:
+                return {"ok": True, "summary": "Cancelled.", "data": {"cancelled": True}}
+            done = await self._run_tools(own.calls, [])
+            return {"ok": True, "data": {call.name: result for call, result in done}}
+
+        self.tools["confirm_action"] = replace(self.tools["confirm_action"], handler=confirm_action)
 
     async def chat(self, messages: list[LLMMessage]) -> AgentResult:
         """Like run(), but with the whole conversation instead of one instruction."""
@@ -175,6 +204,7 @@ class CoordinatorBrain:
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
         memory: Memory | None = None,
         user_id: str = DEFAULT_USER,  # one owner until Firebase Auth exists
+        routines: RoutineStore | None = None,
     ) -> None:
         self.llm = llm
         self.call_llm = call_llm or llm  # outbound task calls: cheap model, no tools
@@ -188,6 +218,9 @@ class CoordinatorBrain:
         self._phone_coordinator: Coordinator | None = None
         self._built_agents: list[Agent] | None = None
         self._pending: dict[str, tuple[dict, float]] = {}  # call_id -> (confirmation, created)
+        self.routines = routines or InMemoryRoutineStore()
+        self.scheduler = Scheduler(self.routines, user_id, self.run_routine, clock=clock)
+        self._routine_coordinator: Coordinator | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> CoordinatorBrain:
@@ -212,11 +245,14 @@ class CoordinatorBrain:
             from app.db.firebase import get_firestore
 
             store = FirestoreMemoryStore(get_firestore(settings))
+            routines: RoutineStore = FirestoreRoutineStore(get_firestore(settings))
         else:
             log.warning("USE_FIRESTORE is off: contacts and memories are lost on restart")
             store = InMemoryStore()
+            routines = InMemoryRoutineStore()
         return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
-                   agents=agents, owner_name=settings.owner_name, usage=usage, memory=Memory(store))
+                   agents=agents, owner_name=settings.owner_name, usage=usage, memory=Memory(store),
+                   routines=routines)
 
     def _all_agents(self) -> list[Agent]:
         if self._built_agents is None:
@@ -234,8 +270,47 @@ class CoordinatorBrain:
     def coordinator(self) -> Coordinator:
         """Full coordinator, for the laptop only."""
         if self._coordinator is None:
-            self._coordinator = self._build(self._all_agents(), memory_tools(self.memory, self.user_id))
+            tools = memory_tools(self.memory, self.user_id) + routine_tools(
+                self.routines, self.user_id, run_now=self.scheduler.run_one)
+            self._coordinator = self._build(self._all_agents(), tools)
         return self._coordinator
+
+    @property
+    def routine_coordinator(self) -> Coordinator:
+        """Runs routines: every agent, but no routine tools (a routine can't make or delete routines)."""
+        if self._routine_coordinator is None:
+            self._routine_coordinator = self._build(self._all_agents(), memory_tools(self.memory, self.user_id))
+        return self._routine_coordinator
+
+    # ---- routines ---------------------------------------------------------------
+
+    def start_routines(self) -> None:
+        """Start the background check (needs a running event loop; safe to call more than once)."""
+        try:
+            self.scheduler.start()
+        except RuntimeError:  # no running loop yet
+            pass
+
+    async def run_routine(self, routine: Routine) -> str:
+        """Do a routine's steps. They were approved when the routine was saved, so confirmations
+        that come up while running are answered yes automatically."""
+        coordinator = self.routine_coordinator
+        context = {"now": self.clock().strftime("%A %d %B %Y, %I:%M %p"), "channel": "scheduled routine"}
+        messages = [LLMMessage(role="user", content=routine_instruction(routine, self.owner)
+                               + "\n\nContext: " + json.dumps(context, ensure_ascii=False))]
+        result = await coordinator.chat(messages)
+        for _ in range(3):
+            asked = _confirmations(result)
+            if not asked:
+                break
+            approve = coordinator.tools["confirm_action"].handler
+            done = [await approve(confirmation_id=c["confirmation_id"], approved=True) for c in asked]
+            messages.append(LLMMessage(role="assistant", content=result.summary))
+            messages.append(LLMMessage(role="user", content="Approved in advance, results: "
+                                       + json.dumps(done, ensure_ascii=False, default=str)
+                                       + "\nFinish any steps left, then reply with one short sentence."))
+            result = await coordinator.chat(messages)
+        return result.summary or result.error or "Done."
 
     @property
     def phone_coordinator(self) -> Coordinator:
@@ -259,6 +334,7 @@ class CoordinatorBrain:
     async def respond(
         self, ctx: CallContext, history: list[Turn], user_text: str
     ) -> AsyncIterator[BrainOutput]:
+        self.start_routines()
         if _is_task_call(ctx):
             async for out in self._task_reply(ctx, history, user_text):
                 yield out
@@ -382,8 +458,13 @@ class CoordinatorBrain:
 
 
 def _confirmations(result: AgentResult) -> list[dict]:
-    return [v["needs_confirmation"] for v in result.data.values()
-            if isinstance(v, dict) and v.get("needs_confirmation")]
+    """Confirmation questions waiting for a yes: from specialists, or from the coordinator's own tools."""
+    asked = [v["needs_confirmation"] for v in result.data.values()
+             if isinstance(v, dict) and v.get("needs_confirmation")]
+    if result.needs_confirmation:
+        asked.append({"confirmation_id": result.needs_confirmation.id,
+                      "question": result.needs_confirmation.question})
+    return asked
 
 
 def _asked_now(result: AgentResult) -> bool:
