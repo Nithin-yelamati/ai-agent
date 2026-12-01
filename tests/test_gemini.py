@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.agents.base import LLMMessage, Task, Tool, ToolCall, ToolLoopAgent, params
@@ -192,3 +193,50 @@ def test_works_inside_tool_loop():
     assert result.data == {"multiply": {"product": 391}}
     sent = client.models.requests[1]["contents"][2].parts[0].function_response
     assert sent.response == {"product": 391}
+
+
+# ---- retries ----------------------------------------------------------------------------
+
+
+class FlakyModels(FakeModels):
+    def __init__(self, errors, *responses):
+        super().__init__(*responses)
+        self.errors = list(errors)
+
+    async def generate_content(self, *, model, contents, config):
+        if self.errors:
+            self.requests.append({"model": model})
+            raise self.errors.pop(0)
+        return await super().generate_content(model=model, contents=contents, config=config)
+
+
+def flaky(errors, *responses) -> GeminiLLM:
+    client = FakeClient()
+    client.models = FlakyModels(errors, *responses)
+    llm = GeminiLLM(model="m", client=client)
+    llm.retry_delay = 0
+    return llm
+
+
+def server_error() -> genai_errors.ServerError:
+    return genai_errors.ServerError(503, {"error": {"code": 503, "message": "overloaded", "status": "UNAVAILABLE"}})
+
+
+def test_retries_once_on_server_error():
+    llm = flaky([server_error()], reply(types.Part(text="ok")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "ok"
+    assert len(llm.client.models.requests) == 2
+
+
+def test_gives_up_after_one_retry():
+    llm = flaky([server_error(), server_error()], reply(types.Part(text="never")))
+    with pytest.raises(genai_errors.ServerError):
+        generate(llm, [LLMMessage(role="user", content="x")])
+
+
+def test_never_retries_rate_limits():
+    err = genai_errors.ClientError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+    llm = flaky([err], reply(types.Part(text="never")))
+    with pytest.raises(genai_errors.ClientError):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    assert len(llm.client.models.requests) == 1
