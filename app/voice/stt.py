@@ -36,8 +36,43 @@ class STTSession(Protocol):
 class STTProvider(Protocol):
     async def open(
         self, language: str, model: str, on_event: OnEvent,
-        *, encoding: str = "mulaw", sample_rate: int = 8000,
+        *, encoding: str = "mulaw", sample_rate: int = 8000, keyterms: list[str] | None = None,
     ) -> STTSession: ...
+
+
+MAX_KEYTERMS = 50
+
+
+def build_listen_query(
+    *, language: str, model: str, encoding: str, sample_rate: int, keyterms: list[str] | None = None
+) -> str:
+    """Deepgram /v1/listen query. `keyterms` are rare words to recognise better: names, app names.
+
+    nova-3 supports keyterm prompting (`keyterm=`); older models get keyword boosting (`keywords=`).
+    """
+    params: list[tuple[str, str | int]] = [
+        ("encoding", encoding),
+        ("sample_rate", sample_rate),
+        ("channels", 1),
+        ("model", model),
+        ("language", language),
+        ("interim_results", "true"),
+        ("smart_format", "true"),
+        ("endpointing", 300),  # ms of silence that ends a turn
+        ("utterance_end_ms", 1000),
+        ("vad_events", "true"),
+    ]
+    seen: set[str] = set()
+    for term in keyterms or []:
+        term = " ".join(str(term).split())
+        if not term or term.lower() in seen or len(seen) >= MAX_KEYTERMS:
+            continue
+        seen.add(term.lower())
+        if model.startswith("nova-3"):
+            params.append(("keyterm", term))
+        else:
+            params.append(("keywords", f"{term}:2"))
+    return urlencode(params)
 
 
 class DeepgramSTT:
@@ -48,23 +83,13 @@ class DeepgramSTT:
 
     async def open(
         self, language: str, model: str, on_event: OnEvent,
-        *, encoding: str = "mulaw", sample_rate: int = 8000,
+        *, encoding: str = "mulaw", sample_rate: int = 8000, keyterms: list[str] | None = None,
     ) -> DeepgramSession:
         """'mulaw'/8000 for phone calls (Twilio); 'linear16'/16000 for a laptop mic."""
         from websockets.asyncio.client import connect
 
-        query = urlencode({
-            "encoding": encoding,
-            "sample_rate": sample_rate,
-            "channels": 1,
-            "model": model,
-            "language": language,
-            "interim_results": "true",
-            "smart_format": "true",
-            "endpointing": 300,  # ms of silence that ends a turn
-            "utterance_end_ms": 1000,
-            "vad_events": "true",
-        })
+        query = build_listen_query(language=language, model=model, encoding=encoding,
+                                   sample_rate=sample_rate, keyterms=keyterms)
         ws = await connect(
             f"{self.URL}?{query}", additional_headers={"Authorization": f"Token {self._key}"}
         )
