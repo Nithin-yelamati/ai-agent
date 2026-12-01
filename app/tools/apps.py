@@ -1,0 +1,220 @@
+"""App tools (Jai Surya): open, close and switch between applications on Windows."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.agents.base import Tool, params
+from app.tools._shell import NOT_WINDOWS, is_windows, powershell, run
+
+
+@dataclass(frozen=True)
+class KnownApp:
+    launch: tuple[str, ...]  # tried in order: "x.exe" (installed exe), "x:" (URI), else Start Menu name / PATH
+    process: str  # image name used to close it
+
+
+_VSCODE = KnownApp(("Code.exe", "Visual Studio Code", "code"), "Code.exe")
+_CHROME = KnownApp(("chrome.exe", "Google Chrome"), "chrome.exe")
+_EDGE = KnownApp(("msedge.exe", "Microsoft Edge"), "msedge.exe")
+_EXPLORER = KnownApp(("explorer.exe",), "explorer.exe")
+_CMD = KnownApp(("cmd.exe",), "cmd.exe")
+
+# Spoken names -> how to start / stop them. Anything else is looked up by name.
+KNOWN_APPS: dict[str, KnownApp] = {
+    "vs code": _VSCODE, "vscode": _VSCODE, "visual studio code": _VSCODE, "code": _VSCODE,
+    "chrome": _CHROME, "google chrome": _CHROME, "browser": _CHROME,
+    "edge": _EDGE, "microsoft edge": _EDGE,
+    "brave": KnownApp(("brave.exe", "Brave"), "brave.exe"),
+    "firefox": KnownApp(("firefox.exe", "Firefox"), "firefox.exe"),
+    "notepad": KnownApp(("notepad.exe",), "notepad.exe"),
+    "calculator": KnownApp(("calculator:",), "CalculatorApp.exe"),
+    "file explorer": _EXPLORER, "explorer": _EXPLORER, "files": _EXPLORER, "my computer": _EXPLORER,
+    "settings": KnownApp(("ms-settings:",), "SystemSettings.exe"),
+    "task manager": KnownApp(("Taskmgr.exe",), "Taskmgr.exe"),
+    "paint": KnownApp(("mspaint.exe",), "mspaint.exe"),
+    "word": KnownApp(("winword.exe", "Word"), "WINWORD.EXE"),
+    "excel": KnownApp(("excel.exe", "Excel"), "EXCEL.EXE"),
+    "powerpoint": KnownApp(("powerpnt.exe", "PowerPoint"), "POWERPNT.EXE"),
+    "outlook": KnownApp(("outlook.exe", "Outlook"), "OUTLOOK.EXE"),
+    "terminal": KnownApp(("wt.exe", "Terminal"), "WindowsTerminal.exe"),
+    "command prompt": _CMD, "cmd": _CMD,
+    "powershell": KnownApp(("powershell.exe",), "powershell.exe"),
+    "spotify": KnownApp(("Spotify", "spotify:"), "Spotify.exe"),
+    "whatsapp": KnownApp(("WhatsApp", "whatsapp:"), "WhatsApp.exe"),
+    "camera": KnownApp(("microsoft.windows.camera:",), "WindowsCamera.exe"),
+    "pycharm": KnownApp(("PyCharm", "pycharm64.exe"), "pycharm64.exe"),
+}
+
+# Never close these: it would kill the desktop, Windows itself, or the assistant.
+PROTECTED = {"explorer.exe", "python.exe", "pythonw.exe", "py.exe", "svchost.exe", "csrss.exe",
+             "winlogon.exe", "lsass.exe", "dwm.exe", "services.exe", "smss.exe", "system", "wininit.exe"}
+
+
+def normalize(name: str) -> str:
+    n = re.sub(r"\s+", " ", name.strip().lower())
+    n = re.sub(r"^(the|my) ", "", n)
+    return re.sub(r" (app|application)$", "", n)
+
+
+# ---- finding an app ----------------------------------------------------------
+
+
+def _app_paths(exe: str) -> str | None:
+    """Look up an installed exe in the registry's App Paths (where chrome.exe, winword.exe... live)."""
+    import winreg
+
+    sub = rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, sub) as key:
+                value, _ = winreg.QueryValueEx(key, "")
+                value = value.strip('"')
+                if value and Path(value).exists():
+                    return value
+        except OSError:
+            continue
+    return None
+
+
+def _start_menu_dirs() -> list[Path]:
+    dirs = []
+    for env in ("APPDATA", "PROGRAMDATA"):
+        base = os.environ.get(env)
+        if base:
+            dirs.append(Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+    return [d for d in dirs if d.is_dir()]
+
+
+def _start_menu(name: str) -> str | None:
+    """Best Start Menu shortcut for a name: exact title first, else the shortest title with all the words."""
+    words = normalize(name).split()
+    if not words:
+        return None
+    best: tuple[int, str] | None = None
+    for folder in _start_menu_dirs():
+        for link in folder.rglob("*"):
+            if link.suffix.lower() not in (".lnk", ".url", ".appref-ms"):
+                continue
+            title = link.stem.lower()
+            if "uninstall" in title or not all(w in title for w in words):
+                continue
+            score = 0 if title == " ".join(words) else len(title)
+            if best is None or score < best[0]:
+                best = (score, str(link))
+    return best[1] if best else None
+
+
+def _resolve(candidate: str) -> str | None:
+    if candidate.endswith(":"):
+        return candidate  # URI such as ms-settings: (opens Store apps)
+    if candidate.lower().endswith(".exe"):
+        return _app_paths(candidate) or shutil.which(candidate)
+    return _start_menu(candidate) or shutil.which(candidate)
+
+
+def find_app(name: str) -> str | None:
+    """Spoken name -> something os.startfile can open (exe path, shortcut or URI), or None."""
+    key = normalize(name)
+    known = KNOWN_APPS.get(key)
+    candidates = list(known.launch) if known else [name.strip(), f"{key.replace(' ', '')}.exe"]
+    for candidate in candidates:
+        target = _resolve(candidate)
+        if target:
+            return target
+    return None
+
+
+def _launch(target: str) -> None:
+    os.startfile(target)  # Windows only; same as double-clicking it
+
+
+# ---- tools --------------------------------------------------------------------
+
+
+async def open_app(name: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    target = await asyncio.to_thread(find_app, name)
+    if target is None:
+        return {"error": f"I couldn't find an app called {name!r} on this laptop."}
+    await asyncio.to_thread(_launch, target)
+    return {"opened": name}
+
+
+async def list_open_apps() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    script = ("Get-Process | Where-Object { $_.MainWindowTitle } | "
+              "Select-Object -First 15 ProcessName, MainWindowTitle | ConvertTo-Json -Compress")
+    out = await powershell(script)
+    rows = json.loads(out.stdout or "[]")
+    rows = [rows] if isinstance(rows, dict) else rows
+    return {"apps": [{"app": r["ProcessName"], "window": r["MainWindowTitle"][:80]} for r in rows]}
+
+
+async def _running(image: str) -> bool:
+    out = await run(["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"])
+    return image.lower() in out.stdout.lower()
+
+
+async def close_app(name: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    key = normalize(name)
+    known = KNOWN_APPS.get(key)
+    image = known.process if known else f"{key.replace(' ', '')}.exe"
+    if image.lower() in PROTECTED:
+        return {"error": f"I won't close {name}: Windows or the assistant needs it."}
+    if not await _running(image):
+        return {"error": f"{name} isn't running."}
+    # No /F: asks the app to close like clicking X, so it can offer to save work.
+    out = await run(["taskkill", "/IM", image])
+    if out.returncode != 0:
+        return {"error": f"Couldn't close {name}: {(out.stderr or out.stdout).strip()[:200]}"}
+    return {"closed": name}
+
+
+async def switch_to_app(name: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    key = normalize(name)
+    known = KNOWN_APPS.get(key)
+    process = (known.process if known else key.replace(" ", "")).lower().removesuffix(".exe")
+    script = (
+        "$q = $env:ARG_QUERY.ToLower(); $p = $env:ARG_PROCESS;"
+        "$w = Get-Process | Where-Object { $_.MainWindowTitle -and "
+        "($_.ProcessName.ToLower() -eq $p -or $_.MainWindowTitle.ToLower().Contains($q)) } | Select-Object -First 1;"
+        "if ($w) { (New-Object -ComObject WScript.Shell).AppActivate($w.Id) | Out-Null; $w.MainWindowTitle }"
+    )
+    out = await powershell(script, query=key, process=process)
+    title = out.stdout.strip()
+    if not title:
+        return {"error": f"There's no open window for {name}."}
+    return {"switched_to": title[:80]}
+
+
+def get_tools() -> list[Tool]:
+    return [
+        Tool("open_app",
+             "Open (start) an application by name, e.g. 'VS Code', 'Chrome', 'Notepad', 'Spotify', 'Settings'.",
+             params(["name"], name={"type": "string", "description": "app name as the user said it"}),
+             open_app),
+        Tool("close_app",
+             "Close a running application by name, e.g. 'Chrome'. The app may ask to save unsaved work.",
+             params(["name"], name={"type": "string"}), close_app,
+             confirm="Close {name}? Unsaved work may be lost."),
+        Tool("switch_to_app",
+             "Bring an already open app or window to the front, e.g. 'Chrome', 'WhatsApp', or a word "
+             "from the window title.",
+             params(["name"], name={"type": "string"}), switch_to_app),
+        Tool("list_open_apps",
+             "List the apps that have a window open right now, with their window titles.",
+             params(), list_open_apps),
+    ]
