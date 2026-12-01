@@ -69,6 +69,7 @@ class Settings:
     local_barge_in: bool = False  # True only with headphones: talk over it to interrupt
     local_followup_seconds: float = 8.0  # keep listening this long after a reply
     local_tts_sample_rate: int = 24000  # ElevenLabs pcm_<rate>
+    local_keyterms: str = ""  # extra words to recognise better, comma-separated: "Srikar, Infosys"
 
     @property
     def realtime_available(self) -> bool:
@@ -118,6 +119,7 @@ class Settings:
             local_barge_in=_bool("LOCAL_BARGE_IN", False),
             local_followup_seconds=float(e("LOCAL_FOLLOWUP_SECONDS", str(cls.local_followup_seconds))),
             local_tts_sample_rate=int(e("LOCAL_TTS_SAMPLE_RATE", str(cls.local_tts_sample_rate))),
+            local_keyterms=e("LOCAL_KEYTERMS", ""),
         )
 
 
