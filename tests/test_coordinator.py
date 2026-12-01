@@ -1,0 +1,266 @@
+"""Coordinator + CoordinatorBrain tests with a scripted fake LLM (no API key needed)."""
+
+import asyncio
+import datetime
+import json
+from dataclasses import replace
+
+from app.agents.base import AgentResult, Confirmation, LLMResponse, Task, ToolCall
+from app.agents.coordinator import MAX_TASK_TURNS, RATE_LIMITED, CoordinatorBrain
+from app.contracts import HANGUP, CallContext, Turn
+from app.db.call_store import MemoryCallStore
+from app.voice.container import build_container
+from tests.fakes import SETTINGS, FakeSTT, FakeTelephony, FakeTTS
+
+
+class ScriptedLLM:
+    def __init__(self, *responses) -> None:
+        self.responses = list(responses)
+        self.requests: list[dict] = []
+
+    async def generate(self, *, system, messages, tools):
+        self.requests.append({"system": system, "messages": [replace(m) for m in messages], "tools": tools})
+        r = self.responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def say(text: str) -> LLMResponse:
+    return LLMResponse(text=text, model="fake")
+
+
+def call(name: str, **args) -> LLMResponse:
+    return LLMResponse(tool_calls=[ToolCall(id="c1", name=name, args=args)], model="fake")
+
+
+class FakeAgent:
+    """A specialist that asks to confirm everything, like place_call does."""
+
+    name = "communication"
+    description = "Makes phone calls."
+
+    def __init__(self) -> None:
+        self.tasks: list[Task] = []
+        self.confirmed: list[tuple[str, bool]] = []
+
+    async def run(self, task: Task) -> AgentResult:
+        self.tasks.append(task)
+        q = "Call +919812345678 and ask: are you free at 6?"
+        return AgentResult(ok=True, summary=q, needs_confirmation=Confirmation(id="conf1", question=q))
+
+    async def confirm(self, confirmation_id: str, approved: bool) -> AgentResult:
+        self.confirmed.append((confirmation_id, approved))
+        return AgentResult(ok=True, summary="Calling now.", data={"place_call": {"call_id": "out_1"}})
+
+
+NOW = datetime.datetime(2026, 12, 1, 18, 30)
+
+
+def brain(llm, agents=None, **kw) -> CoordinatorBrain:
+    return CoordinatorBrain(llm=llm, agents=agents if agents is not None else [FakeAgent()],
+                            owner_name="Hemanth", clock=lambda: NOW, **kw)
+
+
+def local(language="en-IN", call_id="local_1") -> CallContext:
+    return CallContext(call_id=call_id, direction="local", language=language, from_number="local",
+                       to_number="local")
+
+
+def outbound(task="Did you take your evening tablets?", language="te-IN") -> CallContext:
+    return CallContext(call_id="out_1", direction="outbound", language=language,
+                       from_number="+15550001111", to_number="+919812345678", task=task)
+
+
+def collect(agen) -> list:
+    async def go():
+        return [x async for x in agen]
+
+    return asyncio.run(go())
+
+
+def last_user_content(llm: ScriptedLLM, request: int = -1) -> str:
+    return llm.requests[request]["messages"][-1].content
+
+
+def context_of(llm: ScriptedLLM, request: int = -1) -> dict:
+    return json.loads(last_user_content(llm, request).split("Context: ", 1)[1])
+
+
+# ---- owner talking to the coordinator ----------------------------------------------------
+
+
+def test_answers_simple_question_itself_with_context():
+    llm = ScriptedLLM(say("It's 6:30 PM."))
+    out = collect(brain(llm).respond(local(), [], "What time is it?"))
+    assert out == ["It's 6:30 PM."]
+    req = llm.requests[0]
+    assert "Hemanth" in req["system"]
+    assert {t["name"] for t in req["tools"]} == {"ask_communication_agent", "confirm_action"}
+    ctx = context_of(llm)
+    assert ctx["now"] == "Tuesday 01 December 2026, 06:30 PM"
+    assert ctx["language"] == "English" and ctx["channel"] == "laptop"
+    assert last_user_content(llm).startswith("What time is it?")
+
+
+def test_history_starts_with_user_and_merges_roles():
+    llm = ScriptedLLM(say("ok"))
+    history = [Turn("assistant", "Hi! How can I help?"), Turn("user", "open"), Turn("user", "chrome"),
+               Turn("assistant", "Done."), Turn("assistant", "   ")]
+    collect(brain(llm).respond(local(), history, "thanks"))
+    msgs = llm.requests[0]["messages"]
+    assert [(m.role, m.content) for m in msgs[:2]] == [("user", "open chrome"), ("assistant", "Done.")]
+    assert msgs[2].role == "user" and msgs[2].content.startswith("thanks")
+
+
+def test_language_is_passed_on():
+    llm = ScriptedLLM(say("నమస్కారం!"))
+    collect(brain(llm).respond(local("te-IN"), [], "hello"))
+    assert context_of(llm)["language"] == "Telugu"
+
+
+def test_confirmation_is_remembered_across_turns():
+    agent = FakeAgent()
+    llm = ScriptedLLM(
+        call("ask_communication_agent", instruction="Call +919812345678 and ask if he is free at 6"),
+        say("Should I call +919812345678 and ask if he's free at 6?"),
+        call("confirm_action", confirmation_id="conf1", approved=True),
+        say("Calling him now."),
+        say("You're welcome."),
+    )
+    b = brain(llm, [agent])
+    ctx = local()
+
+    assert collect(b.respond(ctx, [], "Ask +919812345678 if he's free at 6")) == [
+        "Should I call +919812345678 and ask if he's free at 6?"]
+    assert agent.tasks[0].instruction.startswith("Call +919812345678")
+    assert agent.confirmed == []  # nothing happens before the yes
+
+    history = [Turn("user", "Ask +919812345678 if he's free at 6"),
+               Turn("assistant", "Should I call +919812345678 and ask if he's free at 6?")]
+    assert collect(b.respond(ctx, history, "yes")) == ["Calling him now."]
+    assert context_of(llm, 2)["pending_confirmation"]["confirmation_id"] == "conf1"
+    assert agent.confirmed == [("conf1", True)]
+
+    collect(b.respond(ctx, history, "thanks"))
+    assert "pending_confirmation" not in context_of(llm)  # cleared after confirm_action
+
+
+def test_pending_confirmation_is_per_call_and_expires():
+    llm = ScriptedLLM(call("ask_communication_agent", instruction="call"), say("Should I call?"),
+                      say("a"), say("b"))
+    b = brain(llm)
+    collect(b.respond(local(call_id="A"), [], "call him"))
+    collect(b.respond(local(call_id="B"), [], "hi"))
+    assert "pending_confirmation" not in context_of(llm)  # other conversation
+    b.confirm_ttl = 0
+    collect(b.respond(local(call_id="A"), [], "yes"))
+    assert "pending_confirmation" not in context_of(llm)  # expired
+
+
+def test_rate_limit_gives_clear_spoken_message():
+    llm = ScriptedLLM(RuntimeError("429 RESOURCE_EXHAUSTED. quota exceeded"))
+    assert collect(brain(llm).respond(local("hi-IN"), [], "hello")) == [RATE_LIMITED["hi-IN"]]
+
+
+def test_other_llm_errors_are_spoken_too():
+    llm = ScriptedLLM(RuntimeError("connection reset"))
+    (out,) = collect(brain(llm).respond(local(), [], "hello"))
+    assert "can't reach" in out
+
+
+def test_agents_factory_runs_once_on_first_use():
+    built = []
+
+    def factory():
+        built.append(1)
+        return [FakeAgent()]
+
+    b = CoordinatorBrain(llm=ScriptedLLM(say("a"), say("b")), agents=factory, owner_name="H")
+    assert built == []
+    collect(b.respond(local(), [], "x"))
+    collect(b.respond(local(), [], "y"))
+    assert built == [1]
+
+
+def test_owner_opening_and_summary():
+    b = brain(ScriptedLLM())
+    assert collect(b.opening(local())) == ["Hi! I'm your assistant. How can I help you?"]
+    r = asyncio.run(b.summarize(local(), [Turn("user", "open chrome")]))
+    assert "open chrome" in r.summary
+
+
+# ---- the assistant phoning someone else for a task ------------------------------------------
+
+
+def test_task_call_opening_needs_no_llm():
+    llm = ScriptedLLM()
+    out = collect(brain(llm).opening(outbound()))
+    assert "Hemanth" in out[0] and out[1] == "Did you take your evening tablets?"
+    assert llm.requests == []
+
+
+def test_task_call_never_gets_tools_and_hangs_up_on_end():
+    llm = ScriptedLLM(say("ధన్యవాదాలు! [END]"))
+    out = collect(brain(llm).respond(outbound(), [Turn("assistant", "intro + task")], "అవును, వేసుకున్నాను"))
+    assert out == ["ధన్యవాదాలు!", HANGUP]
+    req = llm.requests[0]
+    assert req["tools"] == []
+    assert "Did you take your evening tablets?" in req["system"] and "Telugu" in req["system"]
+
+
+def test_task_call_can_ask_again():
+    llm = ScriptedLLM(say("Sorry, did you take them?"))
+    assert collect(brain(llm).respond(outbound(language="en-IN"), [], "what?")) == ["Sorry, did you take them?"]
+
+
+def test_task_call_hangs_up_after_max_turns():
+    llm = ScriptedLLM(say("Could you repeat?"))
+    history = [Turn("user", "hmm")] * (MAX_TASK_TURNS - 1)
+    assert collect(brain(llm).respond(outbound(), history, "hmm"))[-1] is HANGUP
+
+
+def test_task_call_llm_failure_says_bye():
+    llm = ScriptedLLM(RuntimeError("down"))
+    out = collect(brain(llm).respond(outbound(language="en-IN"), [], "yes"))
+    assert out == ["Thank you! I'll let Hemanth know. Bye!", HANGUP]
+
+
+def test_outbound_without_task_never_reaches_coordinator():
+    llm = ScriptedLLM()
+    ctx = replace(outbound(language="en-IN"), task=None)
+    assert collect(brain(llm).respond(ctx, [], "who is this?"))[-1] is HANGUP
+    assert llm.requests == []
+
+
+def test_task_summary_structured():
+    llm = ScriptedLLM(say('```json\n{"summary": "Amma took her tablets.", "answered": true, '
+                          '"data": {"took_tablets": true}}\n```'))
+    r = asyncio.run(brain(llm).summarize(outbound(), [Turn("assistant", "Did you?"), Turn("user", "yes")]))
+    assert r.summary == "Amma took her tablets."
+    assert r.outcome == "completed"
+    assert r.data == {"took_tablets": True, "reply": "yes"}
+    assert "Them: yes" in last_user_content(llm)
+
+
+def test_task_summary_falls_back_on_bad_json():
+    llm = ScriptedLLM(say("not json"))
+    r = asyncio.run(brain(llm).summarize(outbound(), [Turn("user", "yes")]))
+    assert "Reply: yes" in r.summary and r.data == {"reply": "yes"}
+
+
+def test_no_answer_summary_needs_no_llm():
+    llm = ScriptedLLM()
+    r = asyncio.run(brain(llm).summarize(outbound(), []))
+    assert r.outcome == "no_answer" and llm.requests == []
+
+
+# ---- wiring ------------------------------------------------------------------------------------
+
+
+def test_loads_as_brain_impl_without_container_loop():
+    s = replace(SETTINGS, brain_impl="app.agents.coordinator:CoordinatorBrain", gemini_api_key="test",
+                voice_mode="simple")
+    c = build_container(s, store=MemoryCallStore(), telephony=FakeTelephony(), stt=FakeSTT(), tts=FakeTTS())
+    assert isinstance(c.brain.main, CoordinatorBrain)
+    assert c.brain.main._coordinator is None  # agents are built on first use, not at startup

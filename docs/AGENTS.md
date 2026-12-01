@@ -20,10 +20,10 @@ Three agents, one shared framework (`app/agents/base.py`), one Gemini API key in
 
 | Agent | Owner | File | Status |
 |---|---|---|---|
-| Coordinator | Hemanth | `app/agents/coordinator.py` | to build |
+| Coordinator | Hemanth | `app/agents/coordinator.py` | **done**: answers simple things itself, delegates, remembers confirmations per call; `CoordinatorBrain` plugs into voice + laptop |
 | Laptop | Jai Surya | `app/agents/laptop.py` | to build |
 | Communication | Nithin | `app/agents/communication.py` | **done**: place_call, send_sms, set_busy, get_busy_status, list_messages, get_call_result |
-| Gemini adapter | Hemanth | `app/agents/gemini.py` | to build (first!) |
+| Gemini adapter | Hemanth | `app/agents/gemini.py` | **done** |
 
 ## Example
 
@@ -101,6 +101,11 @@ class CoordinatorBrain:                       # Hemanth: app/agents/coordinator.
 ```
 
 Then set `BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain` in `.env`.
+
+On outbound task calls ("call Amma and ask...") `CoordinatorBrain` talks to someone who is **not** the owner,
+so it uses a separate tool-less prompt: it asks the task, ends the call once it has the answer, and
+summarises the result into `CallResult.data`. Only the owner (laptop, or calling from their own number)
+ever reaches the Coordinator and its agents.
 
 ## Models, key and cost
 

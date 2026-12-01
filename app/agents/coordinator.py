@@ -1,0 +1,323 @@
+"""Coordinator (Hemanth): the agent the owner talks to. See docs/AGENTS.md.
+
+    BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain
+
+Who the brain is talking to decides what it may do:
+
+  owner (laptop, or calling from their own number)  -> Coordinator: answers simple things itself,
+                                                       delegates to the specialist agents
+  someone the assistant phoned for a task (outbound) -> TaskCall: asks the task, no tools at all
+  other callers                                      -> never reach this file (MessageTaker in
+                                                       app/voice/messages.py takes a message)
+
+Confirmations: when a specialist wants to do something risky it returns a question. The brain
+remembers the confirmation id per call, so a plain "yes" on the next turn approves it.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+import re
+import time
+from collections.abc import Callable
+from typing import AsyncIterator
+
+from app.agents.base import (
+    LLM,
+    Agent,
+    AgentRegistry,
+    AgentResult,
+    LLMMessage,
+    ToolLoopAgent,
+    UsageTracker,
+)
+from app.config import Settings
+from app.contracts import HANGUP, BrainOutput, CallContext, CallResult, Turn
+from app.voice.languages import get_language
+
+log = logging.getLogger(__name__)
+
+LANGUAGE_NAMES = {"en-IN": "English", "hi-IN": "Hindi", "te-IN": "Telugu"}
+
+COORDINATOR_INSTRUCTIONS = """You are {owner}'s personal voice assistant, an AI. You are not {owner}:
+{owner} is the person talking to you. Everything you write is read aloud.
+
+How to reply:
+- One or two short sentences. No lists, no markdown, no emojis.
+- Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
+  If {owner} mixes Telugu or Hindi with English, reply the same way.
+
+How to work:
+- Answer simple things yourself without any tool: the time or date (it is in Context), maths,
+  general knowledge, chit-chat.
+- Use an ask_..._agent tool only for what that agent does. Give it a complete instruction with every
+  detail it needs (names, phone numbers, what to say, the language), because it cannot see this conversation.
+- If two jobs are independent, ask both agents in the same step so they run at the same time.
+- If an agent returns needs_confirmation, ask {owner} that question in your own words and stop.
+- If Context has pending_confirmation and {owner} answers it (yes / no / cancel), call confirm_action
+  with that confirmation_id. approved=true only for a clear yes.
+- If you can't do something, say so plainly. Never claim something was done unless a tool said so."""
+
+TASK_CALL_INSTRUCTIONS = """You are an AI assistant on a phone call, calling on behalf of {owner}.
+You already introduced yourself and asked: "{task}"
+
+Your only job is to get the answer to that. Rules:
+- Speak {language}, in one or two short, polite sentences. Everything you write is read aloud.
+- If their answer is unclear, ask once more, simply.
+- Don't share anything about {owner} beyond the task. Don't agree to anything on {owner}'s behalf;
+  say you will pass it on.
+- As soon as you have the answer, or they can't or won't answer, thank them briefly and end your
+  reply with [END]."""
+
+SUMMARY_INSTRUCTIONS = """Summarise a phone call an assistant made for {owner}.
+Task: "{task}"
+Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with the answer>",
+"answered": true/false, "data": {{<short snake_case keys with the answer, e.g. "took_tablets": true>}}}}"""
+
+END_TOKEN = "[END]"
+MAX_TASK_TURNS = 4  # the other person's replies before we politely hang up anyway
+
+RATE_LIMITED = {
+    "en-IN": "I'm getting too many requests right now. Please try again in a minute.",
+    "hi-IN": "अभी बहुत सारे अनुरोध आ रहे हैं। कृपया एक मिनट बाद फिर से कोशिश करें।",
+    "te-IN": "ఇప్పుడు చాలా అభ్యర్థనలు వస్తున్నాయి. దయచేసి ఒక నిమిషం తర్వాత మళ్ళీ ప్రయత్నించండి.",
+}
+UNAVAILABLE = {
+    "en-IN": "Sorry, I can't reach my AI service right now. Please try again.",
+    "hi-IN": "माफ़ कीजिए, अभी मेरी AI सेवा से संपर्क नहीं हो पा रहा है। कृपया फिर से कोशिश करें।",
+    "te-IN": "క్షమించండి, ఇప్పుడు నా AI సేవ అందుబాటులో లేదు. దయచేసి మళ్ళీ ప్రయత్నించండి.",
+}
+
+
+class Coordinator(ToolLoopAgent):
+    """ToolLoopAgent whose tools are the specialist agents (ask_<agent>_agent + confirm_action)."""
+
+    max_steps = 4  # delegate (+ maybe confirm) + answer; keeps voice latency low
+
+    def __init__(self, *, owner: str, registry: AgentRegistry, llm: LLM,
+                 usage: UsageTracker | None = None) -> None:
+        super().__init__(
+            name="coordinator",
+            description="Talks to the owner and delegates to the specialist agents.",
+            instructions=COORDINATOR_INSTRUCTIONS.format(owner=owner),
+            tools=registry.delegation_tools(),
+            llm=llm,
+            usage=usage,
+        )
+
+    async def chat(self, messages: list[LLMMessage]) -> AgentResult:
+        """Like run(), but with the whole conversation instead of one instruction."""
+        return await self._loop(messages, self.max_steps)
+
+
+AgentsFactory = Callable[[], list[Agent]]
+
+
+class CoordinatorBrain:
+    """Implements the `Brain` contract (app/contracts.py) on top of the Coordinator."""
+
+    confirm_ttl = 300.0  # same as ToolLoopAgent.confirm_ttl
+
+    def __init__(
+        self,
+        *,
+        llm: LLM,
+        agents: list[Agent] | AgentsFactory,
+        owner_name: str = "Nithin",
+        call_llm: LLM | None = None,
+        usage: UsageTracker | None = None,
+        clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+    ) -> None:
+        self.llm = llm
+        self.call_llm = call_llm or llm  # outbound task calls: cheap model, no tools
+        self.owner = owner_name
+        self.usage = usage or UsageTracker()
+        self.clock = clock
+        self._agents = agents
+        self._coordinator: Coordinator | None = None
+        self._pending: dict[str, tuple[dict, float]] = {}  # call_id -> (confirmation, created)
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> CoordinatorBrain:
+        from app.agents.gemini import GeminiLLM
+
+        usage = UsageTracker()
+        specialist = GeminiLLM.from_settings(settings)
+
+        def agents() -> list[Agent]:
+            # Built on first use: the voice container itself creates this brain, so asking for
+            # the container here (instead of in from_settings) avoids a loop.
+            from app.agents.communication import CommunicationAgent
+            from app.voice.container import get_container
+
+            # Jai Surya: register the Laptop agent here once app/agents/laptop.py exists.
+            return [CommunicationAgent(get_container(), specialist, usage)]
+
+        return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
+                   agents=agents, owner_name=settings.owner_name, usage=usage)
+
+    @property
+    def coordinator(self) -> Coordinator:
+        if self._coordinator is None:
+            registry = AgentRegistry()
+            for agent in self._agents() if callable(self._agents) else self._agents:
+                registry.register(agent)
+            self._coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
+                                            usage=self.usage)
+        return self._coordinator
+
+    # ---- Brain contract ------------------------------------------------------
+
+    async def opening(self, ctx: CallContext) -> AsyncIterator[BrainOutput]:
+        lang = get_language(ctx.language)
+        if _is_task_call(ctx):
+            yield lang.outbound_intro.format(owner=self.owner) + " "
+            yield ctx.task or ""
+        else:
+            yield lang.greeting
+
+    async def respond(
+        self, ctx: CallContext, history: list[Turn], user_text: str
+    ) -> AsyncIterator[BrainOutput]:
+        if _is_task_call(ctx):
+            async for out in self._task_reply(ctx, history, user_text):
+                yield out
+            return
+        if ctx.direction == "outbound":  # outbound with nothing to ask: never expose the tools
+            yield get_language(ctx.language).thanks_bye.format(owner=self.owner)
+            yield HANGUP
+            return
+        yield await self._owner_reply(ctx, history, user_text)
+
+    async def summarize(self, ctx: CallContext, history: list[Turn]) -> CallResult:
+        self._pending.pop(ctx.call_id, None)
+        said = " ".join(t.text for t in history if t.role == "user").strip()
+        if not said:
+            who = ctx.to_number if ctx.direction == "outbound" else ctx.from_number
+            return CallResult(summary=f"No answer from {who}.", outcome="no_answer")
+        if not _is_task_call(ctx):
+            return CallResult(summary=f"{self.owner} talked to the assistant: {said[:300]}")
+        return await self._task_summary(ctx, history, said)
+
+    # ---- owner: the Coordinator ---------------------------------------------------
+
+    async def _owner_reply(self, ctx: CallContext, history: list[Turn], user_text: str) -> str:
+        context: dict = {
+            "language": LANGUAGE_NAMES.get(ctx.language, ctx.language),
+            "now": self.clock().strftime("%A %d %B %Y, %I:%M %p"),
+            "channel": "laptop" if ctx.direction == "local" else "phone call",
+        }
+        pending = self._get_pending(ctx.call_id)
+        if pending:
+            context["pending_confirmation"] = pending
+        messages = _messages(history)
+        messages.append(LLMMessage(role="user", content=f"{user_text}\n\nContext: "
+                                   + json.dumps(context, ensure_ascii=False)))
+
+        result = await self.coordinator.chat(messages)
+        self._update_pending(ctx.call_id, result)
+        if result.error and result.error.startswith("llm_error"):
+            return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
+        return result.summary or _localized(UNAVAILABLE, ctx.language)
+
+    def _get_pending(self, call_id: str) -> dict | None:
+        entry = self._pending.get(call_id)
+        if entry and time.monotonic() - entry[1] < self.confirm_ttl:
+            return entry[0]
+        self._pending.pop(call_id, None)
+        return None
+
+    def _update_pending(self, call_id: str, result: AgentResult) -> None:
+        asked = [v["needs_confirmation"] for v in result.data.values()
+                 if isinstance(v, dict) and v.get("needs_confirmation")]
+        if asked:
+            self._pending[call_id] = (asked[-1], time.monotonic())
+        elif "confirm_action" in result.data:
+            self._pending.pop(call_id, None)
+
+    # ---- someone else: outbound task call (no tools) ---------------------------------
+
+    async def _task_reply(
+        self, ctx: CallContext, history: list[Turn], user_text: str
+    ) -> AsyncIterator[BrainOutput]:
+        lang = get_language(ctx.language)
+        system = TASK_CALL_INSTRUCTIONS.format(owner=self.owner, task=ctx.task,
+                                               language=LANGUAGE_NAMES.get(lang.code, lang.code))
+        messages = _messages(history)
+        messages.append(LLMMessage(role="user", content=user_text))
+        try:
+            response = await self.call_llm.generate(system=system, messages=messages, tools=[])
+            self.usage.record("task_call", response)
+            text = response.text.strip()
+        except Exception:
+            log.exception("task call reply failed for %s", ctx.call_id)
+            text = ""
+        replies = sum(1 for t in history if t.role == "user") + 1
+        done = not text or END_TOKEN in text or replies >= MAX_TASK_TURNS
+        text = text.replace(END_TOKEN, "").strip()
+        if done and not text:
+            text = lang.thanks_bye.format(owner=self.owner)
+        yield text
+        if done:
+            yield HANGUP
+
+    async def _task_summary(self, ctx: CallContext, history: list[Turn], said: str) -> CallResult:
+        fallback = CallResult(summary=f"Asked {ctx.to_number}: {ctx.task} Reply: {said}",
+                              data={"reply": said})
+        transcript = "\n".join(f"{'Assistant' if t.role == 'assistant' else 'Them'}: {t.text}" for t in history)
+        try:
+            response = await self.call_llm.generate(
+                system=SUMMARY_INSTRUCTIONS.format(owner=self.owner, task=ctx.task),
+                messages=[LLMMessage(role="user", content=transcript)], tools=[])
+            self.usage.record("task_call", response)
+            parsed = _json_object(response.text)
+        except Exception:
+            log.exception("task call summary failed for %s", ctx.call_id)
+            return fallback
+        if not parsed or not parsed.get("summary"):
+            return fallback
+        data = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+        return CallResult(summary=str(parsed["summary"]),
+                          outcome="completed" if parsed.get("answered", True) else "unanswered",
+                          data={**data, "reply": said})
+
+
+# ---- helpers --------------------------------------------------------------------------
+
+
+def _is_task_call(ctx: CallContext) -> bool:
+    return ctx.direction == "outbound" and bool(ctx.task)
+
+
+def _messages(history: list[Turn]) -> list[LLMMessage]:
+    """Turns -> LLM messages: starts with the user, consecutive same-role turns merged."""
+    messages: list[LLMMessage] = []
+    for turn in history:
+        if not turn.text.strip() or (not messages and turn.role != "user"):
+            continue
+        if messages and messages[-1].role == turn.role:
+            messages[-1].content += " " + turn.text
+        else:
+            messages.append(LLMMessage(role=turn.role, content=turn.text))
+    return messages
+
+
+def _is_rate_limit(error: str) -> bool:
+    return "429" in error or "RESOURCE_EXHAUSTED" in error
+
+
+def _localized(texts: dict[str, str], language: str) -> str:
+    return texts.get(language, texts["en-IN"])
+
+
+def _json_object(text: str) -> dict | None:
+    match = re.search(r"\{.*\}", text or "", re.DOTALL)
+    if not match:
+        return None
+    try:
+        value = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
