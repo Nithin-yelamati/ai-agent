@@ -1,8 +1,13 @@
-"""Tools track (Jai Surya): calendar, Gmail, reminders, WhatsApp/SMS, search, weather.
+"""Tools track (Jai Surya): laptop control, calendar, Gmail, reminders, WhatsApp, weather, ...
 
-Each tool follows the interface the Brain track defines. Tools that need to
-phone someone should use the voice layer's outbound API:
+Contract 3 (docs/ARCHITECTURE.md): one module per area, each with
 
+    def get_tools() -> list[Tool]        # Tool from app.agents.base
+
+tests/test_tools_contract.py checks every module here automatically (app/tools/contract.py).
+Tools that need to phone someone use the voice layer (Contract 2):
+
+    from app.voice.calls import OutboundRequest
     from app.voice.container import get_container
-    call_id = await get_container().outbound.place_call(OutboundRequest(...))
+    rec = await get_container().outbound.place_call(OutboundRequest(...))
 """

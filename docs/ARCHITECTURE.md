@@ -47,10 +47,73 @@ or over HTTP: `POST /calls` with `X-API-Key`.
 
 Busy mode for the app / laptop: `GET|PUT /owner/status`, messages taken: `GET /messages`.
 
-## Contract 3: Brain ⇄ Tools (Hemanth to define, week 1)
+## Contract 3: Brain ⇄ Tools (done)
 
-Suggested shape: each tool has `name`, `description`, a JSON-schema `parameters`, and
-`async def run(**kwargs) -> dict`, so the brain can pass them straight to the LLM's tool calling.
+A tool is a plain Python function wrapped in a `Tool` (`app/agents/base.py`). The LLM only sees the
+name, description and parameters; the agent framework calls the function and hands back the dict.
+
+**1. One module per area** in `app/tools/` (`apps.py`, `system.py`, `files.py`, `screen.py`, ...), each
+with a `get_tools() -> list[Tool]`:
+
+```python
+# app/tools/apps.py
+from app.agents.base import Tool, params
+
+async def open_app(name: str, maximized: bool = False) -> dict:
+    ...                                         # do the real work
+    return {"opened": name}                     # small dict of facts
+
+async def close_app(name: str) -> dict:
+    ...
+    return {"closed": name}
+
+def get_tools() -> list[Tool]:
+    return [
+        Tool("open_app", "Open an application by name, e.g. 'VS Code', 'Chrome', 'Notepad'.",
+             params(["name"], name={"type": "string", "description": "app name as the user said it"},
+                    maximized={"type": "boolean"}),
+             open_app),
+        Tool("close_app", "Close a running application by name. Unsaved work may be lost.",
+             params(["name"], name={"type": "string"}), close_app,
+             confirm="Close {name}? Unsaved work may be lost."),
+    ]
+```
+
+**2. The agent** is a `ToolLoopAgent` over those tools (see [AGENTS.md](AGENTS.md)), and is registered
+in `CoordinatorBrain.from_settings` (`app/agents/coordinator.py`, marked spot):
+
+```python
+# app/agents/laptop.py
+from app.agents.base import ToolLoopAgent
+from app.tools import apps, files, system
+
+class LaptopAgent(ToolLoopAgent):
+    def __init__(self, llm, usage=None):
+        super().__init__(name="laptop",
+                         description="Controls the laptop: opens/closes apps, files, volume, screen, typing.",
+                         instructions="You control the owner's Windows laptop. Reply in one short sentence.",
+                         tools=apps.get_tools() + files.get_tools() + system.get_tools(), llm=llm, usage=usage)
+```
+
+**Rules** (✔ = checked automatically by `tests/test_tools_contract.py` on every PR):
+
+| Rule | |
+|---|---|
+| Names are snake_case verbs: `open_app`, `set_volume`, `find_file`; unique | ✔ |
+| Description says what it does and when to use it, with an example; the LLM picks tools only from this | ✔ (length) |
+| `parameters` built with `params(...)`; every property has a JSON type; arrays have `items` | ✔ |
+| Function arguments match `parameters` exactly; optional ones have defaults | ✔ |
+| `confirm="..."` on anything that deletes, sends, buys, shuts down, or can lose work; placeholders must be parameters | ✔ (placeholders) |
+| `timeout` ≤ 120 s (default 30) | ✔ |
+| Importing the module works on the server / CI: import Windows-only packages (`pyautogui`, `pycaw`, ...) **inside** the function, and add them to `requirements-desktop.txt` | ✔ |
+| Return a small dict of facts (`{"opened": "VS Code"}`), never big text; trim lists to ~10 items | review |
+| Expected failure → `return {"error": "No app called Foo"}`; unexpected → just raise (the framework catches it, tells the LLM, logs it) | review |
+| No LLM calls inside tools, no `input()` / GUI prompts; anything slow should be async or use `asyncio.to_thread` | review |
+| A tool that needs to phone someone uses Contract 2, never Twilio directly | review |
+| Tests for the plain functions (mock the OS calls); the agent itself is tested with a scripted fake LLM like `tests/test_agents.py` | review |
+
+Check your tools any time with `pytest tests/test_tools_contract.py`, or in code:
+`from app.tools.contract import check_tools; print(check_tools(get_tools()))`.
 
 ## Firestore collections
 
