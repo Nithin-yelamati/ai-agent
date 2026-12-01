@@ -40,6 +40,7 @@ class Settings:
     owner_phone_number: str = ""
     forward_calls: bool = True  # ring the owner first when available, then take a message
     forward_timeout_seconds: int = 20
+    owner_pin: str = ""  # calls from the owner's number must say/type this PIN; empty = take a message
 
     # Speech providers (realtime mode)
     deepgram_api_key: str = ""
@@ -103,6 +104,7 @@ class Settings:
             owner_phone_number=e("OWNER_PHONE_NUMBER", ""),
             forward_calls=_bool("FORWARD_CALLS", True),
             forward_timeout_seconds=int(e("FORWARD_TIMEOUT_SECONDS", "20")),
+            owner_pin=e("OWNER_PIN", "").strip(),
             deepgram_api_key=e("DEEPGRAM_API_KEY", ""),
             elevenlabs_api_key=e("ELEVENLABS_API_KEY", ""),
             elevenlabs_voice_id=e("ELEVENLABS_VOICE_ID", ""),

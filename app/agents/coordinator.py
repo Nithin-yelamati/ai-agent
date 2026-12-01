@@ -141,6 +141,11 @@ class Coordinator(ToolLoopAgent):
 
 AgentsFactory = Callable[[], list[Agent]]
 
+# On a phone call only these specialists are available: laptop/daily tools act on the laptop,
+# and caller ID can be faked, so a phone caller never gets them (see app/voice/messages.py PinGate).
+PHONE_AGENTS = frozenset({"communication"})
+PHONE_MEMORY_TOOLS = frozenset({"find_contact"})  # read-only: no saving/forgetting by phone
+
 
 class CoordinatorBrain:
     """Implements the `Brain` contract (app/contracts.py) on top of the Coordinator."""
@@ -168,6 +173,8 @@ class CoordinatorBrain:
         self.clock = clock
         self._agents = agents
         self._coordinator: Coordinator | None = None
+        self._phone_coordinator: Coordinator | None = None
+        self._built_agents: list[Agent] | None = None
         self._pending: dict[str, tuple[dict, float]] = {}  # call_id -> (confirmation, created)
 
     @classmethod
@@ -199,16 +206,33 @@ class CoordinatorBrain:
         return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, usage=usage, memory=Memory(store))
 
+    def _all_agents(self) -> list[Agent]:
+        if self._built_agents is None:
+            self._built_agents = list(self._agents() if callable(self._agents) else self._agents)
+        return self._built_agents
+
+    def _build(self, agents: list[Agent], tools: list[Tool]) -> Coordinator:
+        registry = AgentRegistry()
+        for agent in agents:
+            registry.register(agent)
+        return Coordinator(owner=self.owner, registry=registry, llm=self.llm,
+                           usage=self.usage, extra_tools=tools)
+
     @property
     def coordinator(self) -> Coordinator:
+        """Full coordinator, for the laptop only."""
         if self._coordinator is None:
-            registry = AgentRegistry()
-            for agent in self._agents() if callable(self._agents) else self._agents:
-                registry.register(agent)
-            self._coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
-                                            usage=self.usage,
-                                            extra_tools=memory_tools(self.memory, self.user_id))
+            self._coordinator = self._build(self._all_agents(), memory_tools(self.memory, self.user_id))
         return self._coordinator
+
+    @property
+    def phone_coordinator(self) -> Coordinator:
+        """Coordinator for phone calls: Communication agent + contact lookup only."""
+        if self._phone_coordinator is None:
+            agents = [a for a in self._all_agents() if a.name in PHONE_AGENTS]
+            tools = [t for t in memory_tools(self.memory, self.user_id) if t.name in PHONE_MEMORY_TOOLS]
+            self._phone_coordinator = self._build(agents, tools)
+        return self._phone_coordinator
 
     # ---- Brain contract ------------------------------------------------------
 
@@ -251,8 +275,11 @@ class CoordinatorBrain:
             "now": self.clock().strftime("%A %d %B %Y, %I:%M %p"),
             "channel": "laptop" if ctx.direction == "local" else "phone call",
         }
+        on_laptop = ctx.direction == "local"
         try:
             context.update(await self.memory.context_for(self.user_id, user_text))
+            if not on_laptop:  # personal notes stay off the phone line
+                context.pop("remembered_facts", None)
         except Exception:  # memory is a bonus: never fail the reply because of it
             log.exception("memory lookup failed")
         pending = self._get_pending(ctx.call_id)
@@ -262,7 +289,8 @@ class CoordinatorBrain:
         messages.append(LLMMessage(role="user", content=f"{user_text}\n\nContext: "
                                    + json.dumps(context, ensure_ascii=False)))
 
-        result = await self.coordinator.chat(messages)
+        coordinator = self.coordinator if on_laptop else self.phone_coordinator
+        result = await coordinator.chat(messages)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
         self._update_pending(ctx.call_id, result, pending["original_request"] if continuing else user_text)

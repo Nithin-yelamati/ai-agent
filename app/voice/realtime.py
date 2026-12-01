@@ -17,6 +17,7 @@ from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
 from app.db.call_store import CallStore
 from app.voice.calls import CallFinalizer, context_from_record
 from app.voice.languages import Language, get_language
+from app.voice.messages import PIN_PLACEHOLDER
 from app.voice.security import StreamTokens
 from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
 from app.voice.text import SentenceChunker
@@ -26,6 +27,7 @@ from app.voice.twilio_rest import Telephony
 log = logging.getLogger(__name__)
 
 SendJson = Callable[[dict], Awaitable[None]]
+DTMF_PAUSE_SECONDS = 2.5
 
 
 class RealtimeSession:
@@ -58,6 +60,8 @@ class RealtimeSession:
         self._pending_marks: set[str] = set()
         self._mark_seq = 0
         self._hangup_requested = False
+        self._dtmf = ""
+        self._dtmf_timer: asyncio.Task | None = None
         self._hung_up = False
         self._closed = False
 
@@ -69,6 +73,8 @@ class RealtimeSession:
             await self._on_start(msg["start"])
         elif event == "media" and self._stt is not None:
             await self._stt.send(base64.b64decode(msg["media"]["payload"]))
+        elif event == "dtmf":
+            await self._on_dtmf(str(msg.get("dtmf", {}).get("digit", "")))
         elif event == "mark":
             self._pending_marks.discard(msg.get("mark", {}).get("name"))
             await self._maybe_hangup()
@@ -110,10 +116,39 @@ class RealtimeSession:
             return
         text = " ".join(self._user_buffer)
         self._user_buffer.clear()
+        await self._submit(text)
+
+    async def _submit(self, text: str) -> None:
+        assert self.ctx is not None
         earlier = list(self.history)
-        await self._record(Turn(role="user", text=text))
+        secret = self.ctx.purpose == "verify"  # never store the PIN in the transcript
+        await self._record(Turn(role="user", text=PIN_PLACEHOLDER if secret else text))
         await self._cancel_speaking()
         self._start_reply(self.brain.respond(self.ctx, earlier, text))
+
+    # ---- keypad (DTMF) -----------------------------------------------------
+
+    async def _on_dtmf(self, digit: str) -> None:
+        """Keypad presses: collected until '#' or a 2.5 s pause, then handled like speech."""
+        if self.ctx is None or self._hangup_requested:
+            return
+        if self._dtmf_timer is not None:
+            self._dtmf_timer.cancel()
+        if digit == "#":
+            await self._flush_dtmf()
+            return
+        self._dtmf += digit
+        self._dtmf_timer = asyncio.create_task(self._dtmf_pause())
+
+    async def _dtmf_pause(self) -> None:
+        await asyncio.sleep(DTMF_PAUSE_SECONDS)
+        self._dtmf_timer = None
+        await self._flush_dtmf()
+
+    async def _flush_dtmf(self) -> None:
+        digits, self._dtmf = self._dtmf, ""
+        if digits and not self._closed:
+            await self._submit(digits)
 
     # ---- assistant speech ------------------------------------------------
 
@@ -215,6 +250,8 @@ class RealtimeSession:
         if self._closed:
             return
         self._closed = True
+        if self._dtmf_timer is not None:
+            self._dtmf_timer.cancel()
         await self._cancel_speaking()
         if self._stt is not None:
             try:
