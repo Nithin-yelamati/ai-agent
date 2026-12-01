@@ -98,7 +98,8 @@ def test_answers_simple_question_itself_with_context():
     assert "Hemanth" in req["system"]
     assert {t["name"] for t in req["tools"]} == {
         "ask_communication_agent", "confirm_action",
-        "save_contact", "find_contact", "delete_contact", "remember", "recall", "forget"}
+        "save_contact", "find_contact", "delete_contact", "remember", "recall", "forget",
+        "create_routine", "list_routines", "delete_routine", "run_routine_now"}
     ctx = context_of(llm)
     assert ctx["now"] == "Tuesday 01 December 2026, 06:30 PM"
     assert ctx["language"] == "English" and ctx["channel"] == "laptop"

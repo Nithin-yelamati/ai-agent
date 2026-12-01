@@ -10,30 +10,58 @@ All endpoints need the same `X-API-Key` header as /calls. The API key holder is 
     GET    /brain/memories              list remembered facts, newest first
     POST   /brain/memories              {"text"} -> saved fact
     DELETE /brain/memories/{id}
+    GET    /brain/routines              list routines with their last run
+    POST   /brain/routines              {"name", "time", "days", "steps"} -> saved routine (update by name)
+    DELETE /brain/routines/{id}
+    POST   /brain/routines/{id}/run     run a routine now -> {"result"}
 
 Chat goes through the same Brain the laptop and phone use (BRAIN_IMPL), so the app, laptop and phone
 behave the same. Keep sending the returned session_id: it holds the conversation, so a "yes" to a
-confirmation question works. Contacts and memories need BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain.
+confirmation question works. Contacts, memories and routines need
+BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain. The server starts the routines check at startup.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import secrets
 import time
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.brain.memory import Memory, normalize_phone
+from app.brain.routines import Routine, parse_days, parse_time
 from app.contracts import HANGUP, CallContext, Turn
 from app.voice.container import VoiceContainer, get_container
 from app.voice.languages import get_language
 from app.voice.routes import require_api_key
 
-router = APIRouter(prefix="/brain", dependencies=[Depends(require_api_key)])
+
+def _main_brain(c: VoiceContainer):
+    return getattr(c.brain, "main", c.brain)  # unwrap RoutingBrain
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    """Start the routines check with the server (only when the brain has routines)."""
+    brain = None
+    try:
+        brain = _main_brain(get_container())
+        if hasattr(brain, "start_routines"):
+            brain.start_routines()
+    except Exception:  # never stop the server from starting because of routines
+        logging.getLogger(__name__).exception("could not start routines")
+    yield
+    if brain is not None and hasattr(brain, "scheduler"):
+        await brain.scheduler.stop()
+
+
+router = APIRouter(prefix="/brain", dependencies=[Depends(require_api_key)], lifespan=_lifespan)
 
 SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
@@ -59,6 +87,13 @@ class ContactIn(BaseModel):
 
 class FactIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
+
+
+class RoutineIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    time: str = Field(min_length=1, max_length=20)  # "22:00" or "10 pm"
+    days: str = Field(default="daily", max_length=100)  # daily | weekdays | weekends | "monday, friday"
+    steps: str = Field(min_length=1, max_length=2000)
 
 
 # ---- chat sessions ------------------------------------------------------------------------
@@ -144,7 +179,7 @@ async def end_chat(session_id: str, sessions: ChatSessions = Depends(get_session
 
 
 def _memory(c: VoiceContainer) -> tuple[Memory, str]:
-    brain = getattr(c.brain, "main", c.brain)  # unwrap RoutingBrain
+    brain = _main_brain(c)
     memory = getattr(brain, "memory", None)
     if not isinstance(memory, Memory):
         raise HTTPException(status_code=501,
@@ -198,3 +233,58 @@ async def delete_memory(fact_id: str, c: VoiceContainer = Depends(get_container)
         raise HTTPException(status_code=404, detail="memory not found")
     await memory.store.delete_fact(uid, fact_id)
     return {"deleted": fact_id}
+
+
+# ---- routines --------------------------------------------------------------------------------------
+
+
+def _routines(c: VoiceContainer):
+    brain = _main_brain(c)
+    if not hasattr(brain, "routines") or not hasattr(brain, "scheduler"):
+        raise HTTPException(status_code=501,
+                            detail="routines need BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain")
+    return brain
+
+
+async def _find_routine(brain, routine_id: str) -> Routine:
+    for r in await brain.routines.list(brain.user_id):
+        if r.id == routine_id:
+            return r
+    raise HTTPException(status_code=404, detail="routine not found")
+
+
+@router.get("/routines")
+async def list_routines(c: VoiceContainer = Depends(get_container)) -> dict:
+    brain = _routines(c)
+    routines = sorted(await brain.routines.list(brain.user_id), key=lambda r: r.time)
+    return {"routines": [asdict(r) for r in routines]}
+
+
+@router.post("/routines")
+async def save_routine(body: RoutineIn, c: VoiceContainer = Depends(get_container)) -> dict:
+    brain = _routines(c)
+    at, days = parse_time(body.time), parse_days(body.days)
+    if not at:
+        raise HTTPException(status_code=422, detail="time must look like 22:00 or 10 pm")
+    if not days:
+        raise HTTPException(status_code=422, detail="days must be daily, weekdays, weekends or day names")
+    existing = [r for r in await brain.routines.list(brain.user_id) if r.name.casefold() == body.name.casefold()]
+    routine = existing[0] if existing else Routine(name=body.name.strip(), time=at, days=days, steps=body.steps)
+    routine.time, routine.days, routine.steps, routine.enabled = at, days, body.steps.strip(), True
+    await brain.routines.save(brain.user_id, routine)
+    return {"routine": asdict(routine)}
+
+
+@router.delete("/routines/{routine_id}")
+async def delete_routine(routine_id: str, c: VoiceContainer = Depends(get_container)) -> dict:
+    brain = _routines(c)
+    await _find_routine(brain, routine_id)
+    await brain.routines.delete(brain.user_id, routine_id)
+    return {"deleted": routine_id}
+
+
+@router.post("/routines/{routine_id}/run")
+async def run_routine(routine_id: str, c: VoiceContainer = Depends(get_container)) -> dict:
+    brain = _routines(c)
+    routine = await _find_routine(brain, routine_id)
+    return {"result": await brain.scheduler.run_one(routine)}
