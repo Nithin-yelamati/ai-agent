@@ -36,6 +36,11 @@ STOPWORDS = {
     "me", "is", "it", "to", "of", "in", "on", "a", "an", "do", "did", "does", "remember", "know",
 }
 
+# Case endings people glue to a name when typing Telugu/Hindi in English letters:
+# Ammaki, Ammaku, Ravitho, Ravini, Amma garu, Mummyko, Papaji ...
+SUFFIXES = "|".join(sorted(["ki", "ku", "ko", "ke", "ka", "tho", "to", "ni", "nu", "ne", "se", "di", "garu", "gaaru",
+                            "ji", "kosam"], key=len, reverse=True))
+
 
 @dataclass
 class Contact:
@@ -282,8 +287,8 @@ def _mentions(text: str, name: str) -> bool:
     name, text = _norm(name), _norm(text)
     if len(name) < 2:
         return False
-    if name.isascii():
-        return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+    if name.isascii():  # whole word, optionally with a Telugu/Hindi ending typed in English: Ammaki, Ravitho
+        return re.search(rf"(?<!\w){re.escape(name)}(?:{SUFFIXES})?(?!\w)", text) is not None
     return name in text  # Telugu/Hindi attach suffixes (అమ్మకి), so match inside words
 
 

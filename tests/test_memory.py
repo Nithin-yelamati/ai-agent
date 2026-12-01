@@ -193,3 +193,14 @@ def test_firestore_store_layout():
     assert run(m.find_contacts(U, "amma"))[0].phone == "+919812345678"
     run(m.store.delete_fact(U, f.id))
     assert run(m.recall(U, "jasmine")) == []
+
+
+def test_context_finds_names_with_endings_typed_in_english():
+    m = mem()
+    run(m.save_contact(U, "Amma", "+919812345678", aliases=["Mummy"]))
+    run(m.save_contact(U, "Ravi", "+919000000001"))
+    for text in ["Ammaki phone chey", "Ammaku cheppu", "Ravitho matladali", "Mummyko call karo",
+                 "Amma garu ki call chey", "Raviki message pampu"]:
+        assert run(m.context_for(U, text)).get("known_contacts"), text
+    for text in ["Ravindra file open chey", "Ammayi ni adugu", "Ravish ko bolo"]:  # different names
+        assert "known_contacts" not in run(m.context_for(U, text)), text
