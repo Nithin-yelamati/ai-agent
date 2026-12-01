@@ -58,9 +58,19 @@ How to work:
 - Use an ask_..._agent tool only for what that agent does. Give it a complete instruction with every
   detail it needs (names, phone numbers, what to say, the language), because it cannot see this conversation.
 - If two jobs are independent, ask both agents in the same step so they run at the same time.
+
+Requests with several steps ("check my calendar, then text Ravi when I'm free"):
+- Do the steps in order when one needs another's result: wait for the result, then put the actual
+  values (times, numbers, names) into the next instruction. Never guess a result you haven't got.
+- Do every step you can first. If a step needs {owner}'s confirmation, ask once at the end, and say
+  briefly what is already done ("I've saved Ravi. Should I text him that you're late?").
+- If one step fails, still do the others that don't depend on it, then say what failed.
+
+Confirmations:
 - If an agent returns needs_confirmation, ask {owner} that question in your own words and stop.
 - If Context has pending_confirmation and {owner} answers it (yes / no / cancel), call confirm_action
-  with that confirmation_id. approved=true only for a clear yes.
+  with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
+  original_request that are still left; if {owner} said no, skip the steps that depended on it.
 - If you can't do something, say so plainly. Never claim something was done unless a tool said so.
 
 Memory:
@@ -96,6 +106,11 @@ RATE_LIMITED = {
     "hi-IN": "अभी बहुत सारे अनुरोध आ रहे हैं। कृपया एक मिनट बाद फिर से कोशिश करें।",
     "te-IN": "ఇప్పుడు చాలా అభ్యర్థనలు వస్తున్నాయి. దయచేసి ఒక నిమిషం తర్వాత మళ్ళీ ప్రయత్నించండి.",
 }
+TOO_MANY_STEPS = {
+    "en-IN": "That was too much for one go. Please ask me the rest separately.",
+    "hi-IN": "यह एक बार में बहुत ज़्यादा था। कृपया बाकी अलग से पूछिए।",
+    "te-IN": "ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి.",
+}
 UNAVAILABLE = {
     "en-IN": "Sorry, I can't reach my AI service right now. Please try again.",
     "hi-IN": "माफ़ कीजिए, अभी मेरी AI सेवा से संपर्क नहीं हो पा रहा है। कृपया फिर से कोशिश करें।",
@@ -106,7 +121,7 @@ UNAVAILABLE = {
 class Coordinator(ToolLoopAgent):
     """ToolLoopAgent whose tools are the specialist agents (ask_<agent>_agent + confirm_action)."""
 
-    max_steps = 4  # delegate (+ maybe confirm) + answer; keeps voice latency low
+    max_steps = 6  # simple requests use 1-2; multi-step requests need a few more
 
     def __init__(self, *, owner: str, registry: AgentRegistry, llm: LLM,
                  usage: UsageTracker | None = None, extra_tools: list[Tool] | None = None) -> None:
@@ -276,7 +291,11 @@ class CoordinatorBrain:
 
         coordinator = self.coordinator if on_laptop else self.phone_coordinator
         result = await coordinator.chat(messages)
-        self._update_pending(ctx.call_id, result)
+        # a turn that answered a confirmation is still part of the earlier request
+        continuing = pending is not None and "confirm_action" in result.data
+        self._update_pending(ctx.call_id, result, pending["original_request"] if continuing else user_text)
+        if result.error == "max_steps":
+            return _localized(TOO_MANY_STEPS, ctx.language)
         if result.error and result.error.startswith("llm_error"):
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
         return result.summary or _localized(UNAVAILABLE, ctx.language)
@@ -288,11 +307,12 @@ class CoordinatorBrain:
         self._pending.pop(call_id, None)
         return None
 
-    def _update_pending(self, call_id: str, result: AgentResult) -> None:
+    def _update_pending(self, call_id: str, result: AgentResult, request: str) -> None:
         asked = [v["needs_confirmation"] for v in result.data.values()
                  if isinstance(v, dict) and v.get("needs_confirmation")]
         if asked:
-            self._pending[call_id] = (asked[-1], time.monotonic())
+            # keep the whole request, so after "yes" the coordinator can finish the steps left
+            self._pending[call_id] = ({**asked[-1], "original_request": request}, time.monotonic())
         elif "confirm_action" in result.data:
             self._pending.pop(call_id, None)
 
