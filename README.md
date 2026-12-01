@@ -115,8 +115,20 @@ Give people the **Twilio number** as your assistant's number. When someone calls
 - **You're busy** → the assistant answers straight away and takes a message.
 - You get an SMS: *"Message from +91…: Hi, this is Ravi, call me back about…"*,
   and it's saved in Firestore (`GET /messages`).
-- Calling from your own number reaches your full assistant. Other callers only
-  ever get the message taker, never your assistant or its tools.
+- Other callers only ever get the message taker, never your assistant or its tools.
+
+### Calling your assistant from your own phone
+
+Caller ID can be faked, so your number alone is not trusted. Set `OWNER_PIN` in `.env`:
+
+- Call from `OWNER_PHONE_NUMBER` → it asks for your PIN. Say it ("four three two one",
+  in English, Hindi or Telugu) or type it on the keypad and press `#`.
+- Right PIN → your assistant, but **phone tools only**: calls, SMS, busy mode, messages and
+  contact lookup. Laptop and daily tools (apps, files, email, WhatsApp, reminders) and your
+  saved notes are never available on a call; use the laptop for those.
+- 3 wrong tries → it hangs up and texts you a warning that someone may be using your number.
+- No `OWNER_PIN` set → calls from your number just leave a message, like anyone else.
+- The PIN is never saved in call transcripts (stored as `[PIN]`).
 
 Switch busy mode (same `X-API-Key` header):
 
