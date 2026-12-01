@@ -96,7 +96,9 @@ def test_answers_simple_question_itself_with_context():
     assert out == ["It's 6:30 PM."]
     req = llm.requests[0]
     assert "Hemanth" in req["system"]
-    assert {t["name"] for t in req["tools"]} == {"ask_communication_agent", "confirm_action"}
+    assert {t["name"] for t in req["tools"]} == {
+        "ask_communication_agent", "confirm_action",
+        "save_contact", "find_contact", "delete_contact", "remember", "recall", "forget"}
     ctx = context_of(llm)
     assert ctx["now"] == "Tuesday 01 December 2026, 06:30 PM"
     assert ctx["language"] == "English" and ctx["channel"] == "laptop"
@@ -188,6 +190,31 @@ def test_owner_opening_and_summary():
     assert collect(b.opening(local())) == ["Hi! I'm your assistant. How can I help you?"]
     r = asyncio.run(b.summarize(local(), [Turn("user", "open chrome")]))
     assert "open chrome" in r.summary
+
+
+def test_memory_goes_into_context_for_free():
+    from app.brain.memory import InMemoryStore, Memory
+
+    memory = Memory(InMemoryStore())
+    asyncio.run(memory.save_contact("owner", "Amma", "+919812345678", "mother"))
+    asyncio.run(memory.remember("owner", "Amma takes her tablets at 7 pm."))
+    llm = ScriptedLLM(say("Should I call Amma?"))
+    collect(brain(llm, memory=memory).respond(local(), [], "Call Amma and ask about her tablets"))
+    ctx = context_of(llm)
+    assert ctx["known_contacts"] == [{"name": "Amma", "phone": "+919812345678", "relation": "mother"}]
+    assert ctx["remembered_facts"] == ["Amma takes her tablets at 7 pm."]
+    assert len(llm.requests) == 1  # no extra LLM call for the lookup
+
+
+def test_memory_failure_never_breaks_the_reply():
+    class Broken:
+        async def context_for(self, *a):
+            raise RuntimeError("firestore down")
+
+    llm = ScriptedLLM(say("Hi!"))
+    b = brain(llm)
+    b.memory = Broken()
+    assert collect(b.respond(local(), [], "hello")) == ["Hi!"]
 
 
 # ---- the assistant phoning someone else for a task ------------------------------------------

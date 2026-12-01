@@ -51,7 +51,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the share
 - [ ] Voice recognition so only the owner can control it
 
 **Brain & memory** (Brain – Hemanth)
-- [ ] Remembers preferences and people ("call Amma" knows the number)
+- [x] Remembers preferences and people ("call Amma" knows the number)
 - [ ] Multi-step tasks ("find cheap flights and add the best one to my calendar")
 - [ ] Mixed Telugu + English understanding
 - [ ] Routines ("every night at 10, close everything and set an alarm")
