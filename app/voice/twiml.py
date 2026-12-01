@@ -25,16 +25,18 @@ def stream_twiml(ws_url: str, parameters: dict[str, str]) -> str:
 
 
 def gather_twiml(
-    prompt: str, *, voice: str, language: str, action_url: str, no_input_url: str
+    prompt: str, *, voice: str, language: str, action_url: str, no_input_url: str, keypad: bool = False
 ) -> str:
-    """Speak `prompt`, then listen for speech and POST it to `action_url`."""
+    """Speak `prompt`, then listen for speech (and keypad digits if `keypad`) and POST to `action_url`."""
     gather_attrs = {
-        "input": "speech",
+        "input": "dtmf speech" if keypad else "speech",
         "language": language,
         "action": action_url,
         "method": "POST",
         "speechTimeout": "auto",
     }
+    if keypad:
+        gather_attrs["finishOnKey"] = "#"
     return (
         f"{_HEADER}<Response>"
         f"<Gather{_attrs(gather_attrs)}>{_say(prompt, voice, language)}</Gather>"
