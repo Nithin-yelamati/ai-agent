@@ -204,3 +204,20 @@ def test_context_finds_names_with_endings_typed_in_english():
         assert run(m.context_for(U, text)).get("known_contacts"), text
     for text in ["Ravindra file open chey", "Ammayi ni adugu", "Ravish ko bolo"]:  # different names
         assert "known_contacts" not in run(m.context_for(U, text)), text
+
+
+def test_context_finds_names_misheard_by_speech_to_text():
+    m = mem()
+    for name in ["Hemanth", "Sunitha", "Rahul", "Arjun", "Ramesh", "Kiran"]:
+        run(m.save_contact(U, name, "+919000000001"))
+
+    def found(text):
+        return [c["name"] for c in run(m.context_for(U, text)).get("known_contacts", [])]
+
+    assert found("call Hemant") == ["Hemanth"]  # the case from the real-mic test
+    assert found("Hemantki call chey") == ["Hemanth"]
+    assert found("ask Sunita if she is free") == ["Sunitha"]
+    assert found("message Raghul") == ["Rahul"]
+    # different people, or names too short to guess: no match
+    for text in ["call Arun", "call Rajesh", "call Karan", "Ravish ko bolo"]:
+        assert found(text) == [], text

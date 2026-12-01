@@ -288,8 +288,26 @@ def _mentions(text: str, name: str) -> bool:
     if len(name) < 2:
         return False
     if name.isascii():  # whole word, optionally with a Telugu/Hindi ending typed in English: Ammaki, Ravitho
-        return re.search(rf"(?<!\w){re.escape(name)}(?:{SUFFIXES})?(?!\w)", text) is not None
+        if re.search(rf"(?<!\w){re.escape(name)}(?:{SUFFIXES})?(?!\w)", text):
+            return True
+        return _sounds_like(text, name)
     return name in text  # Telugu/Hindi attach suffixes (అమ్మకి), so match inside words
+
+
+NEAR_MATCH = 0.85  # "Hemant" ~ "Hemanth" (0.92); "Ravish" !~ "Ravi" (0.8), "Rajesh" !~ "Ramesh" (0.83)
+NEAR_MIN_LEN = 5  # short names are too easy to confuse (Arun / Arjun), so they must match exactly
+
+
+def _sounds_like(text: str, name: str) -> bool:
+    """Speech-to-text drops or swaps a letter in names: "Hemant" for "Hemanth", "Sunita" for "Sunitha"."""
+    if " " in name or len(name) < NEAR_MIN_LEN:
+        return False
+    for word in re.findall(r"\w+", text):
+        stem = re.sub(rf"(?:{SUFFIXES})$", "", word) if len(word) > len(name) else word
+        for w in {word, stem}:
+            if len(w) >= NEAR_MIN_LEN and difflib.SequenceMatcher(None, w, name).ratio() >= NEAR_MATCH:
+                return True
+    return False
 
 
 def _words(text: str) -> set[str]:
