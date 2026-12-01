@@ -55,10 +55,10 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 
 **Brain & memory** (Brain – Hemanth)
 - [x] Remembers preferences and people ("call Amma" knows the number)
-- [ ] Multi-step tasks ("find cheap flights and add the best one to my calendar")
-- [ ] Mixed Telugu + English understanding
+- [x] Multi-step tasks ("save Ravi's number and text him I'm late"; steps in order, one confirmation)
+- [x] Mixed Telugu/Hindi + English ("Ammaki phone chey", "Mummy ko call karo"; misheard names like "Hemant")
 - [ ] Routines ("every night at 10, close everything and set an alarm")
-- [ ] Confirms before risky actions (deleting files, sending messages, calling)
+- [x] Confirms before risky actions (deleting files, sending messages, calling)
 
 **App** (Jai Surya)
 - [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
