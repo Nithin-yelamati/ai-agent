@@ -112,13 +112,23 @@ def test_silent_caller_still_reported():
     asyncio.run(scenario())
 
 
-def test_owner_calling_reaches_own_assistant():
+def test_owner_number_without_pin_only_leaves_a_message():
     async def scenario():
-        c, tel = make()
+        c, tel = make()  # SETTINGS has no OWNER_PIN: caller ID alone is never trusted
         twiml = await incoming(c, caller="09999999999")  # same number, local format
-        assert "<Dial" not in twiml
-        assert "How can I help you?" in twiml
-        assert (await c.store.get_call("CA100")).purpose == "assistant"
+        assert "<Dial" not in twiml  # don't ring the owner's own phone
+        assert "How can I help you?" not in twiml
+        assert (await c.store.get_call("CA100")).purpose == "message"
+
+    asyncio.run(scenario())
+
+
+def test_owner_number_with_pin_is_asked_for_it():
+    async def scenario():
+        c, tel = make(owner_pin="2580")
+        twiml = await incoming(c, caller="09999999999")
+        assert "PIN" in twiml
+        assert (await c.store.get_call("CA100")).purpose == "verify"
 
     asyncio.run(scenario())
 

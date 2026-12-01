@@ -293,6 +293,66 @@ def test_loads_as_brain_impl_without_container_loop():
     assert c.brain.main._coordinator is None  # agents are built on first use, not at startup
 
 
+# ---- phone safety: calls never get laptop/daily tools -----------------------------------
+
+
+class NamedAgent(FakeAgent):
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name = name
+
+
+def inbound_owner(call_id="CA_owner") -> CallContext:
+    return CallContext(call_id=call_id, direction="inbound", language="en-IN",
+                       from_number="+919999999999", to_number="+15550001111")
+
+
+def tool_names(llm: ScriptedLLM, request: int = -1) -> set[str]:
+    return {t["name"] for t in llm.requests[request]["tools"]}
+
+
+def test_phone_call_only_gets_communication_and_contact_lookup():
+    agents = [NamedAgent("communication"), NamedAgent("laptop"), NamedAgent("daily")]
+    llm = ScriptedLLM(say("phone"), say("laptop"))
+    b = brain(llm, agents)
+
+    collect(b.respond(inbound_owner(), [], "open chrome"))
+    phone = tool_names(llm, 0)
+    assert "ask_communication_agent" in phone and "find_contact" in phone
+    assert not phone & {"ask_laptop_agent", "ask_daily_agent", "save_contact", "delete_contact",
+                        "remember", "recall", "forget"}
+
+    collect(b.respond(local(), [], "open chrome"))  # the laptop still has everything
+    assert {"ask_laptop_agent", "ask_daily_agent", "remember"} <= tool_names(llm, 1)
+
+
+def test_phone_call_does_not_get_remembered_facts():
+    from app.brain.memory import InMemoryStore, Memory
+
+    memory = Memory(InMemoryStore())
+    asyncio.run(memory.save_contact("owner", "Amma", "+919812345678", "mother"))
+    asyncio.run(memory.remember("owner", "Amma takes her tablets at 7 pm."))
+    llm = ScriptedLLM(say("ok"))
+    collect(brain(llm, memory=memory).respond(inbound_owner(), [], "Call Amma about her tablets"))
+    ctx = context_of(llm)
+    assert ctx["channel"] == "phone call"
+    assert "remembered_facts" not in ctx
+    assert ctx["known_contacts"][0]["name"] == "Amma"  # needed to place calls
+
+
+def test_agents_are_built_once_for_both_coordinators():
+    built = []
+
+    def factory():
+        built.append(1)
+        return [NamedAgent("communication"), NamedAgent("laptop")]
+
+    b = CoordinatorBrain(llm=ScriptedLLM(say("a"), say("b")), agents=factory, owner_name="H")
+    collect(b.respond(local(), [], "x"))
+    collect(b.respond(inbound_owner(), [], "y"))
+    assert built == [1]
+
+
 # ---- multi-step requests -------------------------------------------------------------------
 
 
