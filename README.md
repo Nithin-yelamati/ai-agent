@@ -92,8 +92,10 @@ python -m app.desktop                       # 4. hands-free: say "hey jarvis", t
 - Wrong mic or speaker? `python -m app.desktop --list-devices`, then `--input-device 3 --output-device 5`.
 - Wakes up by itself / doesn't hear you? Raise / lower `WAKE_THRESHOLD` in `.env`.
 - The wake word runs offline (free). Speech-to-text is only connected while it listens, to keep cost low.
-- Telugu needs a streaming speech-to-text service that supports it; set `LOCAL_STT_LANGUAGE` once we pick one.
-  Until then use `--language en-IN` or `hi-IN`.
+- Telugu: `python -m app.desktop --language te-IN` (or `LOCAL_LANGUAGE=te-IN`). Deepgram Nova-3 hears
+  Telugu; the voice uses `ELEVENLABS_TELUGU_MODEL` (`eleven_v3`), because the fast Flash model doesn't
+  speak Telugu. Expect Telugu replies to start a little slower than English or Hindi.
+- Saved routines ("every night at 10 ...") run while the laptop app is open, as well as on the server.
 
 ## Try a real phone call
 
