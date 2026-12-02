@@ -17,7 +17,7 @@ from app.voice.realtime import RealtimeSession, SendJson
 from app.voice.security import StreamTokens
 from app.voice.simple import SimpleFlow
 from app.voice.stt import DeepgramSTT, STTProvider
-from app.voice.tts import ElevenLabsTTS, TTSProvider
+from app.voice.tts import ElevenLabsTTS, TTSProvider, tts_models_by_language
 from app.voice.twilio_rest import Telephony, TwilioRest
 from app.voice.twiml import dial_twiml, hangup_twiml, stream_twiml
 
@@ -133,7 +133,8 @@ def build_container(
         stt = DeepgramSTT(settings.deepgram_api_key)
     if tts is None and settings.elevenlabs_api_key:
         tts = ElevenLabsTTS(
-            settings.elevenlabs_api_key, settings.elevenlabs_voice_id, settings.elevenlabs_model
+            settings.elevenlabs_api_key, settings.elevenlabs_voice_id, settings.elevenlabs_model,
+            models_by_language=tts_models_by_language(settings),
         )
     finalizer = CallFinalizer(store, brain, telephony)
     return VoiceContainer(
