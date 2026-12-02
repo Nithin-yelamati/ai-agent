@@ -59,7 +59,61 @@ def test_parse_deepgram_messages():
 def test_settings_ws_url_and_language_fallback():
     assert Settings(public_base_url="https://abc.ngrok.app").stream_ws_url == "wss://abc.ngrok.app/voice/stream"
     assert get_language("xx-XX").code == "en-IN"
-    assert get_language("te-IN").stt_code is None
+    assert get_language("te-IN").stt_code == "te" and get_language("te-IN").stt_model == "nova-3"
+    assert get_language("hi-IN").stt_model == "nova-3"  # nova-3: keyterm prompting for names
+
+
+def test_telugu_and_hindi_send_keyterms_to_nova3():
+    from urllib.parse import parse_qs
+
+    from app.voice.stt import build_listen_query
+
+    for code in ("te-IN", "hi-IN"):
+        lang = get_language(code)
+        q = parse_qs(build_listen_query(language=lang.stt_code, model=lang.stt_model, encoding="mulaw",
+                                        sample_rate=8000, keyterms=["Hemanth"]))
+        assert q["keyterm"] == ["Hemanth"] and q["language"] == [lang.stt_code]
+
+
+def test_telugu_voice_uses_a_model_that_speaks_telugu():
+    import asyncio
+
+    from app.voice.tts import ElevenLabsTTS, tts_models_by_language
+
+    class Resp:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self):
+            yield b"audio"
+
+    class Client:
+        def __init__(self):
+            self.models = []
+
+        def stream(self, method, url, params, headers, json):
+            self.models.append(json["model_id"])
+            return Resp()
+
+    settings = Settings()
+    assert settings.elevenlabs_telugu_model == "eleven_v3"
+    client = Client()
+    tts = ElevenLabsTTS("k", "v", settings.elevenlabs_model, client=client,
+                        models_by_language=tts_models_by_language(settings))
+
+    async def say(language):
+        return [c async for c in tts.stream("hi", language)]
+
+    for code in ("en-IN", "hi-IN", "te-IN"):
+        assert asyncio.run(say(code)) == [b"audio"]
+    assert client.models == ["eleven_flash_v2_5", "eleven_flash_v2_5", "eleven_v3"]
+    assert tts_models_by_language(Settings(elevenlabs_telugu_model="")) == {}
 
 
 def test_deepgram_keyterms_query():

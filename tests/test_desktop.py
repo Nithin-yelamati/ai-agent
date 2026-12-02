@@ -436,3 +436,38 @@ def test_goodbye_detection_languages():
     assert is_goodbye("Okay. Bye.") and is_goodbye("that's all, thanks") and is_goodbye("bye-bye")
     assert is_goodbye("సరే ఉంటాను") and is_goodbye("अलविदा!")
     assert not is_goodbye("call Ravi and say bye to him") and not is_goodbye("what time is it")
+
+
+def test_routines_start_and_stop_with_the_laptop_app():
+    from app.desktop.__main__ import start_routines, stop_routines
+    from app.desktop.offline import OfflineFallbackBrain
+
+    class Scheduler:
+        stopped = False
+
+        async def stop(self):
+            self.stopped = True
+
+    class Brain(StubBrain):
+        def __init__(self):
+            super().__init__()
+            self.started = 0
+            self.scheduler = Scheduler()
+
+        def start_routines(self):
+            self.started += 1
+
+    brain = Brain()
+    wrapped = OfflineFallbackBrain(brain)
+    assert start_routines(wrapped) and brain.started == 1
+    asyncio.run(stop_routines(wrapped))
+    assert brain.scheduler.stopped
+
+    assert start_routines(StubBrain()) is False  # brains without routines are fine
+    asyncio.run(stop_routines(StubBrain()))
+
+    class Broken(Brain):
+        def start_routines(self):
+            raise RuntimeError("firestore down")
+
+    assert start_routines(Broken()) is False  # never stops the assistant from starting

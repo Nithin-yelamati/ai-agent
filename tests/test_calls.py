@@ -134,12 +134,22 @@ def test_invalid_stream_token_is_rejected():
     asyncio.run(scenario())
 
 
-def test_telugu_uses_simple_mode_end_to_end():
+def test_telugu_uses_realtime_when_keys_are_set():
+    async def scenario():
+        c, *_ = make()
+        rec = await c.outbound.place_call(OutboundRequest(
+            to="+919000000000", task="మీరు భోజనం చేశారా?", language="te-IN"))
+        assert rec.mode == "realtime"
+
+    asyncio.run(scenario())
+
+
+def test_telugu_simple_mode_end_to_end():
     async def scenario():
         c, tel, *_ = make()
         rec = await c.outbound.place_call(OutboundRequest(
             to="+919000000000", task="మీరు సాయంత్రం టాబ్లెట్లు వేసుకున్నారా?",
-            language="te-IN", report_via="call",
+            language="te-IN", report_via="call", mode="simple",
         ))
         assert rec.mode == "simple"
 
