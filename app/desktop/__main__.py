@@ -29,6 +29,41 @@ def static_keyterms(settings: Settings) -> list[str]:
     return [settings.owner_name, *extra, *COMMON_KEYTERMS]
 
 
+def _unwrap(brain):
+    """The real brain inside OfflineFallbackBrain (.primary) / RoutingBrain (.main)."""
+    for _ in range(5):
+        inner = vars(brain).get("primary") or vars(brain).get("main") if hasattr(brain, "__dict__") else None
+        if inner is None:
+            return brain
+        brain = inner
+    return brain
+
+
+def start_routines(brain) -> bool:
+    """Run saved routines ("every night at 10 ...") while the laptop app is open.
+
+    Safe with the server also running: each routine run is claimed once in Firestore.
+    """
+    brain = _unwrap(brain)
+    if not hasattr(brain, "start_routines"):
+        return False
+    try:
+        brain.start_routines()
+        return True
+    except Exception as exc:  # routines are a bonus: never stop the assistant from starting
+        print(f"(Routines not started: {exc})")
+        return False
+
+
+async def stop_routines(brain) -> None:
+    scheduler = getattr(_unwrap(brain), "scheduler", None)
+    if scheduler is not None:
+        try:
+            await scheduler.stop()
+        except Exception:
+            pass
+
+
 def contact_keyterm_source(brain):
     """Contact names (and nicknames) from the brain's memory, if it has one (CoordinatorBrain)."""
     memory = getattr(brain, "memory", None)
@@ -147,18 +182,20 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     from app.desktop.audio import NullOutput, NullTTS
 
     brain = load_brain(settings)
+    start_routines(brain)
     if not args.no_offline:
         from app.desktop.offline import OfflineFallbackBrain
 
         brain = OfflineFallbackBrain(brain)
     if voice_out:
         from app.desktop.audio import SpeakerOutput
-        from app.voice.tts import ElevenLabsTTS
+        from app.voice.tts import ElevenLabsTTS, tts_models_by_language
 
         rate = settings.local_tts_sample_rate
         output = SpeakerOutput(rate, _device(args.output_device))
         tts = ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id,
-                            settings.elevenlabs_model, output_format=f"pcm_{rate}")
+                            settings.elevenlabs_model, output_format=f"pcm_{rate}",
+                            models_by_language=tts_models_by_language(settings))
     else:
         output, tts = NullOutput(), NullTTS()
 
@@ -208,6 +245,7 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
         if mic is not None:
             mic.close()
         output.close()
+        await stop_routines(brain)
     return 0
 
 

@@ -174,6 +174,8 @@ language has no streaming STT configured (`stt_code=None` in `app/voice/language
 - [x] Answer calls when busy: forward to owner, else take a message + SMS (`app/voice/messages.py`)
 - [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time
 - [ ] Test on real calls; tune `endpointing` / latency
-- [ ] Realtime Telugu: pick a streaming STT/TTS that handles Telugu well and add a provider
+- [x] Realtime Telugu: Deepgram Nova-3 `te` (calls + laptop), ElevenLabs `eleven_v3` for the Telugu voice
+      (`ELEVENLABS_TELUGU_MODEL`); Hindi moved to Nova-3 too (key terms for names)
+- [x] Laptop app starts the routines check at startup (stops it on exit)
 - [ ] Call recording consent message + optional recording
 - [ ] Deploy (Cloud Run fits with Firebase), move `StreamTokens` to Firestore if >1 instance

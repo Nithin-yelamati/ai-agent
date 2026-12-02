@@ -47,6 +47,7 @@ class Settings:
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = ""
     elevenlabs_model: str = "eleven_flash_v2_5"
+    elevenlabs_telugu_model: str = "eleven_v3"  # flash v2.5 doesn't speak Telugu
 
     # Firebase
     use_firestore: bool = False
@@ -109,6 +110,7 @@ class Settings:
             elevenlabs_api_key=e("ELEVENLABS_API_KEY", ""),
             elevenlabs_voice_id=e("ELEVENLABS_VOICE_ID", ""),
             elevenlabs_model=e("ELEVENLABS_MODEL", cls.elevenlabs_model),
+            elevenlabs_telugu_model=e("ELEVENLABS_TELUGU_MODEL", cls.elevenlabs_telugu_model),
             use_firestore=_bool("USE_FIRESTORE", False),
             firebase_credentials=e("FIREBASE_CREDENTIALS", ""),
             firebase_project_id=e("FIREBASE_PROJECT_ID", ""),
