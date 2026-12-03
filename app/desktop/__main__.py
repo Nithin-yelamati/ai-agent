@@ -94,8 +94,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="show a small always-on-top window with what it heard and is doing")
     p.add_argument("--no-offline", action="store_true",
                    help="don't fall back to basic offline commands when the AI service is unreachable")
+    p.add_argument("--background", action="store_true",
+                   help="Jarvis mode: run quietly with a tray icon, log to a file, retry until the mic and "
+                        "internet are ready (used by: python -m app.desktop.autostart install)")
     p.add_argument("-v", "--verbose", action="store_true")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.background:
+        args.mode = "wake"
+    return args
 
 
 def _device(value: str | None):
@@ -162,7 +168,7 @@ async def _make_store(settings: Settings, session_id: str, language: str):
         return None
 
 
-async def run(args: argparse.Namespace, settings: Settings) -> int:
+async def run(args: argparse.Namespace, settings: Settings, controls=None, extra_status=None) -> int:
     lang = get_language(args.language or settings.local_language or settings.default_language)
     voice_in = args.mode != "text"
     voice_out = not args.silent
@@ -219,12 +225,16 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     if args.mode == "wake":
         options.wake_phrases = [printer.wake_phrase]
     on_status = printer
+    if extra_status is not None:
+        from app.desktop.widget import tee
+
+        on_status = tee(printer, extra_status)
     if args.widget:
         from app.desktop.widget import Widget, tee
 
         widget = Widget().start()
         if widget.available:
-            on_status = tee(printer, widget)
+            on_status = tee(on_status, widget)
         else:
             print("(The widget needs a desktop with tkinter; continuing without it.)")
     assistant = LocalAssistant(brain=brain, stt=stt, tts=tts, output=output, language=lang,
@@ -239,7 +249,7 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
         if text_mode:
             await _text_loop(assistant)
         else:
-            mic = await _voice_loop(assistant, args, settings)
+            mic = await _voice_loop(assistant, args, settings, controls)
     finally:
         await assistant.close()
         if mic is not None:
@@ -260,7 +270,7 @@ async def _text_loop(assistant: LocalAssistant) -> None:
         await assistant.handle_text(line)
 
 
-async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, settings: Settings):
+async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, settings: Settings, controls=None):
     from app.desktop.audio import MicInput
 
     loop = asyncio.get_running_loop()
@@ -289,6 +299,8 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
 
     while True:
         frame = await mic.queue.get()
+        if controls is not None and controls.muted.is_set() and assistant.state is State.IDLE:
+            continue  # muted from the tray: ignore the wake word
         if detector is not None and assistant.state is not State.LISTENING:
             if await asyncio.to_thread(detector.process, frame):
                 await assistant.on_wake()
@@ -296,8 +308,90 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
         await assistant.on_audio(frame)
 
 
+async def run_background(args: argparse.Namespace, settings: Settings, log_file) -> int:
+    """Jarvis mode: tray icon + keep the assistant running, restarting it if it stops."""
+    import time
+
+    from app.desktop.background import Controls, Tray, retry_delay
+
+    controls = Controls()
+    tray = Tray(controls, log_file).start()
+    loop = asyncio.get_running_loop()
+    current: dict[str, asyncio.Task] = {}
+
+    def request_quit() -> None:
+        def cancel() -> None:
+            for task in current.values():
+                task.cancel()
+        loop.call_soon_threadsafe(cancel)
+
+    controls.on_quit = request_quit
+    greeted = False
+
+    def status(kind: str, text: str) -> None:
+        nonlocal greeted
+        tray.on_status(kind, text)
+        if kind == "state" and text == State.IDLE.value and not greeted:
+            greeted = True
+            tray.notify('Ready. Say "hey Jarvis".')
+
+    attempt = 0
+    try:
+        while not controls.quit_requested.is_set():
+            attempt += 1
+            started = time.monotonic()
+            current["run"] = asyncio.ensure_future(run(args, settings, controls=controls, extra_status=status))
+            try:
+                code = await current["run"]
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                log.exception("Jarvis stopped with an error; restarting soon")
+                tray.set_state("error")
+            else:
+                if code != 0:  # missing keys / setup problem: retrying won't help
+                    tray.set_state("error")
+                    tray.notify("Jarvis needs setup: right-click the icon and open the log.")
+                    current["run"] = asyncio.ensure_future(asyncio.to_thread(controls.quit_requested.wait))
+                    try:
+                        await current["run"]
+                    except asyncio.CancelledError:
+                        pass
+                    break
+            if time.monotonic() - started > 300:
+                attempt = 1  # it ran fine for a while: retry quickly again
+            current["run"] = asyncio.ensure_future(asyncio.sleep(retry_delay(attempt)))
+            try:
+                await current["run"]
+            except asyncio.CancelledError:
+                break
+    finally:
+        tray.stop()
+    log.info("Jarvis stopped")
+    return 0
+
+
+def main_background(args: argparse.Namespace) -> int:
+    from app.desktop.background import SingleInstance, setup_logging
+
+    log_file = setup_logging(verbose=args.verbose)
+    lock = SingleInstance()
+    if not lock.acquire():
+        log.info("Jarvis is already running; exiting")
+        return 0
+    log.info("Jarvis starting (background)")
+    try:
+        return asyncio.run(run_background(args, get_settings(), log_file))
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        lock.release()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.background:
+        return main_background(args)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:  # Telugu/Hindi text on older Windows consoles must not crash the app
