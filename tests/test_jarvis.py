@@ -1,0 +1,218 @@
+"""Jarvis mode: background run, tray icon, single instance, start with Windows."""
+
+import asyncio
+import logging
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from app.desktop import autostart, background
+from app.desktop.__main__ import parse_args, run_background
+from app.desktop.background import Controls, SingleInstance, Tray, retry_delay, setup_logging
+
+
+@pytest.fixture
+def restore_io():
+    out, err, handlers = sys.stdout, sys.stderr, logging.getLogger().handlers[:]
+    level = logging.getLogger().level
+    yield
+    sys.stdout, sys.stderr = out, err
+    for h in logging.getLogger().handlers:
+        h.close()
+    logging.getLogger().handlers[:] = handlers
+    logging.getLogger().setLevel(level)
+
+
+def test_background_flag_means_wake_mode():
+    args = parse_args(["--background", "--mode", "text"])
+    assert args.background and args.mode == "wake"
+    assert parse_args([]).background is False
+
+
+def test_print_goes_to_the_log_file_without_a_console(tmp_path, restore_io):
+    path = setup_logging(tmp_path / "jarvis.log")
+    sys.stdout = background._LogWriter(logging.getLogger("jarvis"), logging.INFO)  # as under pythonw
+    print("You: open chrome")
+    print("Assistant: ఓపెన్ చేశాను")  # Telugu must not crash it
+    sys.stderr.write("boom\n")
+    for h in logging.getLogger().handlers:
+        h.flush()
+    text = path.read_text(encoding="utf-8")
+    assert "You: open chrome" in text and "ఓపెన్ చేశాను" in text and "ERROR jarvis: boom" in text
+
+
+def test_only_one_jarvis_runs():
+    import socket
+
+    with socket.socket() as s:  # find a free port
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    first, second = SingleInstance(port), SingleInstance(port)
+    assert first.acquire()
+    assert not second.acquire()
+    first.release()
+    assert second.acquire()
+    second.release()
+
+
+def test_controls_mute_and_quit():
+    c = Controls()
+    called = []
+    c.on_quit = lambda: called.append(1)
+    assert c.toggle_mute() is True and c.muted.is_set()
+    assert c.toggle_mute() is False
+    c.quit()
+    assert c.quit_requested.is_set() and called == [1]
+
+
+def test_retry_waits_grow_then_stay_at_a_minute():
+    assert [retry_delay(n) for n in range(1, 7)] == [5, 15, 30, 60, 60, 60]
+
+
+def test_tray_is_optional(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "pystray", None)  # "not installed"
+    tray = Tray(Controls(), tmp_path / "x.log").start()
+    assert not tray.available
+    tray.on_status("state", "listening")
+    tray.notify("hi")
+    tray.stop()
+    assert tray.state == "listening"
+
+
+def fake_pystray():
+    mod = types.ModuleType("pystray")
+
+    class MenuItem:
+        def __init__(self, text, action, enabled=True):
+            self.text, self.action, self.enabled = text, action, enabled
+
+    class Menu:
+        def __init__(self, *items):
+            self.items = items
+
+    class Icon:
+        def __init__(self, name, icon, title, menu):
+            self.name, self.icon, self.title, self.menu = name, icon, title, menu
+            self.notes, self.running = [], False
+
+        def run_detached(self):
+            self.running = True
+
+        def update_menu(self):
+            pass
+
+        def notify(self, message, title):
+            self.notes.append(message)
+
+        def stop(self):
+            self.running = False
+
+    mod.MenuItem, mod.Menu, mod.Icon = MenuItem, Menu, Icon
+    return mod
+
+
+def test_tray_menu_mute_and_quit(monkeypatch, tmp_path):
+    pytest.importorskip("PIL")  # laptop extra (requirements-desktop.txt); not installed in CI
+    monkeypatch.setitem(sys.modules, "pystray", fake_pystray())
+    controls = Controls()
+    tray = Tray(controls, tmp_path / "x.log").start()
+    icon = tray._icon
+    assert tray.available and icon.running
+    status, mute, _open_log, quit_item = icon.menu.items
+    assert not status.enabled
+
+    tray.on_status("state", "idle")
+    assert "hey Jarvis" in icon.title
+    mute.action(icon, mute)
+    assert controls.muted.is_set() and icon.title == "Jarvis: muted"
+    assert mute.text(mute) == "Unmute"
+    tray.on_status("state", "listening")  # stays muted
+    assert icon.title == "Jarvis: muted"
+    mute.action(icon, mute)
+    assert not controls.muted.is_set()
+
+    tray.notify("Ready")
+    assert icon.notes == ["Ready"]
+    quit_item.action(icon, quit_item)
+    assert controls.quit_requested.is_set()
+
+
+def test_background_restarts_after_errors_and_quits(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
+    attempts = []
+
+    async def fake_run(args, settings, controls=None, extra_status=None):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("no microphone yet")  # e.g. right after login
+        extra_status("state", "idle")
+        controls.quit()  # user clicks Quit in the tray
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr("app.desktop.__main__.run", fake_run)
+    code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None, tmp_path / "j.log"), 5))
+    assert code == 0 and len(attempts) == 2
+
+
+def test_background_waits_instead_of_looping_on_setup_errors(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    attempts = []
+
+    async def fake_run(args, settings, controls=None, extra_status=None):
+        attempts.append(1)
+        asyncio.get_running_loop().call_later(0.1, controls.quit)
+        return 1  # e.g. missing keys in .env
+
+    monkeypatch.setattr("app.desktop.__main__.run", fake_run)
+    code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None, tmp_path / "j.log"), 5))
+    assert code == 0 and attempts == [1]
+
+
+# ---- start with Windows ---------------------------------------------------------------
+
+
+def test_shortcut_script_quotes_paths():
+    script = autostart.shortcut_script(Path("C:/Users/O'Neil/Startup/Jarvis.lnk"), Path("C:/py/pythonw.exe"),
+                                       Path("C:/Users/O'Neil/ai-agent"))
+    assert "O''Neil" in script  # PowerShell single-quote escaping
+    assert "'-m app.desktop --background'" in script and "$s.Save()" in script
+
+
+def test_install_creates_shortcut_and_starts_jarvis(monkeypatch, tmp_path):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    py = tmp_path / "venv" / "python.exe"
+    py.parent.mkdir()
+    py.write_text("")
+    (py.parent / "pythonw.exe").write_text("")
+    monkeypatch.setattr(autostart.sys, "executable", str(py))
+    calls, started = [], []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        Path(autostart.shortcut_path()).write_text("lnk")  # what PowerShell would do
+
+    link = autostart.install(run=fake_run, popen=lambda cmd, **kw: started.append((cmd, kw)))
+    assert link == tmp_path / "Microsoft/Windows/Start Menu/Programs/Startup/Jarvis.lnk"
+    assert calls[0][0] == "powershell" and "pythonw.exe" in calls[0][-1]
+    (cmd, kw), = started
+    assert cmd[0].endswith("pythonw.exe") and cmd[1:] == ["-m", "app.desktop", "--background"]
+    assert kw["cwd"] == str(autostart.PROJECT_DIR)
+    assert autostart.status() is True
+    assert autostart.uninstall() is True and not link.exists()
+    assert autostart.uninstall() is False
+
+
+def test_pythonw_falls_back_to_python(tmp_path):
+    py = tmp_path / "python3"
+    py.write_text("")
+    assert autostart.pythonw(str(py)) == py
+    (tmp_path / "pythonw.exe").write_text("")
+    assert autostart.pythonw(str(py)) == tmp_path / "pythonw.exe"
+
+
+def test_autostart_cli_is_windows_only(monkeypatch):
+    monkeypatch.setattr(autostart.sys, "platform", "linux")
+    assert autostart.main(["install"]) == 1
