@@ -20,7 +20,8 @@ MODES = ("wake", "push", "always", "text")
 # Words speech-to-text gets wrong unless told about them. Contacts are added from memory.
 COMMON_KEYTERMS = [
     "VS Code", "Visual Studio Code", "Chrome", "WhatsApp", "YouTube", "Spotify", "Notepad",
-    "File Explorer", "Gmail", "Telegram", "Instagram", "Jarvis",
+    "File Explorer", "Gmail", "Telegram", "Instagram", "Jarvis", "Brave", "Edge", "Firefox",
+    "goodbye", "bye",
 ]
 
 
