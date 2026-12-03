@@ -5,7 +5,7 @@ import datetime
 import json
 from dataclasses import replace
 
-from app.agents.base import AgentResult, Confirmation, LLMResponse, Task, ToolCall
+from app.agents.base import AgentResult, Confirmation, LLMResponse, Task, Tool, ToolCall, params
 from app.agents.coordinator import MAX_TASK_TURNS, RATE_LIMITED, CoordinatorBrain
 from app.contracts import HANGUP, CallContext, Turn
 from app.db.call_store import MemoryCallStore
@@ -459,3 +459,66 @@ def test_proper_question_and_plain_answers_are_left_alone():
     b = brain(llm)
     assert collect(b.respond(local(), [], "call amma")) == ["Should I call Amma?"]
     assert collect(b.respond(local(call_id="other"), [], "time?")) == ["It's 6 pm."]
+
+
+# ---- speed: common one-step tools called by the coordinator itself ------------------------
+
+
+class ToolAgent(FakeAgent):
+    def __init__(self, name: str, tools: list[str]) -> None:
+        super().__init__()
+        self.name = name
+        self.ran: list[tuple[str, dict]] = []
+
+        def handler_for(tool_name):
+            async def handler(**args):
+                self.ran.append((tool_name, args))
+                return {"done": tool_name, **args}
+            return handler
+
+        close_confirm = {"close_app": "Close {name}?"}
+        self.tools = {t: Tool(t, f"{t} tool", params([], site={"type": "string"}, name={"type": "string"},
+                                                     browser={"type": "string"}),
+                              handler_for(t), confirm=close_confirm.get(t)) for t in tools}
+
+
+def test_laptop_coordinator_calls_common_tools_itself_but_phone_does_not():
+    laptop = ToolAgent("laptop", ["open_website", "play_youtube", "close_app", "find_file", "fill_form"])
+    daily = ToolAgent("daily", ["set_reminder", "list_emails"])
+    comms = ToolAgent("communication", ["place_call"])
+    llm = ScriptedLLM(say("a"), say("b"))
+    b = brain(llm, [comms, laptop, daily])
+
+    collect(b.respond(local(), [], "x"))
+    names = tool_names(llm, 0)
+    assert {"open_website", "play_youtube", "close_app", "set_reminder"} <= names  # fast path
+    assert not names & {"find_file", "fill_form", "list_emails", "place_call"}  # still via agents
+    assert {"ask_laptop_agent", "ask_daily_agent"} <= names
+
+    collect(b.respond(inbound_owner(), [], "x"))
+    assert not tool_names(llm, 1) & {"open_website", "close_app", "set_reminder"}
+
+
+def test_open_youtube_in_brave_takes_two_llm_calls():
+    laptop = ToolAgent("laptop", ["open_website"])
+    llm = ScriptedLLM(call("open_website", site="youtube.com", browser="Brave"), say("Opened YouTube in Brave."))
+    reply = collect(brain(llm, [laptop]).respond(local(), [], "open YouTube in Brave"))
+    assert reply == ["Opened YouTube in Brave."]
+    assert laptop.ran == [("open_website", {"site": "youtube.com", "browser": "Brave"})]
+    assert len(llm.requests) == 2  # coordinator -> tool -> coordinator; no specialist round-trips
+
+
+def test_risky_fast_tool_still_asks_first():
+    laptop = ToolAgent("laptop", ["close_app"])
+    close = LLMResponse(tool_calls=[ToolCall(id="c1", name="close_app", args={"name": "Chrome"})], model="fake")
+    llm = ScriptedLLM(close)
+    b = brain(llm, [laptop])
+    reply = collect(b.respond(local(), [], "close Chrome"))
+    assert reply[0].endswith("?") and laptop.ran == []  # nothing closed before a yes
+
+
+def test_prompt_says_dont_restart_tasks_on_ok_or_good():
+    llm = ScriptedLLM(say("Great."))
+    collect(brain(llm).respond(local(), [], "Good."))
+    system = llm.requests[0]["system"]
+    assert '"ok", "good"' in system and "Never repeat or start a task" in system

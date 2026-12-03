@@ -68,6 +68,12 @@ How to reply:
 How to work:
 - Answer simple things yourself without any tool: the time or date (it is in Context), maths,
   general knowledge, chit-chat.
+- If {owner} only says something like "ok", "good", "nice" or "thanks", reply in a few words.
+  Never repeat or start a task because of it.
+- For one simple action that one of your own tools does (open, close or switch an app, open a
+  website, search the web, play something on YouTube, volume, brightness, a reminder or alarm, the
+  weather), call that tool yourself: it is much faster than asking an agent. If {owner} names a
+  browser ("in Brave"), pass it as browser.
 - Use an ask_..._agent tool only for what that agent does. Give it a complete instruction with every
   detail it needs (names, phone numbers, what to say, the language), because it cannot see this conversation.
 - If two jobs are independent, ask both agents in the same step so they run at the same time.
@@ -187,6 +193,25 @@ AgentsFactory = Callable[[], list[Agent]]
 PHONE_AGENTS = frozenset({"communication"})
 PHONE_MEMORY_TOOLS = frozenset({"find_contact"})  # read-only: no saving/forgetting by phone
 
+# Common one-step laptop/daily tools the laptop coordinator calls itself. "Open YouTube" then takes
+# 2 Gemini round-trips instead of 4 (coordinator -> specialist -> tool -> specialist -> coordinator).
+# The specialists still get everything else (files, forms, email, multi-step laptop work...).
+FAST_TOOLS = frozenset({
+    "open_app", "close_app", "switch_to_app", "open_website", "web_search", "play_youtube",
+    "set_volume", "change_volume", "toggle_mute", "set_brightness",
+    "set_reminder", "set_alarm", "list_reminders", "get_weather",
+})
+
+
+def fast_tools(agents: list[Agent]) -> list[Tool]:
+    """FAST_TOOLS taken from the specialists that have them (same tool objects: same confirmations)."""
+    found: dict[str, Tool] = {}
+    for agent in agents:
+        for name, tool in getattr(agent, "tools", {}).items():
+            if name in FAST_TOOLS and name not in found:
+                found[name] = tool
+    return list(found.values())
+
 
 class CoordinatorBrain:
     """Implements the `Brain` contract (app/contracts.py) on top of the Coordinator."""
@@ -272,6 +297,7 @@ class CoordinatorBrain:
         if self._coordinator is None:
             tools = memory_tools(self.memory, self.user_id) + routine_tools(
                 self.routines, self.user_id, run_now=self.scheduler.run_one)
+            tools += fast_tools(self._all_agents())  # laptop only: the phone coordinator never gets these
             self._coordinator = self._build(self._all_agents(), tools)
         return self._coordinator
 

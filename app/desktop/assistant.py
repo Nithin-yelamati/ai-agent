@@ -93,6 +93,10 @@ _GOODBYES = (
 )
 
 
+# Whole-utterance sign-offs speech-to-text often makes of a short "bye"/"goodbye" (only when that's
+# all that was said: "good morning" or "buy milk" are not goodbyes).
+_EXACT_GOODBYES = {"good", "by", "buy", "by by", "bye jarvis", "goodbye jarvis"}
+
 _PUNCT = re.compile(r"[.,!?;:\"“”‘’()\[\]{}\-–—…।॥]")
 
 
@@ -106,6 +110,8 @@ def is_goodbye(text: str) -> bool:
     words = _words(text)
     if not words or len(words) > 6:
         return False
+    if " ".join(words) in _EXACT_GOODBYES:
+        return True
     joined = " " + " ".join(words) + " "
     return any(f" {g} " in joined for g in _GOODBYES)
 

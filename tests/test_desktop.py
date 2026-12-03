@@ -436,6 +436,9 @@ def test_goodbye_detection_languages():
     assert is_goodbye("Okay. Bye.") and is_goodbye("that's all, thanks") and is_goodbye("bye-bye")
     assert is_goodbye("సరే ఉంటాను") and is_goodbye("अलविदा!")
     assert not is_goodbye("call Ravi and say bye to him") and not is_goodbye("what time is it")
+    # short sign-offs speech-to-text mishears ("goodbye" -> "Good.", "bye" -> "By.")
+    assert is_goodbye("Good.") and is_goodbye("By.") and is_goodbye("Bye, Jarvis.")
+    assert not is_goodbye("good morning") and not is_goodbye("buy milk") and not is_goodbye("ok")
 
 
 def test_routines_start_and_stop_with_the_laptop_app():

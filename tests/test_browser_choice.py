@@ -1,0 +1,63 @@
+"""'Open YouTube in Brave': browser tools open the browser the owner names."""
+
+import asyncio
+
+import pytest
+
+browser = pytest.importorskip("app.tools.browser")
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    log = {"default": [], "named": []}
+    monkeypatch.setattr(browser, "_open", log["default"].append)
+    monkeypatch.setattr(browser.os, "startfile",
+                        lambda target, arguments="": log["named"].append((target, arguments)), raising=False)
+    return log
+
+
+def test_browser_names():
+    assert browser.browser_key("Brave") == "brave" and browser.browser_key("brave browser") == "brave"
+    assert browser.browser_key("the Google Chrome") == "chrome" and browser.browser_key("Edge") == "edge"
+    assert browser.browser_key("") is None and browser.browser_key("Safari") is None
+
+
+def test_opens_in_the_named_browser(monkeypatch, opened):
+    monkeypatch.setattr("app.tools.apps.find_app", lambda name: rf"C:\\Apps\\{name}.exe")
+    out = run(browser.open_website("youtube.com", browser="Brave"))
+    assert out == {"opened": "https://youtube.com", "browser": "brave"}
+    assert opened["named"] == [(r"C:\\Apps\\brave.exe", "https://youtube.com")] and opened["default"] == []
+
+    async def video(q):
+        return "dQw4w9WgXcQ"
+
+    monkeypatch.setattr(browser, "first_video", video)
+    assert run(browser.play_youtube("naatu naatu", browser="brave"))["browser"] == "brave"
+    assert opened["named"][-1][1] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    run(browser.web_search("weather", browser="Firefox"))
+    assert opened["named"][-1] == (r"C:\\Apps\\firefox.exe", "https://www.google.com/search?q=weather")
+
+
+def test_falls_back_to_default_browser_and_says_so(monkeypatch, opened):
+    monkeypatch.setattr("app.tools.apps.find_app", lambda name: None)  # not installed
+    out = run(browser.open_website("youtube.com", browser="Brave"))
+    assert out["opened"] == "https://youtube.com" and "default browser" in out["note"]
+    assert opened["default"] == ["https://youtube.com"]
+    out = run(browser.open_website("youtube.com", browser="Safari"))  # not a browser we know
+    assert opened["default"][-1] == "https://youtube.com" and "note" in out
+
+
+def test_no_browser_named_works_as_before(opened):
+    assert run(browser.open_website("github.com")) == {"opened": "https://github.com"}
+    assert opened["default"] == ["https://github.com"] and opened["named"] == []
+
+
+def test_tools_offer_a_browser_argument():
+    tools = {t.name: t for t in browser.get_tools()}
+    for name in ("open_website", "web_search", "play_youtube"):
+        assert "browser" in tools[name].parameters["properties"]
+        assert "browser" not in tools[name].parameters["required"]
