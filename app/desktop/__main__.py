@@ -245,11 +245,13 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     print(f"AI assistant ({lang.code}, mode: {args.mode}). Ctrl+C to quit.")
     mic = None
     try:
+        # load the wake word first: "ready" (and the green tray icon) must mean it can hear you
+        detector = await asyncio.to_thread(load_wake_detector, settings) if args.mode == "wake" else None
         await assistant.start()
         if text_mode:
             await _text_loop(assistant)
         else:
-            mic = await _voice_loop(assistant, args, settings, controls)
+            mic = await _voice_loop(assistant, args, settings, controls, detector)
     finally:
         await assistant.close()
         if mic is not None:
@@ -270,18 +272,23 @@ async def _text_loop(assistant: LocalAssistant) -> None:
         await assistant.handle_text(line)
 
 
-async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, settings: Settings, controls=None):
+def load_wake_detector(settings: Settings):
+    """Loads (and on the very first run downloads) the offline wake-word model."""
+    from app.desktop.wakeword import OpenWakeWordDetector
+
+    print("Loading wake word model...")
+    return OpenWakeWordDetector(settings.wake_word, settings.wake_threshold)
+
+
+async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, settings: Settings, controls=None,
+                      detector=None):
     from app.desktop.audio import MicInput
 
     loop = asyncio.get_running_loop()
     mic = MicInput(loop, _device(args.input_device))
 
-    detector = None
-    if args.mode == "wake":
-        from app.desktop.wakeword import OpenWakeWordDetector
-
-        print("Loading wake word model...")
-        detector = OpenWakeWordDetector(settings.wake_word, settings.wake_threshold)
+    if args.mode == "wake" and detector is None:
+        detector = load_wake_detector(settings)
     elif args.mode == "push":
         def keyboard() -> None:  # Enter = talk
             while True:

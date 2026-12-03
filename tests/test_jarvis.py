@@ -40,7 +40,7 @@ def test_print_goes_to_the_log_file_without_a_console(tmp_path, restore_io):
     for h in logging.getLogger().handlers:
         h.flush()
     text = path.read_text(encoding="utf-8")
-    assert "You: open chrome" in text and "ఓపెన్ చేశాను" in text and "ERROR jarvis: boom" in text
+    assert "You: open chrome" in text and "ఓపెన్ చేశాను" in text and "WARNING jarvis: boom" in text
 
 
 def test_only_one_jarvis_runs():
@@ -216,3 +216,28 @@ def test_pythonw_falls_back_to_python(tmp_path):
 def test_autostart_cli_is_windows_only(monkeypatch):
     monkeypatch.setattr(autostart.sys, "platform", "linux")
     assert autostart.main(["install"]) == 1
+
+
+def test_ready_only_after_the_wake_word_model_is_loaded(monkeypatch):
+    """The green icon / "Ready" must mean it can hear "hey Jarvis" (first run downloads the model)."""
+    from app.config import Settings
+    from app.desktop import __main__ as desktop
+    from app.desktop.assistant import LocalAssistant
+
+    events = []
+    monkeypatch.setattr(desktop, "load_wake_detector", lambda settings: events.append("wake model loaded") or "det")
+
+    async def fake_start(self):
+        events.append("ready")
+
+    async def fake_voice_loop(assistant, args, settings, controls=None, detector=None):
+        events.append(f"listening with {detector}")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(LocalAssistant, "start", fake_start)
+    monkeypatch.setattr(desktop, "_voice_loop", fake_voice_loop)
+    settings = Settings(deepgram_api_key="dg", use_firestore=False, brain_impl="app.brain.stub:StubBrain")
+    args = parse_args(["--background", "--silent", "--no-offline"])
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(desktop.run(args, settings))
+    assert events == ["wake model loaded", "ready", "listening with det"]
