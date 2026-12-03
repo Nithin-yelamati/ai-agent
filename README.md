@@ -76,6 +76,24 @@ pytest -q                   # should be all green
 uvicorn app.main:app --reload
 ```
 
+## Jarvis: starts by itself when you turn on the laptop
+
+One-time setup on Windows (your keys must already be in `.env`):
+
+1. Double-click **`install_jarvis.bat`** in the project folder.
+2. That's it. A round icon appears near the clock; say **"hey Jarvis"**.
+
+From then on Jarvis starts on its own every time you log in: no terminals, no commands.
+
+- **Icon colours:** green = waiting for "hey Jarvis", blue = listening, orange = answering,
+  grey = muted, red = a problem.
+- **Right-click the icon:** *Mute* (stops listening, e.g. in a meeting), *Open log* (what went
+  wrong), *Quit Jarvis*.
+- Right after login the mic or the internet may not be ready yet: Jarvis waits and retries by itself.
+- To stop it starting with Windows: double-click **`uninstall_jarvis.bat`**.
+- Same thing by hand: `python -m app.desktop.autostart install | uninstall | status`, or run it once
+  in the background with `pythonw -m app.desktop --background`. Log file: `%LOCALAPPDATA%\ai-agent\jarvis.log`.
+
 ## Talk to it on your laptop
 
 ```bash
