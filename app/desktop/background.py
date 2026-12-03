@@ -73,7 +73,8 @@ def setup_logging(path: Path | None = None, verbose: bool = False) -> Path:
     root.handlers[:] = [handler]
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
     sys.stdout = _LogWriter(logging.getLogger("jarvis"), logging.INFO)
-    sys.stderr = _LogWriter(logging.getLogger("jarvis"), logging.ERROR)
+    # stderr is mostly progress bars (model downloads); real errors are logged with tracebacks
+    sys.stderr = _LogWriter(logging.getLogger("jarvis"), logging.WARNING)
     return path
 
 
