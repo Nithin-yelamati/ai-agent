@@ -114,6 +114,7 @@ def fake_pystray():
 
 
 def test_tray_menu_mute_and_quit(monkeypatch, tmp_path):
+    pytest.importorskip("PIL")  # laptop extra (requirements-desktop.txt); not installed in CI
     monkeypatch.setitem(sys.modules, "pystray", fake_pystray())
     controls = Controls()
     tray = Tray(controls, tmp_path / "x.log").start()
