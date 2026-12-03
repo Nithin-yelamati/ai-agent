@@ -164,6 +164,7 @@ class Tray:
     def start(self) -> Tray:
         try:
             import pystray
+            from PIL import Image  # noqa: F401  (pystray draws the icon with Pillow)
         except Exception as exc:  # optional extra
             log.info("no tray icon (%s); install pystray for one", exc)
             return self
