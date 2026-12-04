@@ -21,7 +21,7 @@ MODES = ("wake", "push", "always", "text")
 COMMON_KEYTERMS = [
     "VS Code", "Visual Studio Code", "Chrome", "WhatsApp", "YouTube", "Spotify", "Notepad",
     "File Explorer", "Gmail", "Telegram", "Instagram", "Jarvis", "Brave", "Edge", "Firefox",
-    "goodbye", "bye",
+    "goodbye", "bye", "mail", "email", "inbox", "open", "Naukri", "LinkedIn",
 ]
 
 
