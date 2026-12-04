@@ -64,6 +64,49 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
 - [x] Offline fallback for basic commands (when the AI service is unreachable)
 
+## Next: GAIA-inspired upgrades (5-day plan)
+
+Ideas taken from the open-source assistant [GAIA](https://github.com/theexperiencecompany/gaia)
+(see its `ARCHITECTURE.md`). GAIA is under the PolyForm Noncommercial 1.0.0 license, so this
+project stays **personal / non-commercial**. Rule: re-write ideas in our own code. If we ever copy
+a GAIA file, it goes in `third_party/gaia/` with their `LICENSE` and a "modified by us" note at the top.
+
+We keep everything Jarvis already does (wake word, laptop control, calls, Telugu + English,
+calls you "sir", interrupting, Firebase). These are the additions:
+
+**Brain upgrades** (Brain – Hemanth)
+- [ ] 1. Keeps talking while it works: a *talker* agent answers at once ("Yes sir") and hands the
+      job to a *doer* agent that runs in the background (`asyncio` task, no Redis)
+- [ ] 2. Add work mid-task: "also open Spotify" goes into an inbox (`asyncio.Queue`) that the doer
+      reads before its next step
+- [ ] 3. "Jarvis, stop" cancels the running task, not just the speech
+- [ ] 4. Faster, more accurate tool use: the model gets only `find_tool` + `run_tool` and looks up
+      the one tool it needs (instead of every tool at once)
+- [ ] 5. Learns about you by itself: a step at the end of each conversation saves new
+      preferences to Firestore memory
+
+**Tools upgrades** (Tools – Jai Surya)
+- [x] 6. Safety check before risky actions ("Shall I proceed, sir?") – already done
+- [ ] 7. Website automation: multi-step click-through on sites (form filling already done)
+
+**Voice upgrades** (Voice – Nithin)
+- [ ] 8. Reminders to your phone for free through a Telegram bot (Twilio calls stay for later /
+      trial account)
+- [ ] 9. Custom wake word trained on our own voices and accents (Telugu + Indian English),
+      trained on free Google Colab; replaces the stock `hey_jarvis` model via `WAKE_WORD=path.onnx`
+
+### 5-day schedule
+
+| Day | Nithin (voice) | Hemanth (brain) | Jai Surya (tools) |
+|-----|----------------|-----------------|-------------------|
+| 1 | Telegram bot reminders (#8) | Talker / doer split (#1) | Tool registry: `find_tool` + `run_tool` (#4) |
+| 2 | Record voice clips, start wake-word training on Colab (#9) | Inbox for mid-task work (#2) | Website click-through automation (#7) |
+| 3 | Twilio trial calls for reminders | "Jarvis, stop" cancels tasks (#3) | Website automation tests |
+| 4 | Swap in the custom wake word (#9) | Auto-learning memory (#5) | Check every risky tool asks first (#6) |
+| 5 | **Everyone:** join all parts, test on the laptop, fix bugs | | |
+
+Each item: its own branch + PR, with a GitHub Issue (labels `voice`, `brain`, `tools`).
+
 ## Quick start
 
 ```bash
