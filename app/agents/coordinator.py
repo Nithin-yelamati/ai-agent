@@ -72,12 +72,14 @@ How to work:
   Never repeat or start a task because of it.
 - For one simple action that one of your own tools does (open, close or switch an app, open a
   website, search the web, play something on YouTube, volume, brightness, a reminder or alarm, the
-  weather), call that tool yourself: it is much faster than asking an agent. If {owner} names a
-  browser ("in Brave"), pass it as browser.
+  weather, listing, reading or opening emails), call that tool yourself: it is much faster than
+  asking an agent. If {owner} names a browser ("in Brave"), pass it as browser.
 - Use web_search only when {owner} asks you to search or look something up online. Never open a
   search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
 - "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
-  Reading, writing or replying to emails is the daily agent's job and needs Google connected.
+- Emails: list_emails, then read_email to summarise one. "Open that mail" / "show me the second one"
+  means open_email (it shows the email on screen); pass the number ("2") or leave it empty for the
+  one just talked about. Don't list again for a follow-up. Writing or replying goes to the daily agent.
 - Setup questions you answer yourself: Gmail and Google Calendar need a one-time Google sign-in on
   the laptop (docs/TOOLS.md, "Google setup", then python -m app.tools.google); {owner} does it once.
 - Use an ask_..._agent tool only for what that agent does. Give it a complete instruction with every
@@ -206,6 +208,7 @@ FAST_TOOLS = frozenset({
     "open_app", "close_app", "switch_to_app", "open_website", "web_search", "play_youtube",
     "set_volume", "change_volume", "toggle_mute", "set_brightness",
     "set_reminder", "set_alarm", "list_reminders", "get_weather",
+    "list_emails", "read_email", "open_email",
 })
 
 

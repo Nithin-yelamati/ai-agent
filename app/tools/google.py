@@ -40,6 +40,9 @@ _services: dict[str, object] = {}  # built once per run; tests put fakes here
 # googleapiclient's HTTP connection (httplib2) isn't thread-safe: two requests at once on it corrupt
 # the TLS stream ("SSL: ENCRYPTED_LENGTH_TOO_LONG"). So requests run in a thread, one at a time.
 _http_lock = threading.Lock()
+# What the owner last heard about, so "open the second one" / "open that mail" work in the next turn
+# (the coordinator's history keeps only the spoken text, not ids).
+_recent: dict[str, object] = {"listed": [], "last": None}  # listed: [(id, thread_id)], last: (id, thread_id)
 
 
 def token_path() -> Path:
@@ -189,32 +192,74 @@ async def list_emails(unread_only: bool = True, limit: int = 5, query: str = "")
     q = " ".join(filter(None, ["in:inbox", "is:unread" if unread_only else "", query]))
     found = await _run(gmail.users().messages().list(userId="me", q=q, maxResults=max(1, min(int(limit), 10))))
     ids = [m["id"] for m in found.get("messages", [])]
+    _recent["listed"] = [(m["id"], m.get("threadId", m["id"])) for m in found.get("messages", [])]
     msgs = [await _run(gmail.users().messages().get(userId="me", id=i, format="metadata",
                                                     metadataHeaders=["From", "Subject"])) for i in ids]
     return {"emails": [
-        {"id": m["id"], "from": _sender(_headers(m).get("from", "")),
+        {"number": n, "id": m["id"], "from": _sender(_headers(m).get("from", "")),
          "subject": _headers(m).get("subject", "(no subject)"), "snippet": m.get("snippet", "")[:150]}
-        for m in msgs
+        for n, m in enumerate(msgs, 1)
     ]}
 
 
-async def read_email(email_id: str) -> dict:
+def _pick(which: str) -> tuple[str, str] | None:
+    """'' -> the email last read (or the first listed); '2' / 'second' -> from the last list; else an id."""
+    which = (which or "").strip().lower()
+    listed = _recent["listed"]
+    if not which or which in {"that", "this", "it", "that one", "this one"}:
+        return _recent["last"] or (listed[0] if listed else None)
+    words = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "last": len(listed) or 1}
+    n = words.get(which.split()[0]) if which.split()[0] in words else (int(which) if which.isdigit() else None)
+    if n is not None:
+        return listed[n - 1] if 0 < n <= len(listed) else None
+    for item in listed:
+        if item[0] == which:
+            return item
+    return (which, which)
+
+
+async def read_email(email_id: str = "") -> dict:
     gmail = service("gmail")
     if gmail is None:
         return NOT_CONNECTED
-    m = await _run(gmail.users().messages().get(userId="me", id=email_id, format="full"))
+    picked = _pick(email_id)
+    if picked is None:
+        return {"error": "I don't know which email you mean; list the emails first."}
+    m = await _run(gmail.users().messages().get(userId="me", id=picked[0], format="full"))
+    _recent["last"] = (m.get("id", picked[0]), m.get("threadId", picked[1]))
     h = _headers(m)
     body = _plain_text(m.get("payload", {}))
     return {"from": _sender(h.get("from", "")), "subject": h.get("subject", ""),
             "body": body[:MAX_BODY] + (" ..." if len(body) > MAX_BODY else "")}
 
 
-async def reply_email(email_id: str, text: str) -> dict:
+def gmail_link(thread_id: str) -> str:
+    return f"https://mail.google.com/mail/u/0/#inbox/{thread_id}"
+
+
+async def open_email(email_id: str = "", browser: str = "") -> dict:
+    """Open one email in Gmail in the browser, so the owner can see it on screen."""
+    from app.tools import browser as web
+
+    if service("gmail") is None:
+        return NOT_CONNECTED
+    picked = _pick(email_id)
+    if picked is None:
+        return {"error": "I don't know which email you mean; list the emails first."}
+    _recent["last"] = picked
+    used = web._open_in(gmail_link(picked[1]), browser or None)
+    return {"opened_email": picked[0], "browser": used}
+
+
+async def reply_email(text: str, email_id: str = "") -> dict:
     gmail = service("gmail")
     if gmail is None:
         return NOT_CONNECTED
+    picked = _pick(email_id)
+    if picked is None:
+        return {"error": "I don't know which email you mean; list the emails first."}
     original = await _run(gmail.users().messages().get(
-        userId="me", id=email_id, format="metadata",
+        userId="me", id=picked[0], format="metadata",
         metadataHeaders=["From", "Reply-To", "Subject", "Message-ID", "References"]))
     h = _headers(original)
     to = h.get("reply-to") or h.get("from", "")
@@ -253,6 +298,10 @@ async def send_email(to: str, subject: str, text: str) -> dict:
     return {"sent_email_to": to, "subject": msg["Subject"]}
 
 
+EMAIL_WHICH = {"type": "string", "description": "id or number from list_emails ('2', 'second'); empty = the "
+                                      "email just read or listed first"}
+
+
 def get_tools() -> list[Tool]:
     day = {"type": "string", "description": "'today', 'tomorrow', a weekday, or YYYY-MM-DD"}
     return [
@@ -271,10 +320,16 @@ def get_tools() -> list[Tool]:
              params([], unread_only={"type": "boolean"}, limit={"type": "integer", "description": "max 10"},
                     query={"type": "string"}),
              list_emails),
-        Tool("read_email", "Read one email (by id from list_emails) so it can be read out.",
-             params(["email_id"], email_id={"type": "string"}), read_email),
-        Tool("reply_email", "Reply to an email (by id from list_emails) with the owner's words.",
-             params(["email_id", "text"], email_id={"type": "string"},
+        Tool("read_email", "Read one email's text so it can be summarised or read out.",
+             params([], email_id=EMAIL_WHICH), read_email),
+        Tool("open_email",
+             "Open one email in Gmail in the browser so the owner sees it on screen ('open that mail', "
+             "'show me the second one'). Use this, not read_email, when they say open or show.",
+             params([], email_id=EMAIL_WHICH,
+                    browser={"type": "string", "description": "only if the owner named a browser"}),
+             open_email),
+        Tool("reply_email", "Reply to an email (by id or number from list_emails) with the owner's words.",
+             params(["text"], email_id=EMAIL_WHICH,
                     text={"type": "string", "description": "the reply, written as the owner"}),
              reply_email, confirm='Reply to that email with: "{text}"?'),
         Tool("send_email",

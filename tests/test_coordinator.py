@@ -484,19 +484,19 @@ class ToolAgent(FakeAgent):
 
 def test_laptop_coordinator_calls_common_tools_itself_but_phone_does_not():
     laptop = ToolAgent("laptop", ["open_website", "play_youtube", "close_app", "find_file", "fill_form"])
-    daily = ToolAgent("daily", ["set_reminder", "list_emails"])
+    daily = ToolAgent("daily", ["set_reminder", "list_emails", "open_email", "send_email"])
     comms = ToolAgent("communication", ["place_call"])
     llm = ScriptedLLM(say("a"), say("b"))
     b = brain(llm, [comms, laptop, daily])
 
     collect(b.respond(local(), [], "x"))
     names = tool_names(llm, 0)
-    assert {"open_website", "play_youtube", "close_app", "set_reminder"} <= names  # fast path
-    assert not names & {"find_file", "fill_form", "list_emails", "place_call"}  # still via agents
+    assert {"open_website", "play_youtube", "close_app", "set_reminder", "list_emails", "open_email"} <= names
+    assert not names & {"find_file", "fill_form", "send_email", "reply_email", "place_call"}  # via agents
     assert {"ask_laptop_agent", "ask_daily_agent"} <= names
 
     collect(b.respond(inbound_owner(), [], "x"))
-    assert not tool_names(llm, 1) & {"open_website", "close_app", "set_reminder"}
+    assert not tool_names(llm, 1) & {"open_website", "close_app", "set_reminder", "open_email"}
 
 
 def test_open_youtube_in_brave_takes_two_llm_calls():

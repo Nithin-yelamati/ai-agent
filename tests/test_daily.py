@@ -252,11 +252,12 @@ def test_gmail_list_read_and_reply(monkeypatch):
     monkeypatch.setitem(google._services, "gmail", gmail)
 
     assert run(google.list_emails())["emails"] == [
-        {"id": "m1", "from": "Ravi Kumar", "subject": "Project update", "snippet": "Hi, the build is green"}]
+        {"number": 1, "id": "m1", "from": "Ravi Kumar", "subject": "Project update",
+         "snippet": "Hi, the build is green"}]
     assert gmail.log[0][1]["q"] == "in:inbox is:unread"
     assert run(google.read_email("m1"))["body"] == "Hi, the build is green."
 
-    assert run(google.reply_email("m1", "Thanks, merging now.")) == {
+    assert run(google.reply_email("Thanks, merging now.", "m1")) == {
         "replied_to": "Ravi Kumar", "subject": "Re: Project update"}
     sent = gmail.log[-1][1]["body"]
     assert sent["threadId"] == "t1"
@@ -303,6 +304,40 @@ def test_google_requests_never_overlap(monkeypatch):
     out = run(google.list_emails())
     assert [e["id"] for e in out["emails"]] == ["m0", "m1", "m2", "m3"]
     assert state["most"] == 1
+
+
+def test_open_email_follow_ups(monkeypatch):
+    """'Open that mail' / 'open the second one' work in the next turn without listing again."""
+    msgs = {"m1": "t1", "m2": "t2"}
+
+    class Gmail:
+        def users(self):
+            return self
+
+        def messages(self):
+            return self
+
+        def list(self, **kw):
+            return Req({"messages": [{"id": i, "threadId": t} for i, t in msgs.items()]}, [], "list", kw)
+
+        def get(self, **kw):
+            i = kw["id"]
+            return Req({"id": i, "threadId": msgs[i], "payload": {"headers": []}, "snippet": ""}, [], "get", kw)
+
+    opened = []
+    monkeypatch.setitem(google._services, "gmail", Gmail())
+    monkeypatch.setattr(google, "_recent", {"listed": [], "last": None})
+    from app.tools import browser as web
+    monkeypatch.setattr(web, "_open_in", lambda url, b=None: opened.append(url) or "default")
+
+    assert "list the emails first" in run(google.open_email())["error"]
+    run(google.list_emails())
+    run(google.open_email("second"))
+    assert opened[-1] == "https://mail.google.com/mail/u/0/#inbox/t2"
+    run(google.read_email("1"))
+    run(google.open_email(""))  # "open that mail" -> the one just read
+    assert opened[-1].endswith("#inbox/t1")
+    assert "list the emails first" in run(google.open_email("5"))["error"]
 
 
 def test_send_new_email(monkeypatch):
