@@ -15,6 +15,7 @@ import asyncio
 import base64
 import os
 import re
+import threading
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -36,6 +37,9 @@ NOT_CONNECTED = {"error": "Google isn't connected yet. It needs a one-time Googl
 MAX_BODY = 1500
 
 _services: dict[str, object] = {}  # built once per run; tests put fakes here
+# googleapiclient's HTTP connection (httplib2) isn't thread-safe: two requests at once on it corrupt
+# the TLS stream ("SSL: ENCRYPTED_LENGTH_TOO_LONG"). So requests run in a thread, one at a time.
+_http_lock = threading.Lock()
 
 
 def token_path() -> Path:
@@ -84,8 +88,13 @@ def login() -> None:
     print(f"Google connected. Login saved to {token_path()}")
 
 
+def _execute(request):
+    with _http_lock:
+        return request.execute()
+
+
 def _run(request):
-    return asyncio.to_thread(request.execute)
+    return asyncio.to_thread(_execute, request)
 
 
 def _local(dt: datetime) -> str:
@@ -180,9 +189,8 @@ async def list_emails(unread_only: bool = True, limit: int = 5, query: str = "")
     q = " ".join(filter(None, ["in:inbox", "is:unread" if unread_only else "", query]))
     found = await _run(gmail.users().messages().list(userId="me", q=q, maxResults=max(1, min(int(limit), 10))))
     ids = [m["id"] for m in found.get("messages", [])]
-    msgs = await asyncio.gather(*(
-        _run(gmail.users().messages().get(userId="me", id=i, format="metadata",
-                                          metadataHeaders=["From", "Subject"])) for i in ids))
+    msgs = [await _run(gmail.users().messages().get(userId="me", id=i, format="metadata",
+                                                    metadataHeaders=["From", "Subject"])) for i in ids]
     return {"emails": [
         {"id": m["id"], "from": _sender(_headers(m).get("from", "")),
          "subject": _headers(m).get("subject", "(no subject)"), "snippet": m.get("snippet", "")[:150]}
@@ -226,6 +234,25 @@ async def reply_email(email_id: str, text: str) -> dict:
     return {"replied_to": _sender(to), "subject": msg["Subject"]}
 
 
+EMAIL_ADDRESS = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+
+
+async def send_email(to: str, subject: str, text: str) -> dict:
+    gmail = service("gmail")
+    if gmail is None:
+        return NOT_CONNECTED
+    to = to.strip()
+    if not EMAIL_ADDRESS.match(to):
+        return {"error": f"I need a full email address for {to or 'the recipient'}, like name@gmail.com."}
+    msg = EmailMessage()
+    msg["To"] = to
+    msg["Subject"] = subject.strip() or "(no subject)"
+    msg.set_content(text)
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
+    await _run(gmail.users().messages().send(userId="me", body={"raw": raw}))
+    return {"sent_email_to": to, "subject": msg["Subject"]}
+
+
 def get_tools() -> list[Tool]:
     day = {"type": "string", "description": "'today', 'tomorrow', a weekday, or YYYY-MM-DD"}
     return [
@@ -250,6 +277,12 @@ def get_tools() -> list[Tool]:
              params(["email_id", "text"], email_id={"type": "string"},
                     text={"type": "string", "description": "the reply, written as the owner"}),
              reply_email, confirm='Reply to that email with: "{text}"?'),
+        Tool("send_email",
+             "Write and send a new email from the owner's Gmail. Needs the full email address; "
+             "write the subject and text in the owner's words.",
+             params(["to", "subject", "text"], to={"type": "string", "description": "email address"},
+                    subject={"type": "string"}, text={"type": "string", "description": "the email body"}),
+             send_email, confirm='Send an email to {to}, subject "{subject}": "{text}"?'),
     ]
 
 

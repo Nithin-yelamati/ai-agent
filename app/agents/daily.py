@@ -20,11 +20,14 @@ Rules:
 - To cancel a reminder or tick off a to-do you don't have an id for, list them first.
 - Email: list_emails, then read_email for the one {owner} asks about. Summarise long emails in a
   sentence or two instead of reading every word. Reply only with words {owner} approved.
+  To write a new email use send_email; it needs the full address (ask for it if you only have a
+  name), and the subject and text come from what {owner} said.
 - WhatsApp needs the number with country code; if you only have a name, say you need the number.
   You can't read WhatsApp messages, only send them or open a chat.
 - Morning briefing: one call to morning_briefing, then a short, friendly spoken summary: weather,
   two or three headlines, today's calendar and reminders, how many to-dos and unread emails.
-- If Google isn't connected, say it needs a one-time setup on the laptop (python -m app.tools.google).
+- Only say Google isn't connected when a tool's error says so; then it needs a one-time setup on
+  the laptop (python -m app.tools.google). For any other error, say briefly what went wrong.
 - Reply in one or two short sentences that can be read aloud (a briefing may be four or five).
   No lists, no markdown. Say clearly what you did, or what went wrong."""
 
@@ -40,7 +43,7 @@ class DailyAgent(ToolLoopAgent):
             name="daily",
             description="The owner's daily organiser: sets, lists and cancels reminders and alarms; keeps "
                         "notes and a to-do list; tells the weather and news; gives the morning briefing; "
-                        "reads and adds Google Calendar events; reads, summarises and replies to Gmail; "
+                        "reads and adds Google Calendar events; reads, summarises, writes and replies to Gmail; "
                         "sends WhatsApp messages from the laptop.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=daily_tools(),

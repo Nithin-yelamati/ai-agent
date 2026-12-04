@@ -265,6 +265,59 @@ def test_gmail_list_read_and_reply(monkeypatch):
     assert mime.get_payload().strip() == "Thanks, merging now."
 
 
+def test_google_requests_never_overlap(monkeypatch):
+    """httplib2 breaks (SSL errors) if two requests share it at once, so list_emails goes one by one."""
+    import threading
+    import time
+
+    state = {"active": 0, "most": 0}
+    guard = threading.Lock()
+
+    class SlowReq:
+        def __init__(self, result):
+            self.result = result
+
+        def execute(self):
+            with guard:
+                state["active"] += 1
+                state["most"] = max(state["most"], state["active"])
+            time.sleep(0.02)
+            with guard:
+                state["active"] -= 1
+            return self.result
+
+    class SlowGmail:
+        def users(self):
+            return self
+
+        def messages(self):
+            return self
+
+        def list(self, **kw):
+            return SlowReq({"messages": [{"id": f"m{i}"} for i in range(4)]})
+
+        def get(self, **kw):
+            return SlowReq({"id": kw["id"], "payload": {"headers": []}, "snippet": ""})
+
+    monkeypatch.setitem(google._services, "gmail", SlowGmail())
+    out = run(google.list_emails())
+    assert [e["id"] for e in out["emails"]] == ["m0", "m1", "m2", "m3"]
+    assert state["most"] == 1
+
+
+def test_send_new_email(monkeypatch):
+    gmail = FakeGoogle({"send": {"id": "sent"}})
+    monkeypatch.setitem(google._services, "gmail", gmail)
+    assert "full email address" in run(google.send_email("Ravi", "Hi", "Hello"))["error"]
+    assert run(google.send_email("ravi@example.com", "Meeting", "See you at 5.")) == {
+        "sent_email_to": "ravi@example.com", "subject": "Meeting"}
+    mime = email.message_from_bytes(base64.urlsafe_b64decode(gmail.log[-1][1]["body"]["raw"]))
+    assert mime["To"] == "ravi@example.com" and mime["Subject"] == "Meeting"
+    assert mime.get_payload().strip() == "See you at 5."
+    tool = {t.name: t for t in google.get_tools()}["send_email"]
+    assert tool.confirm and "{to}" in tool.confirm
+
+
 # ---- WhatsApp, browser, radios, screen ---------------------------------------------------
 
 
@@ -464,7 +517,7 @@ def test_tool_log_lines_reach_the_widget():
 def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
-    assert {t.name for t in tools if t.confirm} == {"delete_note", "reply_email", "send_whatsapp"}
+    assert {t.name for t in tools if t.confirm} == {"delete_note", "reply_email", "send_email", "send_whatsapp"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):
