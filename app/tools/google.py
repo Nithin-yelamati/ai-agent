@@ -29,7 +29,10 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
 ]
-NOT_CONNECTED = {"error": "Google isn't connected yet. Run: python -m app.tools.google"}
+NOT_CONNECTED = {"error": "Google isn't connected yet. It needs a one-time Google sign-in on the laptop: "
+                          "follow 'Google setup' in docs/TOOLS.md, then run: python -m app.tools.google. "
+                          "Tell the owner this; don't search the web for it. Opening the Gmail website "
+                          "(open_website 'Gmail') works without it."}
 MAX_BODY = 1500
 
 _services: dict[str, object] = {}  # built once per run; tests put fakes here
