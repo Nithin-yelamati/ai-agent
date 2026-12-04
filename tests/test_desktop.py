@@ -474,3 +474,37 @@ def test_routines_start_and_stop_with_the_laptop_app():
             raise RuntimeError("firestore down")
 
     assert start_routines(Broken()) is False  # never stops the assistant from starting
+
+
+def test_barge_in_ignores_its_own_voice_then_answers_the_interruption():
+    async def scenario():
+        a, stt, tts, out, *_ = make(brain=SlowBrain(), barge_in=True, beeps=False)
+        await a.on_wake()
+        session = stt.session
+        await say(stt, "story")
+        await asyncio.sleep(0.05)
+        assert a.state is State.RESPONDING
+        # the laptop mic hears our own reply through the speakers: not an interruption
+        await session.on_event(Transcript("sentence 2", is_final=True, speech_final=True))
+        assert a.state is State.RESPONDING
+        # the owner talks over it: stop, listen to the whole request, then answer it
+        await session.on_event(Transcript("wait what is the time", is_final=False))
+        assert a.state is State.LISTENING and out.stops >= 1
+        await session.on_event(Transcript("wait what is the time", is_final=True, speech_final=True))
+        await asyncio.sleep(0.02)
+        assert a.state is State.RESPONDING
+        assert [t.text for t in a.history if t.role == "user"][-1] == "wait what is the time"
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_is_echo():
+    from app.desktop.assistant import is_echo
+
+    reply = {"opening", "youtube", "in", "brave", "sir"}
+    assert is_echo("Opening YouTube in Brave.", reply)
+    assert is_echo("youtube in brave", reply)
+    assert not is_echo("stop", reply)
+    assert not is_echo("no open Gmail instead", reply)
+    assert not is_echo("hello", set())

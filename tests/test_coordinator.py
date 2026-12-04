@@ -483,7 +483,7 @@ class ToolAgent(FakeAgent):
 
 
 def test_laptop_coordinator_calls_common_tools_itself_but_phone_does_not():
-    laptop = ToolAgent("laptop", ["open_website", "play_youtube", "close_app", "find_file", "fill_form"])
+    laptop = ToolAgent("laptop", ["open_website", "play_youtube", "close_app", "find_file", "move_file", "fill_form"])
     daily = ToolAgent("daily", ["set_reminder", "list_emails", "open_email", "send_email"])
     comms = ToolAgent("communication", ["place_call"])
     llm = ScriptedLLM(say("a"), say("b"))
@@ -492,7 +492,8 @@ def test_laptop_coordinator_calls_common_tools_itself_but_phone_does_not():
     collect(b.respond(local(), [], "x"))
     names = tool_names(llm, 0)
     assert {"open_website", "play_youtube", "close_app", "set_reminder", "list_emails", "open_email"} <= names
-    assert not names & {"find_file", "fill_form", "send_email", "reply_email", "place_call"}  # via agents
+    assert "find_file" in names
+    assert not names & {"move_file", "fill_form", "send_email", "reply_email", "place_call"}  # via agents
     assert {"ask_laptop_agent", "ask_daily_agent"} <= names
 
     collect(b.respond(inbound_owner(), [], "x"))
@@ -591,3 +592,14 @@ def test_instant_reply_sentences():
     assert instant_reply([(c("find_file", name="cv"), {"files": []})]) is None  # not a simple tool
     assert instant_reply([(c("open_app", name="x"), {"error": "no app"})]) is None
     assert single_request("Jarvis, open YouTube") and not single_request("open YouTube and play lofi")
+
+
+def test_owner_is_addressed_as_sir():
+    llm = ScriptedLLM(say("Done, sir."))
+    b = brain(llm, owner_address="sir")
+    collect(b.respond(local(), [], "hi"))
+    system = llm.requests[0]["system"]
+    assert 'call them "sir"' in system and "never by their" in system
+    plain = ScriptedLLM(say("Hi."))
+    collect(brain(plain).respond(local(), [], "hi"))
+    assert 'call them "sir"' not in plain.requests[0]["system"]
