@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { --bg:#111827; --fg:#f9fafb; --dim:#9ca3af; --green:#22c55e; --blue:#3b82f6; --to:rgb(255,152,0); }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { width:1920px; height:1080px; overflow:hidden; background:#070b16; font-family:Inter, sans-serif; color:var(--fg); }
+  #stage { position:absolute; inset:0; overflow:hidden;
+    background: radial-gradient(1200px 700px at 70% 30%, #13204a 0%, rgba(7,11,22,0) 70%),
+                radial-gradient(900px 600px at 15% 85%, #0f2a22 0%, rgba(7,11,22,0) 70%), #070b16; }
+  #grid { position:absolute; inset:-100px; opacity:.07;
+    background-image: linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg,#fff 1px, transparent 1px);
+    background-size: 80px 80px; }
+  .scene { position:absolute; inset:0; display:none; }
+  .center { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); }
+  #taskbar { position:absolute; left:0; right:0; bottom:0; height:64px; background:rgba(15,20,35,.85);
+    border-top:1px solid rgba(255,255,255,.08); display:flex; align-items:center; justify-content:flex-end; padding-right:36px; gap:28px; }
+  #clock { font-size:20px; color:#cbd5e1; font-weight:500; text-align:right; line-height:1.15; }
+  .tray { width:34px; height:34px; border-radius:50%; position:relative; }
+  .tray::after { content:""; position:absolute; left:32%; top:32%; width:36%; height:36%; border-radius:50%; background:#fff; }
+
+  #heyText { font-size:210px; font-weight:800; letter-spacing:-6px; white-space:nowrap; }
+  #heyText .cursor { display:inline-block; width:14px; height:170px; background:var(--green); margin-left:12px; vertical-align:-10px; }
+  #wave { position:absolute; left:50%; top:610px; transform:translateX(-50%); display:flex; gap:10px; align-items:center; height:80px; }
+  #wave i { display:block; width:10px; border-radius:5px; background:var(--green); }
+
+  .widget { position:absolute; width:340px; background:var(--bg); opacity:.97; border-radius:6px;
+    box-shadow:0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); padding:8px 12px 10px 12px; transform-origin:0 0; }
+  .widget .top { display:flex; align-items:center; height:24px; }
+  .widget .dot { font-size:15px; line-height:1; }
+  .widget .state { font-size:13px; font-weight:600; margin-left:6px; flex:1; }
+  .widget .x { color:var(--dim); font-size:16px; }
+  .widget .lab { color:var(--dim); font-size:10.5px; margin-top:3px; height:13px; }
+  .widget .val { font-size:12px; min-height:15px; line-height:15px; }
+
+  .headline { position:absolute; font-weight:800; letter-spacing:-2.5px; line-height:1.02; }
+  .sub { position:absolute; color:#94a3b8; font-weight:500; }
+  .chip { position:absolute; padding:18px 40px; border-radius:60px; font-size:46px; font-weight:600;
+    background:rgba(255,255,255,.06); border:1.5px solid rgba(255,255,255,.14); white-space:nowrap; }
+  .chip small { display:block; font-size:22px; color:var(--dim); font-weight:500; letter-spacing:2px; text-transform:uppercase; margin-bottom:6px; }
+  .card { position:absolute; background:var(--bg); border-radius:28px; box-shadow:0 30px 90px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.07); }
+  .tool { position:absolute; width:470px; height:150px; border-radius:24px; background:var(--bg);
+    box-shadow:0 20px 60px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.07); padding:26px 32px; }
+  .tool b { display:block; font-size:44px; font-weight:700; letter-spacing:-1px; }
+  .tool code { display:block; font-family:'JetBrains Mono', monospace; font-size:22px; color:var(--green); margin-top:12px; }
+  .phone { position:absolute; width:400px; height:740px; border-radius:56px; background:#0b1120;
+    box-shadow:0 0 0 10px #1f2937, 0 40px 100px rgba(0,0,0,.6); overflow:hidden; }
+  .avatar { width:130px; height:130px; border-radius:50%; background:linear-gradient(135deg,#f59e0b,#ef4444);
+    display:flex; align-items:center; justify-content:center; font-size:62px; font-weight:700; margin:0 auto; }
+  .bubble { position:absolute; left:28px; right:28px; padding:20px 24px; border-radius:24px; font-size:26px; line-height:1.3; }
+  #cap { position:absolute; left:50%; top:888px; transform:translateX(-50%); max-width:1640px; text-align:center;
+    font-size:36px; font-weight:600; padding:12px 28px; border-radius:16px; background:rgba(3,6,14,.72); white-space:nowrap; }
+  #cap .who { color:var(--green); margin-right:12px; }
+</style></head>
+<body><div id="stage"><div id="grid"></div>
+
+<div class="scene" id="s1">
+  <div class="center" id="heyWrap" style="top:430px;"><div id="heyText"><span id="heyChars"></span><span class="cursor" id="cur"></span></div></div>
+  <div id="wave"></div>
+</div>
+
+<div class="scene" id="s2">
+  <div class="headline" id="h2" style="left:130px; top:280px; font-size:96px; width:860px;">Say it.<br><span style="color:var(--green)">Your laptop<br>does it.</span></div>
+  <div class="widget" id="w2"></div>
+</div>
+
+<div class="scene" id="s3">
+  <div class="headline" id="h3" style="left:0; right:0; top:110px; text-align:center; font-size:88px;">Your whole laptop. <span id="h3b" style="color:var(--green)">All by voice.</span></div>
+  <div class="tool" id="t0"><b>Volume</b><code>change_volume</code></div>
+  <div class="tool" id="t1"><b>Files</b><code>find_file</code></div>
+  <div class="tool" id="t2"><b>Calendar</b><code>create_event</code></div>
+  <div class="tool" id="t3"><b>Gmail</b><code>read_email</code></div>
+  <div class="tool" id="t4"><b>WhatsApp</b><code>open_whatsapp_chat</code></div>
+  <div class="tool" id="t5"><b>Morning briefing</b><code>morning_briefing</code></div>
+</div>
+
+<div class="scene" id="s4">
+  <div class="headline" id="h4" style="left:0; right:0; top:110px; text-align:center; font-size:88px;">English. Hindi. Telugu. <span style="color:var(--green)">Mixed.</span></div>
+  <div class="chip" id="c1"><small>English</small>"Call Amma"</div>
+  <div class="chip" id="c2"><small>Hindi + English</small>"Mummy ko call karo"</div>
+  <div class="chip" id="c3"><small>Telugu + English</small>"Ammaki phone chey"</div>
+  <div class="card" id="res4" style="width:760px; height:170px; display:flex; align-items:center; padding:0 46px; gap:30px;">
+    <div style="width:84px;height:84px;border-radius:50%;background:var(--green);display:flex;align-items:center;justify-content:center;">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="#fff"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg></div>
+    <div><div style="font-size:26px;color:var(--dim);margin-bottom:6px;">Same request, three ways</div><div style="font-size:54px;font-weight:700;">Calling Amma…</div></div>
+  </div>
+</div>
+
+<div class="scene" id="s5">
+  <div class="headline" id="h5" style="left:130px; top:300px; font-size:90px; width:1060px;">It makes the call.<br><span style="color:var(--green)">You get the answer.</span></div>
+  <div class="phone" id="ph" style="left:1300px; top:90px;">
+    <div id="callView" style="position:absolute; inset:0; padding-top:90px; text-align:center;">
+      <div style="font-size:22px;color:var(--dim);letter-spacing:2px;text-transform:uppercase;">Jarvis is calling</div>
+      <div class="avatar" style="margin-top:36px;">R</div>
+      <div style="font-size:48px;font-weight:700;margin-top:26px;">Ravi</div>
+      <div id="callTimer" style="font-size:24px;color:var(--green);margin-top:8px;">00:03</div>
+      <div id="ask" style="margin:50px 30px 0;padding:24px;border-radius:22px;background:rgba(255,255,255,.06);font-size:26px;line-height:1.35;text-align:left;">
+        <div style="font-size:19px;color:var(--dim);margin-bottom:8px;">JARVIS ASKS</div>"Did you take your evening tablets?"</div>
+    </div>
+    <div id="smsView" style="position:absolute; inset:0; padding-top:64px;">
+      <div style="text-align:center;font-size:26px;font-weight:600;">Messages</div>
+      <div style="text-align:center;font-size:20px;color:var(--dim);margin-top:6px;">from Jarvis</div>
+      <div class="bubble" id="sms1" style="top:180px; background:#1f2937;"><div style="font-size:19px;color:var(--dim);margin-bottom:6px;">Call report</div>Ravi says: "Yes, took them after dinner."</div>
+      <div class="bubble" id="sms2" style="top:370px; background:#1f2937; font-size:22px; color:#cbd5e1;">Call finished · 0:41</div>
+    </div>
+  </div>
+</div>
+
+<div class="scene" id="s6">
+  <div class="headline" id="h6" style="left:130px; top:340px; font-size:86px; width:900px;">Busy?<br><span style="color:var(--green)">It takes a message.</span></div>
+  <div class="card" id="in6" style="left:1040px; top:170px; width:740px; height:150px; display:flex; align-items:center; gap:28px; padding:0 36px;">
+    <div class="avatar" style="width:90px;height:90px;font-size:42px;margin:0;">R</div>
+    <div style="flex:1"><div style="font-size:22px;color:var(--dim);">Incoming call · you're busy</div><div style="font-size:44px;font-weight:700;">Ravi</div></div>
+    <div id="ans6" style="font-size:22px;font-weight:600;color:#0b1120;background:var(--green);padding:10px 18px;border-radius:30px;">Jarvis answered</div>
+  </div>
+  <div class="card" id="msg6" style="left:1040px; top:360px; width:740px; padding:30px 36px;">
+    <div style="font-size:22px;color:var(--dim);margin-bottom:10px;">SMS to you</div>
+    <div style="font-size:36px;line-height:1.3;">Message from Ravi: "Hi, call me back about Saturday."</div>
+  </div>
+</div>
+
+<div class="scene" id="s7">
+  <div class="headline" id="h7" style="left:130px; top:350px; font-size:104px; width:780px;">Asks before<br><span style="color:var(--to)">anything risky.</span></div>
+  <div class="widget" id="w7"></div>
+</div>
+
+<div class="scene" id="s8">
+  <div class="tray center" id="bigTray" style="width:220px;height:220px;top:320px;"></div>
+  <div class="headline" id="h8" style="left:0;right:0;top:490px;text-align:center;font-size:170px;letter-spacing:-6px;">Jarvis</div>
+  <div class="sub" id="sub8" style="left:0;right:0;top:705px;text-align:center;font-size:44px;color:#cbd5e1;">Talk to your laptop. It does the rest.</div>
+  <div class="sub" id="tag8" style="left:0;right:0;top:780px;text-align:center;font-size:28px;letter-spacing:3px;text-transform:uppercase;">say "hey Jarvis"</div>
+</div>
+
+<div id="cap"></div>
+<div id="taskbar"><div class="tray" id="tray"></div><div id="clock">9:41 PM<br><span style="font-size:15px;color:#64748b">Fri</span></div></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const clamp = (x,a=0,b=1) => Math.min(b,Math.max(a,x));
+const ease = x => { x = clamp(x); return 1 - Math.pow(1-x, 3); };
+const easeIO = x => { x = clamp(x); return x<.5 ? 4*x*x*x : 1-Math.pow(-2*x+2,3)/2; };
+const prog = (t, a, d) => ease((t-a)/d);
+const typed = (s, t, a, cps) => s.slice(0, Math.max(0, Math.floor((t-a)*cps)));
+const mix = (a,b,k) => a+(b-a)*k;
+const TG='rgb(76,175,80)', TB='rgb(33,150,243)', TO='rgb(255,152,0)';
+function env(t, a, b) { const i = ease((t-a)/.35), o = 1-clamp((t-(b-.3))/.3); return Math.min(i,o); }
+function show(el, t, a, b, dy=30) { const k = prog(t,a,.35), o = b===undefined?1:1-clamp((t-(b-.3))/.3);
+  el.style.opacity = Math.min(k,o); el.style.transform = `translateY(${(1-k)*dy}px)`; }
+function widgetHTML(state, colour, you, doing, said) {
+  return `<div class="top"><span class="dot" style="color:${colour}">●</span><span class="state">${state}</span><span class="x">×</span></div>
+  <div class="lab">You</div><div class="val">${you}</div><div class="lab">Doing</div><div class="val">${doing}</div>
+  <div class="lab">Assistant</div><div class="val">${said}</div>`;
+}
+const caret = t => (Math.floor(t*4)%2 ? '' : '<span style="opacity:.6">|</span>');
+const W = $('wave'); for (let i=0;i<24;i++) W.appendChild(document.createElement('i'));
+
+const END = 45.5;
+const SCENES = [['s1',0,5.0],['s2',5.0,12.2],['s3',12.2,18.8],['s4',18.8,24.7],['s5',24.7,30.7],['s6',30.7,34.5],['s7',34.5,41.6],['s8',41.6,END+1]];
+const CAPS = [
+  [0.3,3.1,'','Meet Jarvis. You talk… your laptop listens.'],
+  [3.4,4.6,'Jarvis','Yes, sir?'],
+  [5.3,7.9,'','Ask it to open your apps, play your music,'],
+  [7.9,10.55,'','or read what’s on your screen. And it just… does it.'],
+  [10.7,11.95,'Jarvis','Done, sir.'],
+  [12.5,15.3,'','Volume. Files. Your calendar. Gmail.'],
+  [15.3,18.45,'','WhatsApp. Even a morning briefing. All by voice.'],
+  [19.0,20.7,'','And it speaks the way you do.'],
+  [20.7,24.4,'','English, Hindi, Telugu… or all three in one sentence.'],
+  [25.0,27.95,'','Need to check on someone? Jarvis makes the call,'],
+  [27.95,30.45,'','asks the question, and texts you the answer.'],
+  [31.0,34.3,'','Busy? It picks up your calls, and takes a message for you.'],
+  [35.6,38.95,'Jarvis','Shut down the laptop? Unsaved work will be lost.'],
+  [39.1,41.45,'','It always asks before anything risky.'],
+];
+// trays colours follow assistant state: green idle, blue listening, orange answering
+const TRAY = [[0,TG],[1.0,TB],[3.4,TO],[4.6,TG],[5.4,TB],[6.8,TO],[12.0,TG],[25.0,TO],[30.5,TG],[34.7,TB],[35.6,TO],[39.0,TG]];
+
+window.render = function(t) {
+  for (const [id,a,b] of SCENES) $(id).style.display = (t>=a && t<b) ? 'block' : 'none';
+  $('grid').style.transform = `translate(${-(t*6)%80}px, ${-(t*3)%80}px)`;
+  $('taskbar').style.opacity = 1 - clamp((t-41.3)/.3);
+  let tc = TG; for (const [a,c] of TRAY) if (t>=a) tc = c; $('tray').style.background = tc;
+
+  // captions
+  const cap = $('cap'); let c = CAPS.find(([a,b]) => t>=a && t<b);
+  if (c) { const [a,b,who,txt] = c; cap.style.display='block';
+    cap.innerHTML = (who?`<span class="who">${who}:</span>`:'') + txt;
+    cap.style.opacity = Math.min(clamp((t-a)/.12), clamp((b-t)/.12)); }
+  else cap.style.display='none';
+
+  if (t < 5.0) {
+    const e = env(t, 0, 5.0);
+    const txt = typed('hey Jarvis', t, 0.2, 14);
+    $('heyChars').innerHTML = txt.length>4 ? txt.slice(0,4)+'<span style="color:var(--green)">'+txt.slice(4)+'</span>' : txt;
+    $('cur').style.opacity = (t>1.0 && Math.floor(t*4)%2) ? 0 : 1;
+    $('heyWrap').style.opacity = e;
+    $('heyWrap').style.transform = `translate(-50%,-50%) scale(${mix(1.06,1,prog(t,0,.6))})`;
+    const listening = t>1.0 && t<3.4, talking = t>=3.4 && t<4.4;
+    [...W.children].forEach((b,i) => {
+      const amp = listening ? 0.6 : talking ? 1 : 0;
+      b.style.height = (10 + 60*amp*Math.abs(Math.sin(t*9 + i*0.7))*Math.abs(Math.sin(i*1.3+1))) + 'px';
+      b.style.background = talking ? TO : listening ? '#3b82f6' : '#22c55e'; });
+    W.style.opacity = e * (t>0.9 ? 1 : 0);
+  }
+
+  if (t>=5.0 && t<12.2) {
+    const e = env(t, 5.0, 12.2);
+    show($('h2'), t, 5.1, 12.2);
+    const w = $('w2'); const k = prog(t, 5.05, .45);
+    w.style.left='1000px'; w.style.top='300px';
+    w.style.opacity = e; w.style.transform = `scale(${mix(2.3,2.6,k)})`;
+    const you = 'open VS Code and play lo-fi on YouTube';
+    let st='Listening…', col='#22c55e', doing='', said='';
+    let y = typed(you, t, 5.5, 34); if (y.length<you.length) y += caret(t);
+    if (t>=6.8) { st='Working on it…'; col='#3b82f6'; }
+    if (t>=7.1) doing = 'Done: open app';
+    if (t>=7.8) doing = 'Done: play youtube';
+    if (t>=8.6) doing = 'Done: read screen';
+    if (t>=10.7) { said = 'Done, sir.'; st='Ready'; col='#6b7280'; }
+    w.innerHTML = widgetHTML(st, col, y, doing, said);
+  }
+
+  if (t>=12.2 && t<18.8) {
+    show($('h3'), t, 12.25, 18.8);
+    $('h3b').style.opacity = prog(t,17.45,.3);
+    const at = [12.5,13.0,13.4,14.5,15.35,16.2];
+    for (let i=0;i<6;i++) { const el=$('t'+i), col=i%3, row=Math.floor(i/3);
+      el.style.left = (960 - 3*470/2 - 30 + col*(470+30)) + 'px'; el.style.top = (330 + row*(150+30)) + 'px';
+      const k = prog(t, at[i], .3), o = 1-clamp((t-18.5)/.3);
+      el.style.opacity = Math.min(k,o); el.style.transform = `translateY(${(1-k)*30}px) scale(${mix(.94,1,k)})`; }
+  }
+
+  if (t>=18.8 && t<24.7) {
+    show($('h4'), t, 18.85, 24.7);
+    const out = clamp((t-22.6)/.2);
+    [[$('c1'),20.7,300],[$('c2'),21.15,450],[$('c3'),21.6,600]].forEach(([el,a,y]) => {
+      const k = prog(t,a,.3);
+      el.style.left = (960 - el.offsetWidth/2) + 'px'; el.style.top = (y + (1-k)*30) + 'px';
+      el.style.opacity = Math.min(k, 1-out); el.style.transform = `scale(${mix(1,.92,out)})`; });
+    const r = $('res4'); const rk = prog(t, 22.85, .35);
+    r.style.left = (960-380)+'px'; r.style.top = (450 + (1-rk)*30)+'px';
+    r.style.opacity = Math.min(rk, 1-clamp((t-24.4)/.3)); r.style.transform = `scale(${mix(.92,1,rk)})`;
+  }
+
+  if (t>=24.7 && t<30.7) {
+    show($('h5'), t, 24.75, 30.7);
+    const ph = $('ph'); const k = prog(t,26.4,.45);
+    ph.style.opacity = Math.min(k, 1-clamp((t-30.4)/.3)); ph.style.transform = `translateY(${(1-k)*60}px)`;
+    $('ask').style.boxShadow = t>=27.95 && t<29.1 ? '0 0 0 3px var(--green)' : 'none';
+    const sw = easeIO((t-29.1)/.4);
+    $('callView').style.opacity = 1-sw; $('callView').style.transform = `translateX(${-sw*120}px)`;
+    $('smsView').style.opacity = sw; $('smsView').style.transform = `translateX(${(1-sw)*120}px)`;
+    $('callTimer').textContent = '00:' + String(Math.min(Math.floor(3 + Math.max(0,t-26.4)*12),41)).padStart(2,'0');
+    const b1 = prog(t,29.4,.3), b2 = prog(t,29.8,.3);
+    $('sms1').style.opacity=b1; $('sms1').style.transform=`translateY(${(1-b1)*20}px)`;
+    $('sms2').style.opacity=b2; $('sms2').style.transform=`translateY(${(1-b2)*20}px)`;
+  }
+
+  if (t>=30.7 && t<34.5) {
+    show($('h6'), t, 30.75, 34.5);
+    show($('in6'), t, 31.0, 34.5); show($('msg6'), t, 32.6, 34.5);
+    const a = prog(t,31.9,.25); $('ans6').style.opacity = a; $('ans6').style.transform = `scale(${mix(.7,1,a)})`;
+  }
+
+  if (t>=34.5 && t<41.6) {
+    const e = env(t, 34.5, 41.6);
+    show($('h7'), t, 34.6, 41.6);
+    const w = $('w7'); const k = prog(t,34.55,.45);
+    w.style.left='980px'; w.style.top='330px';
+    w.style.opacity = e; w.style.transform = `scale(${mix(2.3,2.6,k)})`;
+    const you = 'shut down the laptop';
+    let y = typed(you, t, 34.8, 30); if (y.length<you.length) y += caret(t);
+    let st='Listening…', col='#22c55e', doing='', said='';
+    if (t>=35.5) { st='Working on it…'; col='#3b82f6'; doing='Waiting for your OK'; }
+    if (t>=35.6) said = '<span style="color:#fbbf24">Shut down the laptop? Unsaved work will be lost.</span>';
+    w.innerHTML = widgetHTML(st, col, y, doing, said);
+  }
+
+  if (t>=41.6) {
+    const k = prog(t,41.6,.5), bt = $('bigTray');
+    bt.style.background = [TG,TB,TO][Math.floor((t-41.6)/0.6)%3];
+    bt.style.opacity = k; bt.style.transform = `translate(-50%,-50%) scale(${mix(.6,1,k)})`;
+    bt.style.boxShadow = `0 0 ${80+40*Math.sin(t*6)}px ${bt.style.background}`;
+    show($('h8'), t, 41.9); show($('sub8'), t, 42.9); show($('tag8'), t, 43.6);
+    $('stage').style.filter = `brightness(${1-clamp((t-(END-0.4))/0.4)})`;
+  } else $('stage').style.filter = '';
+};
+window.render(0);
+</script></body></html>

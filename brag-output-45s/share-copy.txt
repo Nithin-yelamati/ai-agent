@@ -1,0 +1,1 @@
+We built Jarvis: say "hey Jarvis" and our laptop opens apps, plays music, and even phones people for us and texts back their answer. It understands English, Hindi, Telugu, and the mix of all three we actually speak ("Ammaki phone chey" works). It also asks before doing anything risky.
