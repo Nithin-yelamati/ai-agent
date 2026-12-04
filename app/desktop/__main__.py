@@ -13,6 +13,9 @@ from app.config import Settings, get_settings
 from app.desktop.assistant import AssistantOptions, LocalAssistant, State
 from app.voice.languages import LANGUAGES, get_language
 
+# LOCAL_LANGUAGE=auto (the default): Deepgram "multi" hears all of these, even mixed in one sentence.
+AUTO_LANGUAGES = ["en-IN", "te-IN", "hi-IN"]
+
 log = logging.getLogger("app.desktop")
 
 MODES = ("wake", "push", "always", "text")
@@ -85,7 +88,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--mode", choices=MODES, default="wake",
                    help="wake: say the wake word | push: press Enter then speak | "
                         "always: always listening (costs more) | text: type instead of speaking")
-    p.add_argument("--language", choices=sorted(LANGUAGES), help="defaults to LOCAL_LANGUAGE / DEFAULT_LANGUAGE")
+    p.add_argument("--language", choices=[*sorted(LANGUAGES), "auto"],
+                   help="defaults to LOCAL_LANGUAGE; auto = English/Telugu/Hindi, answers in the one you speak")
     p.add_argument("--input-device", help="mic name or number (see --list-devices)")
     p.add_argument("--output-device", help="speaker name or number (see --list-devices)")
     p.add_argument("--list-devices", action="store_true", help="show audio devices and exit")
@@ -170,10 +174,12 @@ async def _make_store(settings: Settings, session_id: str, language: str):
 
 
 async def run(args: argparse.Namespace, settings: Settings, controls=None, extra_status=None) -> int:
-    lang = get_language(args.language or settings.local_language or settings.default_language)
+    chosen = (args.language or settings.local_language or "auto").strip()
+    auto = chosen.lower() == "auto"  # understand English, Telugu and Hindi; answer in the one spoken
+    lang = get_language(settings.default_language if auto else chosen)
     voice_in = args.mode != "text"
     voice_out = not args.silent
-    stt_language = settings.local_stt_language or lang.stt_code
+    stt_language = settings.local_stt_language or ("multi" if auto else lang.stt_code)
 
     missing = _missing_keys(settings, need_stt=voice_in, need_tts=voice_out)
     if missing:
@@ -215,7 +221,8 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     text_mode = args.mode == "text"
     options = AssistantOptions(
         stt_language=stt_language or "en",
-        stt_model=settings.local_stt_model or lang.stt_model or "nova-3",
+        stt_model=settings.local_stt_model or ("nova-3" if auto else lang.stt_model) or "nova-3",
+        auto_languages=AUTO_LANGUAGES if auto else [],
         followup_seconds=0 if text_mode else settings.local_followup_seconds,
         barge_in=settings.local_barge_in,
         continuous=args.mode == "always",

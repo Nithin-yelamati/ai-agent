@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
-from app.voice.languages import Language
+from app.voice.languages import Language, detect_language, get_language
 from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
 from app.voice.text import SentenceChunker
 from app.voice.tts import TTSProvider
@@ -74,6 +74,9 @@ StatusCallback = Callable[[str, str], None]  # (kind, text): state | user | assi
 class AssistantOptions:
     stt_language: str
     stt_model: str
+    # Auto language: STT runs in Deepgram "multi" mode and each request is answered in the language
+    # it was spoken in (one of these). Empty = always self.lang.
+    auto_languages: list[str] = field(default_factory=list)
     no_speech_seconds: float = 7.0  # after the wake word, give up if nothing is said
     followup_seconds: float = 8.0  # after a reply, listen this long without a wake word (0 = off)
     max_turn_seconds: float = 30.0  # safety cap on one spoken request
@@ -375,7 +378,16 @@ class LocalAssistant:
         self._cancel_timer()
         if not self.opts.barge_in:
             self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
+        if self.opts.auto_languages:
+            self._use_language(detect_language(text, self.opts.auto_languages))
         await self._begin_reply(text)
+
+    def _use_language(self, code: str) -> None:
+        """Answer (and speak) in `code` from now on: the brain reads ctx.language, TTS lang.code."""
+        if code != self.lang.code:
+            log.info("language: %s -> %s", self.lang.code, code)
+            self.lang = get_language(code)
+            self.ctx.language = code
 
     # ---- responding --------------------------------------------------------
 
