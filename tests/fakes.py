@@ -72,9 +72,11 @@ class FakeSTT:
 class FakeTTS:
     def __init__(self) -> None:
         self.spoken: list[str] = []
+        self.languages: list[str] = []
 
     async def stream(self, text, language):
         self.spoken.append(text)
+        self.languages.append(language)
         yield b"\xff" * 160
 
 
