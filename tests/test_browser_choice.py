@@ -61,3 +61,13 @@ def test_tools_offer_a_browser_argument():
     for name in ("open_website", "web_search", "play_youtube"):
         assert "browser" in tools[name].parameters["properties"]
         assert "browser" not in tools[name].parameters["required"]
+
+
+def test_well_known_sites_by_name(opened):
+    assert browser.site_url("Gmail") == "https://mail.google.com"
+    assert browser.site_url("open my Gmail") == "https://mail.google.com"
+    assert browser.site_url("Google Drive") == "https://drive.google.com"
+    assert browser.site_url("instagram account") == "https://www.instagram.com"
+    assert browser.site_url("github.com") == "https://github.com"  # addresses work as before
+    assert browser.site_url("cheap flights") is None  # still not a site
+    assert run(browser.open_website("Gmail")) == {"opened": "https://mail.google.com"}
