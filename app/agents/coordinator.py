@@ -35,6 +35,7 @@ from app.agents.base import (
     ToolLoopAgent,
     UsageTracker,
 )
+from app.agents.instant import instant_reply, single_request
 from app.brain.memory import DEFAULT_USER, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
     FirestoreRoutineStore,
@@ -189,9 +190,16 @@ class Coordinator(ToolLoopAgent):
 
         self.tools["confirm_action"] = replace(self.tools["confirm_action"], handler=confirm_action)
 
-    async def chat(self, messages: list[LLMMessage]) -> AgentResult:
-        """Like run(), but with the whole conversation instead of one instruction."""
-        return await self._loop(messages, self.max_steps)
+    async def chat(self, messages: list[LLMMessage], *, instant: bool = False) -> AgentResult:
+        """Like run(), but with the whole conversation instead of one instruction.
+
+        instant=True: if the first step only used simple tools (open an app, volume...) and they
+        worked, reply with a fixed sentence instead of a second LLM call (app/agents/instant.py).
+        """
+        return await self._loop(messages, self.max_steps, instant=instant)
+
+    def instant_reply(self, done):
+        return instant_reply(done)
 
 
 AgentsFactory = Callable[[], list[Agent]]
@@ -399,12 +407,14 @@ class CoordinatorBrain:
             "channel": "laptop" if ctx.direction == "local" else "phone call",
         }
         on_laptop = ctx.direction == "local"
+        started = time.monotonic()
         try:
             context.update(await self.memory.context_for(self.user_id, user_text))
             if not on_laptop:  # personal notes stay off the phone line
                 context.pop("remembered_facts", None)
         except Exception:  # memory is a bonus: never fail the reply because of it
             log.exception("memory lookup failed")
+        log.info("timing memory_lookup=%.2fs", time.monotonic() - started)
         pending = self._get_pending(ctx.call_id)
         if pending:
             context["pending_confirmation"] = pending
@@ -413,7 +423,10 @@ class CoordinatorBrain:
                                    + json.dumps(context, ensure_ascii=False)))
 
         coordinator = self.coordinator if on_laptop else self.phone_coordinator
-        result = await coordinator.chat(messages)
+        # Fixed English sentences: only for a one-thing English request on the laptop.
+        instant = on_laptop and (ctx.language or "en").startswith("en") and single_request(user_text)
+        result = await coordinator.chat(messages, instant=instant)
+        log.info("timing turn=%.2fs", time.monotonic() - started)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
         self._update_pending(ctx.call_id, result, pending["original_request"] if continuing else user_text)

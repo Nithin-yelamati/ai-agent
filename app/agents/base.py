@@ -212,11 +212,17 @@ class ToolLoopAgent:
 
     # loop -------------------------------------------------------------------
 
+    def instant_reply(self, done: list[tuple[ToolCall, Any]]) -> str | None:
+        """A finished reply for these tool results without another LLM call, or None (the default)."""
+        return None
+
     async def _loop(
-        self, messages: list[LLMMessage], steps_left: int, data: dict[str, Any] | None = None
+        self, messages: list[LLMMessage], steps_left: int, data: dict[str, Any] | None = None,
+        *, instant: bool = False,
     ) -> AgentResult:
         declarations = [t.declaration() for t in self.tools.values()]
         data = dict(data or {})
+        first = True
         while steps_left > 0:
             steps_left -= 1
             try:
@@ -235,8 +241,12 @@ class ToolLoopAgent:
             risky = [c for c in response.tool_calls if c.name in self.tools and self.tools[c.name].confirm]
             if risky:
                 return self._ask_first(messages, response.tool_calls, risky, steps_left)
-            for call, result in await self._run_tools(response.tool_calls, messages):
+            done = await self._run_tools(response.tool_calls, messages)
+            for call, result in done:
                 data[call.name] = result
+            if instant and first and (reply := self.instant_reply(done)):
+                return AgentResult(ok=True, summary=reply, data=data)
+            first = False
         return AgentResult(ok=False, summary="Sorry, that took too many steps. Try asking more simply.",
                            data=data, error="max_steps")
 
