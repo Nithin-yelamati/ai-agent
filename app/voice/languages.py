@@ -103,3 +103,20 @@ def get_language(code: str | None, default: str = "en-IN") -> Language:
     if code and code in LANGUAGES:
         return LANGUAGES[code]
     return LANGUAGES.get(default, LANGUAGES["en-IN"])
+
+
+# Script ranges for telling languages apart in a transcript (Deepgram "multi" writes each in its script).
+_SCRIPTS = {"te-IN": ("\u0c00", "\u0c7f"), "hi-IN": ("\u0900", "\u097f")}
+
+
+def detect_language(text: str, allowed: list[str], default: str = "en-IN") -> str:
+    """The language of one utterance: the Indic script it is mostly written in, else `default`.
+
+    Code-mixed speech ("YouTube ఓపెన్ చెయ్యి") counts as Telugu: any Telugu letters mean Telugu.
+    """
+    counts = {code: sum(1 for ch in text if lo <= ch <= hi) for code, (lo, hi) in _SCRIPTS.items()
+              if code in allowed}
+    best = max(counts, key=counts.get, default=None)
+    if best and counts[best] > 0:
+        return best
+    return default if default in allowed or not allowed else allowed[0]
