@@ -37,6 +37,7 @@ class Settings:
     voice_mode: str = "realtime"  # realtime | simple
     default_language: str = "en-IN"
     owner_name: str = "Nithin"
+    owner_address: str = "sir"  # how the assistant addresses the owner ("sir"); empty = by name
     owner_phone_number: str = ""
     forward_calls: bool = True  # ring the owner first when available, then take a message
     forward_timeout_seconds: int = 20
@@ -102,6 +103,7 @@ class Settings:
             voice_mode=e("VOICE_MODE", cls.voice_mode),
             default_language=e("DEFAULT_LANGUAGE", cls.default_language),
             owner_name=e("OWNER_NAME", cls.owner_name),
+            owner_address=e("OWNER_ADDRESS", cls.owner_address).strip(),
             owner_phone_number=e("OWNER_PHONE_NUMBER", ""),
             forward_calls=_bool("FORWARD_CALLS", True),
             forward_timeout_seconds=int(e("FORWARD_TIMEOUT_SECONDS", "20")),
@@ -123,7 +125,7 @@ class Settings:
             local_language=e("LOCAL_LANGUAGE", ""),
             local_stt_language=e("LOCAL_STT_LANGUAGE", ""),
             local_stt_model=e("LOCAL_STT_MODEL", ""),
-            local_barge_in=_bool("LOCAL_BARGE_IN", False),
+            local_barge_in=_bool("LOCAL_BARGE_IN", True),
             local_followup_seconds=float(e("LOCAL_FOLLOWUP_SECONDS", str(cls.local_followup_seconds))),
             local_tts_sample_rate=int(e("LOCAL_TTS_SAMPLE_RATE", str(cls.local_tts_sample_rate))),
             local_keyterms=e("LOCAL_KEYTERMS", ""),
