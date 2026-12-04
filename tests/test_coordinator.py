@@ -537,3 +537,57 @@ def test_google_not_connected_explains_the_fix():
 
     msg = NOT_CONNECTED["error"]
     assert "python -m app.tools.google" in msg and "docs/TOOLS.md" in msg and "don't search the web" in msg
+
+
+# ---- instant replies: simple commands skip the second LLM call -----------------------------------
+
+
+class OpenerAgent(FakeAgent):
+    def __init__(self, result: dict) -> None:
+        super().__init__()
+        self.name = "laptop"
+
+        async def open_website(site: str, browser: str = "") -> dict:
+            return result
+
+        self.tools = {"open_website": Tool("open_website", "Open a site.",
+                                           params(["site"], site={"type": "string"},
+                                                  browser={"type": "string"}), open_website)}
+
+
+def test_simple_command_replies_without_a_second_llm_call():
+    llm = ScriptedLLM(call("open_website", site="YouTube", browser="brave"))
+    b = brain(llm, [OpenerAgent({"opened": "https://www.youtube.com", "browser": "brave"})])
+    assert collect(b.respond(local(), [], "open YouTube in Brave")) == ["Opening YouTube in Brave."]
+    assert len(llm.requests) == 1
+
+
+def test_multi_step_error_or_other_language_still_use_the_llm():
+    for text, result, ctx in [
+        ("open YouTube and then text Ravi", {"opened": "https://www.youtube.com"}, local()),
+        ("open YouTube", {"error": "not a web address"}, local()),
+        ("open YouTube", {"opened": "https://www.youtube.com", "note": "Brave isn't installed"}, local()),
+        ("YouTube open cheyyi", {"opened": "https://www.youtube.com"}, local(language="te-IN")),
+    ]:
+        llm = ScriptedLLM(call("open_website", site="YouTube"), say("LLM reply"))
+        b = brain(llm, [OpenerAgent(result)])
+        assert collect(b.respond(ctx, [], text)) == ["LLM reply"], text
+        assert len(llm.requests) == 2
+
+
+def test_instant_reply_sentences():
+    from app.agents.instant import instant_reply, single_request
+
+    def c(tool, **args):
+        return ToolCall(id="x", name=tool, args=args)
+
+    assert instant_reply([(c("open_app", name="chrome"), {"opened": "Chrome"})]) == "Opening Chrome."
+    assert instant_reply([(c("set_volume", level=33), {"volume": 30})]) == "Volume set to 30."
+    assert instant_reply([(c("set_reminder", text="drink water"), {"id": "r1", "when": "today at 17:30"})]) == \
+        "Reminder set for today at 17:30: drink water."
+    assert instant_reply([(c("play_youtube", query="lofi"), {"playing": "x"}),
+                          (c("set_volume", level=20), {"volume": 20})]) == \
+        "Playing lofi on YouTube. Volume set to 20."
+    assert instant_reply([(c("find_file", name="cv"), {"files": []})]) is None  # not a simple tool
+    assert instant_reply([(c("open_app", name="x"), {"error": "no app"})]) is None
+    assert single_request("Jarvis, open YouTube") and not single_request("open YouTube and play lofi")
