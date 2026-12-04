@@ -58,7 +58,7 @@ COORDINATOR_INSTRUCTIONS = """You are {owner}'s personal voice assistant, an AI.
 {owner} is the person talking to you. Everything you write is read aloud.
 
 How to reply:
-- One or two short sentences. No lists, no markdown, no emojis.
+- One or two short sentences. No lists, no markdown, no emojis.{address_rule}
 - Never mention agents, tools or confirmation ids: speak as one assistant ("Should I call Amma...?").
 - Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
   If {owner} mixes Telugu or Hindi with English, reply the same way.
@@ -71,10 +71,10 @@ How to work:
   general knowledge, chit-chat.
 - If {owner} only says something like "ok", "good", "nice" or "thanks", reply in a few words.
   Never repeat or start a task because of it.
-- For one simple action that one of your own tools does (open, close or switch an app, open a
-  website, search the web, play something on YouTube, volume, brightness, a reminder or alarm, the
-  weather, listing, reading or opening emails), call that tool yourself: it is much faster than
-  asking an agent. If {owner} names a browser ("in Brave"), pass it as browser.
+- If one of your own tools does what {owner} asked (apps, websites, search, YouTube, volume,
+  brightness, Wi-Fi, reminders, notes, to-dos, calendar, news, emails, reading the screen, finding
+  or opening a file...), call it yourself: that is much faster than asking an agent. Ask an agent
+  only for what none of your tools does. If {owner} names a browser ("in Brave"), pass it as browser.
 - Use web_search only when {owner} asks you to search or look something up online. Never open a
   search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
 - "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
@@ -166,11 +166,12 @@ class Coordinator(ToolLoopAgent):
     max_steps = 6  # simple requests use 1-2; multi-step requests need a few more
 
     def __init__(self, *, owner: str, registry: AgentRegistry, llm: LLM,
-                 usage: UsageTracker | None = None, extra_tools: list[Tool] | None = None) -> None:
+                 usage: UsageTracker | None = None, extra_tools: list[Tool] | None = None,
+                 address: str = "") -> None:
         super().__init__(
             name="coordinator",
             description="Talks to the owner and delegates to the specialist agents.",
-            instructions=COORDINATOR_INSTRUCTIONS.format(owner=owner),
+            instructions=COORDINATOR_INSTRUCTIONS.format(owner=owner, address_rule=address_rule(owner, address)),
             tools=registry.delegation_tools() + list(extra_tools or []),
             llm=llm,
             usage=usage,
@@ -202,6 +203,14 @@ class Coordinator(ToolLoopAgent):
         return instant_reply(done)
 
 
+def address_rule(owner: str, address: str) -> str:
+    """Prompt line for how to address the owner, e.g. 'sir' instead of their name."""
+    if not address:
+        return ""
+    return (f'\n- When you talk to {owner}, call them "{address}" (e.g. "Done, {address}."), never by their '
+            f"name. Use {owner}'s name only when speaking to someone else.")
+
+
 AgentsFactory = Callable[[], list[Agent]]
 
 # On a phone call only these specialists are available: laptop/daily tools act on the laptop,
@@ -217,6 +226,11 @@ FAST_TOOLS = frozenset({
     "set_volume", "change_volume", "toggle_mute", "set_brightness",
     "set_reminder", "set_alarm", "list_reminders", "get_weather",
     "list_emails", "read_email", "open_email",
+    # also common, and one call each: asking a specialist costs 2 more Gemini round-trips
+    "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text",
+    "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
+    "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
+    "list_events", "create_event", "get_news", "morning_briefing",
 })
 
 
@@ -241,6 +255,7 @@ class CoordinatorBrain:
         llm: LLM,
         agents: list[Agent] | AgentsFactory,
         owner_name: str = "Nithin",
+        owner_address: str = "",
         call_llm: LLM | None = None,
         usage: UsageTracker | None = None,
         clock: Callable[[], datetime.datetime] = datetime.datetime.now,
@@ -249,6 +264,7 @@ class CoordinatorBrain:
         routines: RoutineStore | None = None,
     ) -> None:
         self.llm = llm
+        self.owner_address = owner_address
         self.call_llm = call_llm or llm  # outbound task calls: cheap model, no tools
         self.owner = owner_name
         self.memory = memory or Memory(InMemoryStore())
@@ -293,7 +309,8 @@ class CoordinatorBrain:
             store = InMemoryStore()
             routines = InMemoryRoutineStore()
         return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
-                   agents=agents, owner_name=settings.owner_name, usage=usage, memory=Memory(store),
+                   agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
+                   usage=usage, memory=Memory(store),
                    routines=routines)
 
     def _all_agents(self) -> list[Agent]:
@@ -306,7 +323,7 @@ class CoordinatorBrain:
         for agent in agents:
             registry.register(agent)
         return Coordinator(owner=self.owner, registry=registry, llm=self.llm,
-                           usage=self.usage, extra_tools=tools)
+                           usage=self.usage, extra_tools=tools, address=self.owner_address)
 
     @property
     def coordinator(self) -> Coordinator:
