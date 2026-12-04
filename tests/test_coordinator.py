@@ -522,3 +522,18 @@ def test_prompt_says_dont_restart_tasks_on_ok_or_good():
     collect(brain(llm).respond(local(), [], "Good."))
     system = llm.requests[0]["system"]
     assert '"ok", "good"' in system and "Never repeat or start a task" in system
+
+
+def test_prompt_limits_web_search_and_knows_gmail_setup():
+    llm = ScriptedLLM(say("ok"))
+    collect(brain(llm).respond(local(), [], "how do I connect Google?"))
+    system = llm.requests[0]["system"]
+    assert "Use web_search only when" in system and "never for questions about you" in system
+    assert "python -m app.tools.google" in system and "open_website with the name" in system
+
+
+def test_google_not_connected_explains_the_fix():
+    from app.tools.google import NOT_CONNECTED
+
+    msg = NOT_CONNECTED["error"]
+    assert "python -m app.tools.google" in msg and "docs/TOOLS.md" in msg and "don't search the web" in msg

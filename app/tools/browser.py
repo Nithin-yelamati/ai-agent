@@ -20,6 +20,28 @@ YOUTUBE_RESULTS = "https://www.youtube.com/results?search_query="
 _VIDEO_ID = re.compile(r'"videoId":"([\w-]{11})"')
 _DOMAIN = re.compile(r"^[\w-]+(\.[\w-]+)+(/.*)?$")
 
+# Sites people name without an address: "open Gmail", "open my Instagram".
+KNOWN_SITES = {
+    "gmail": "https://mail.google.com", "google mail": "https://mail.google.com",
+    "inbox": "https://mail.google.com", "mail": "https://mail.google.com",
+    "youtube": "https://www.youtube.com", "google": "https://www.google.com",
+    "google drive": "https://drive.google.com", "drive": "https://drive.google.com",
+    "google calendar": "https://calendar.google.com", "google maps": "https://maps.google.com",
+    "maps": "https://maps.google.com", "google docs": "https://docs.google.com",
+    "whatsapp web": "https://web.whatsapp.com", "instagram": "https://www.instagram.com",
+    "facebook": "https://www.facebook.com", "linkedin": "https://www.linkedin.com",
+    "github": "https://github.com", "twitter": "https://x.com", "x": "https://x.com",
+    "amazon": "https://www.amazon.in", "flipkart": "https://www.flipkart.com",
+    "netflix": "https://www.netflix.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai",
+}
+
+
+def known_site(name: str) -> str | None:
+    n = re.sub(r"\s+", " ", name.strip().lower())
+    n = re.sub(r"^(open |the |my )+", "", n)
+    n = re.sub(r" (website|site|account|app)$", "", n)
+    return KNOWN_SITES.get(n)
+
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +94,8 @@ def _result(out: dict, browser: str | None, used: str) -> dict:
 def site_url(site: str) -> str | None:
     """'github.com' / 'https://x.org/a' -> a safe http(s) URL; anything else -> None."""
     s = site.strip()
+    if known := known_site(s):
+        return known
     if not re.match(r"^https?://", s, re.I):
         if not _DOMAIN.match(s):
             return None
@@ -116,7 +140,8 @@ def get_tools() -> list[Tool]:
     return [
         Tool("web_search", "Search Google in the browser, e.g. 'cheap flights to Delhi'.",
              params(["query"], query={"type": "string"}, browser=BROWSER_PARAM), web_search),
-        Tool("open_website", "Open a website by its address, e.g. 'github.com', 'youtube.com' or 'irctc.co.in'.",
+        Tool("open_website", "Open a website by its address ('github.com', 'irctc.co.in') or a well-known name "
+             "('Gmail', 'YouTube', 'Instagram', 'Google Drive').",
              params(["site"], site={"type": "string"}, browser=BROWSER_PARAM), open_website),
         Tool("play_youtube",
              "Play a song or video on YouTube in the browser: plays the top result, e.g. 'Naatu Naatu song'.",
