@@ -508,3 +508,31 @@ def test_is_echo():
     assert not is_echo("stop", reply)
     assert not is_echo("no open Gmail instead", reply)
     assert not is_echo("hello", set())
+
+
+def test_detect_language_by_script():
+    from app.voice.languages import detect_language
+
+    langs = ["en-IN", "te-IN", "hi-IN"]
+    assert detect_language("open YouTube", langs) == "en-IN"
+    assert detect_language("యూట్యూబ్ ఓపెన్ చెయ్యి", langs) == "te-IN"
+    assert detect_language("YouTube ఓపెన్ చెయ్యి", langs) == "te-IN"  # code-mixed
+    assert detect_language("यूट्यूब खोलो", langs) == "hi-IN"
+    assert detect_language("యూట్యూబ్", ["en-IN"]) == "en-IN"  # Telugu not enabled
+
+
+def test_auto_language_answers_in_the_language_spoken():
+    async def scenario():
+        a, stt, tts, out, *_ = make(auto_languages=["en-IN", "te-IN", "hi-IN"], beeps=False)
+        await a.on_wake()
+        await say(stt, "ఈరోజు వాతావరణం ఎలా ఉంది")
+        await a.wait_idle()
+        assert a.ctx.language == "te-IN" and a.lang.code == "te-IN"
+        assert tts.languages[-1] == "te-IN"  # spoken with the Telugu voice model
+        await asyncio.sleep(0.01)
+        await say(stt, "and in English please")
+        await a.wait_idle()
+        assert a.ctx.language == "en-IN" and tts.languages[-1] == "en-IN"
+        await a.close()
+
+    asyncio.run(scenario())

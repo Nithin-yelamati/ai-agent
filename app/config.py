@@ -66,7 +66,7 @@ class Settings:
     # Laptop assistant (python -m app.desktop)
     wake_word: str = "hey_jarvis"  # openWakeWord model name
     wake_threshold: float = 0.5  # 0..1, higher = fewer false wake-ups
-    local_language: str = ""  # empty = DEFAULT_LANGUAGE
+    local_language: str = ""  # empty or "auto" = English/Telugu/Hindi, reply in the one spoken
     local_stt_language: str = ""  # override the Deepgram language code, e.g. "multi"
     local_stt_model: str = ""  # override the Deepgram model
     local_barge_in: bool = False  # True only with headphones: talk over it to interrupt
