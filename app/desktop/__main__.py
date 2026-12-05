@@ -253,6 +253,11 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     if hasattr(real_brain, "announce"):
         # slow requests finish in the background and are announced when done ("On it, sir")
         real_brain.announce = assistant.announce
+    if settings.learn_from_conversations and hasattr(real_brain, "memory") and hasattr(real_brain, "llm"):
+        from app.brain.learning import learn_safely
+
+        # after each conversation, save what's worth remembering about the owner (GAIA #5)
+        assistant.on_conversation_end = lambda turns: learn_safely(turns, real_brain, settings.owner_name)
 
     print(f"AI assistant ({lang.code}, mode: {args.mode}). Ctrl+C to quit.")
     mic = None

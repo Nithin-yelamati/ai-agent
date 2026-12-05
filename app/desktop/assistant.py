@@ -193,6 +193,9 @@ class LocalAssistant:
         )
         self.state = State.IDLE
         self.history: list[Turn] = []
+        # Called with a finished conversation's turns when it goes idle (learning, GAIA #5). None = off.
+        self.on_conversation_end: Callable[[list[Turn]], object] | None = None
+        self._conversation_from = 0  # where in history the current conversation started
 
         self._stt: STTSession | None = None
         self._stt_gen = 0  # bumps on every open/close; stale STT events are ignored
@@ -482,8 +485,20 @@ class LocalAssistant:
         if self.state is not State.IDLE and beep and self.opts.beeps and not self._closed:
             self.output.play(self._beep_off)
         self._set_state(State.IDLE)
+        self._conversation_ended()
         if self._announcements and not self._closed:
             asyncio.ensure_future(self._speak_announcements())
+
+    def _conversation_ended(self) -> None:
+        turns, self._conversation_from = self.history[self._conversation_from:], len(self.history)
+        if self.on_conversation_end is None or not any(t.role == "user" for t in turns):
+            return
+        try:
+            out = self.on_conversation_end(turns)
+            if asyncio.iscoroutine(out):
+                self._spawn(out)
+        except Exception:
+            log.exception("on_conversation_end failed")
 
     # ---- announcements: results of work finished in the background ------------------------------
 
