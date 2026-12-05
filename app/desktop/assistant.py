@@ -206,6 +206,7 @@ class LocalAssistant:
         self._responding: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._closed = False
+        self._announcements: deque[tuple[str, str | None]] = deque()  # results of background work
 
         rate = output.sample_rate
         self._beep_on = tone(880, 110, rate)
@@ -417,6 +418,7 @@ class LocalAssistant:
                 if rest:
                     await self._say(rest)
                     spoken.append(rest)
+                await self._say_announcements(spoken)  # background work finished while we were busy
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -430,6 +432,9 @@ class LocalAssistant:
                 except Exception:
                     log.exception("could not speak the error message")
             await self.output.drain()
+            while self._announcements:  # one arrived while the last sentence was playing
+                await self._say_announcements(spoken)
+                await self.output.drain()
         except asyncio.CancelledError:
             if spoken:
                 self._record(Turn(role="assistant", text=" ".join(spoken), interrupted=True))
@@ -477,6 +482,54 @@ class LocalAssistant:
         if self.state is not State.IDLE and beep and self.opts.beeps and not self._closed:
             self.output.play(self._beep_off)
         self._set_state(State.IDLE)
+        if self._announcements and not self._closed:
+            asyncio.ensure_future(self._speak_announcements())
+
+    # ---- announcements: results of work finished in the background ------------------------------
+
+    def announce(self, text: str, language: str | None = None) -> None:
+        """Say something the owner didn't just ask for: a background request finished (GAIA #1).
+
+        Spoken now if idle; otherwise right after the current reply. Then it listens for a
+        follow-up, so "yes" works if the result was a question."""
+        if not text.strip() or self._closed:
+            return
+        self._announcements.append((text.strip(), language))
+        if self.state is State.IDLE or (self.state is State.LISTENING and not self._words):
+            asyncio.ensure_future(self._speak_announcements())
+
+    async def _say_announcements(self, spoken: list[str]) -> None:
+        while self._announcements:
+            text, language = self._announcements.popleft()
+            self._announce_language(language)
+            chunker = SentenceChunker()
+            for sentence in [*chunker.feed(text + " "), chunker.flush()]:
+                if sentence:
+                    await self._say(sentence)
+                    spoken.append(sentence)
+
+    def _announce_language(self, language: str | None) -> None:
+        if language and language in self.opts.auto_languages:
+            self._use_language(language)
+
+    async def _speak_announcements(self) -> None:
+        """Speak queued results now: when idle, or while waiting for a follow-up nobody has started."""
+        if not self._announcements or self._closed:
+            return
+        if self.state is State.LISTENING and not self._words:
+            self._cancel_timer()
+            if not self.opts.barge_in:
+                self._close_stt()
+        elif self.state is not State.IDLE:
+            return  # busy: _reply speaks them when it finishes
+
+        async def nothing_more():
+            return
+            yield  # an empty reply: _reply speaks the queued announcements after it
+
+        self._set_state(State.RESPONDING)
+        self._speaking = set()
+        self._responding = asyncio.create_task(self._reply(nothing_more()))
 
     def _restart_timer(self, seconds: float) -> None:
         self._cancel_timer()
