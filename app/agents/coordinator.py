@@ -233,7 +233,7 @@ FAST_TOOLS = frozenset({
     "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text",
     "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
-    "list_events", "create_event", "get_news", "morning_briefing",
+    "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
 })
 
 

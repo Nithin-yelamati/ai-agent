@@ -41,6 +41,7 @@ INSTANT_REPLIES: dict[str, Reply] = {
     if r.get("when") and a.get("text", "").strip() else None,
     "set_alarm": lambda a, r: f"Alarm set for {r['when']}." if r.get("when") else None,
     "open_email": lambda a, r: "Opening that email." if r.get("opened_email") else None,
+    "send_to_my_phone": lambda a, r: "Sent to your phone." if r.get("sent_to_phone") else None,
 }
 
 # Words that mean the owner asked for more than one thing: then the LLM must plan the rest.

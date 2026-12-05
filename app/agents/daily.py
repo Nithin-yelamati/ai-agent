@@ -8,7 +8,7 @@ tools better that way). Sending anything to another person asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import briefing, google, notes, reminders, whatsapp
+from app.tools import briefing, google, notes, reminders, telegram, whatsapp
 
 INSTRUCTIONS = """You are the Daily agent of {owner}'s personal assistant. You handle {owner}'s
 reminders and alarms, notes and to-do list, weather and news, the morning briefing, Google
@@ -23,6 +23,8 @@ Rules:
   sentence or two instead of reading every word. Reply only with words {owner} approved.
   To write a new email use send_email; it needs the full address (ask for it if you only have a
   name), and the subject and text come from what {owner} said.
+- "Send this to my phone" (a note, link, list): send_to_my_phone. Reminders and alarms already go
+  to {owner}'s phone by themselves once Telegram is set up.
 - WhatsApp needs the number with country code; if you only have a name, say you need the number.
   You can't read WhatsApp messages, only send them or open a chat.
 - Morning briefing: one call to morning_briefing, then a short, friendly spoken summary: weather,
@@ -35,7 +37,7 @@ Rules:
 
 def daily_tools() -> list[Tool]:
     return (reminders.get_tools() + notes.get_tools() + briefing.get_tools() + google.get_tools()
-            + whatsapp.get_tools())
+            + whatsapp.get_tools() + telegram.get_tools())
 
 
 class DailyAgent(ToolLoopAgent):
@@ -45,7 +47,7 @@ class DailyAgent(ToolLoopAgent):
             description="The owner's daily organiser: sets, lists and cancels reminders and alarms; keeps "
                         "notes and a to-do list; tells the weather and news; gives the morning briefing; "
                         "reads and adds Google Calendar events; reads, summarises, writes and replies to Gmail; "
-                        "sends WhatsApp messages from the laptop.",
+                        "sends WhatsApp messages from the laptop; sends notes and links to the owner's phone.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=daily_tools(),
             llm=llm,
