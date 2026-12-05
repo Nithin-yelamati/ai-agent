@@ -79,7 +79,7 @@ calls you "sir", interrupting, Firebase). These are the additions:
       job to a *doer* agent that runs in the background (`asyncio` task, no Redis)
 - [x] 2. Add work mid-task: "also open Spotify" goes into an inbox (`asyncio.Queue`) that the doer
       reads before its next step
-- [ ] 3. "Jarvis, stop" cancels the running task, not just the speech
+- [x] 3. "Jarvis, stop" cancels the running task, not just the speech
 - [ ] 4. Faster, more accurate tool use: the model gets only `find_tool` + `run_tool` and looks up
       the one tool it needs (instead of every tool at once)
 - [x] 5. Learns about you by itself: a step at the end of each conversation saves new
