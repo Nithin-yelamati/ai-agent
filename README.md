@@ -77,7 +77,7 @@ calls you "sir", interrupting, Firebase). These are the additions:
 **Brain upgrades** (Brain – Hemanth)
 - [x] 1. Keeps talking while it works: a *talker* agent answers at once ("Yes sir") and hands the
       job to a *doer* agent that runs in the background (`asyncio` task, no Redis)
-- [ ] 2. Add work mid-task: "also open Spotify" goes into an inbox (`asyncio.Queue`) that the doer
+- [x] 2. Add work mid-task: "also open Spotify" goes into an inbox (`asyncio.Queue`) that the doer
       reads before its next step
 - [ ] 3. "Jarvis, stop" cancels the running task, not just the speech
 - [ ] 4. Faster, more accurate tool use: the model gets only `find_tool` + `run_tool` and looks up
