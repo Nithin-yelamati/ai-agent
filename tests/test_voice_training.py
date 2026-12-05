@@ -1,5 +1,6 @@
 """Wake word verifier trained on our voices (GAIA plan item 9): recording, training, loading."""
 
+import os
 import sys
 import types
 import wave
@@ -53,6 +54,20 @@ def test_train_uses_everyones_clips():
     assert len(kw["positive_reference_clips"]) == 2 * len(vt.POSITIVE_PROMPTS)
     assert all("/positive/" in p.replace("\\", "/") for p in kw["positive_reference_clips"])
     assert all("/negative/" in p.replace("\\", "/") for p in kw["negative_reference_clips"])
+
+
+def test_train_gives_openwakeword_a_full_os_path(tmp_path, monkeypatch):
+    """openWakeWord names the model by splitting on os.sep: a relative 'a/b.onnx' broke on Windows."""
+    model = tmp_path / "resources" / "models" / "hey_jarvis_v0.1.onnx"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"x")
+    monkeypatch.chdir(tmp_path)
+    vt.record_session("nithin", silence, ask=lambda p: "", say=lambda s: None, countdown=0)
+    calls = []
+    vt.train("resources/models/hey_jarvis_v0.1.onnx", trainer=lambda **kw: calls.append(kw))
+    name = calls[0]["model_name"]
+    assert name == str(model) and name.split(os.sep)[-1] == "hey_jarvis_v0.1.onnx"
+    assert calls[0]["inference_framework"] == "onnx"
 
 
 def test_train_needs_clips():
