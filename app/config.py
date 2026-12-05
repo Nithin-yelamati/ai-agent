@@ -67,6 +67,10 @@ class Settings:
     # Laptop assistant (python -m app.desktop)
     wake_word: str = "hey_jarvis"  # openWakeWord model name
     wake_threshold: float = 0.5  # 0..1, higher = fewer false wake-ups
+    # Voice verifier trained on our own voices (app/desktop/voice_training.py): auto = use it once
+    # trained, off = stock model only, or a .pkl path. Lower the threshold if it misses you.
+    wake_verifier: str = "auto"
+    wake_verifier_threshold: float = 0.3
     local_language: str = ""  # empty or "auto" = English/Telugu/Hindi, reply in the one spoken
     local_stt_language: str = ""  # override the Deepgram language code, e.g. "multi"
     local_stt_model: str = ""  # override the Deepgram model
@@ -124,6 +128,8 @@ class Settings:
             gemini_coordinator_model=e("GEMINI_COORDINATOR_MODEL", ""),
             wake_word=e("WAKE_WORD", cls.wake_word),
             wake_threshold=float(e("WAKE_THRESHOLD", str(cls.wake_threshold))),
+            wake_verifier=e("WAKE_VERIFIER", cls.wake_verifier) or "auto",
+            wake_verifier_threshold=float(e("WAKE_VERIFIER_THRESHOLD", str(cls.wake_verifier_threshold))),
             local_language=e("LOCAL_LANGUAGE", ""),
             local_stt_language=e("LOCAL_STT_LANGUAGE", ""),
             local_stt_model=e("LOCAL_STT_MODEL", ""),
