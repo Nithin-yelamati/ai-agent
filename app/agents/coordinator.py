@@ -44,6 +44,7 @@ from app.agents.base import (
     ToolLoopAgent,
     UsageTracker,
 )
+from app.agents.clock_answers import clock_answer
 from app.agents.instant import instant_reply, single_request
 from app.brain.memory import DEFAULT_USER, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
@@ -515,6 +516,10 @@ class CoordinatorBrain:
         if ctx.direction == "outbound":  # outbound with nothing to ask: never expose the tools
             yield get_language(ctx.language).thanks_bye.format(owner=self.owner)
             yield HANGUP
+            return
+        quick = clock_answer(user_text, ctx.language, self.clock(), self.owner_address)
+        if quick:  # "what's the time?": from the clock, no Gemini call
+            yield quick
             return
         if ctx.direction != "local" or self.announce is None:
             yield await self._owner_reply(ctx, history, user_text)
