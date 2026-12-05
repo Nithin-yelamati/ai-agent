@@ -249,6 +249,10 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
                                options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
+    real_brain = _unwrap(brain)
+    if hasattr(real_brain, "announce"):
+        # slow requests finish in the background and are announced when done ("On it, sir")
+        real_brain.announce = assistant.announce
 
     print(f"AI assistant ({lang.code}, mode: {args.mode}). Ctrl+C to quit.")
     mic = None

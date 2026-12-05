@@ -536,3 +536,62 @@ def test_auto_language_answers_in_the_language_spoken():
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_announcement_when_idle_is_spoken_then_it_listens_for_a_follow_up():
+    async def scenario():
+        a, stt, tts, out, *_ = make(beeps=False)
+        assert a.state is State.IDLE
+        a.announce("The cheapest train is at 8 am. Should I book it?")
+        await asyncio.sleep(0.02)
+        await a.wait_idle()
+        assert tts.spoken == ["The cheapest train is at 8 am.", "Should I book it?"]
+        assert a.state is State.LISTENING  # "yes" works without the wake word
+        assert a.history[-1].role == "assistant" and "8 am" in a.history[-1].text
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_announcement_while_answering_comes_right_after_the_reply():
+    async def scenario():
+        a, stt, tts, out, *_ = make(beeps=False)
+        await a.on_wake()
+        await say(stt, "what time is it")
+        await asyncio.sleep(0)
+        assert a.state is State.RESPONDING
+        a.announce("Your Amazon search is done.")
+        await a.wait_idle()
+        assert tts.spoken[-1] == "Your Amazon search is done."
+        assert tts.spoken.index("Your Amazon search is done.") > 0  # after the reply itself
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_announcement_switches_to_its_language():
+    async def scenario():
+        a, stt, tts, out, *_ = make(beeps=False, auto_languages=["en-IN", "te-IN"])
+        a.announce("అయిపోయింది", "te-IN")
+        await asyncio.sleep(0.02)
+        await a.wait_idle()
+        assert tts.languages[-1] == "te-IN" and a.ctx.language == "te-IN"
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_announcement_during_silent_follow_up_is_spoken_at_once():
+    async def scenario():
+        a, stt, tts, out, *_ = make(beeps=False, followup_seconds=5)
+        await a.on_wake()
+        await say(stt, "hello")
+        await a.wait_idle()
+        assert a.state is State.LISTENING  # waiting for a follow-up, nobody talking
+        a.announce("Your download finished.")
+        await asyncio.sleep(0.02)
+        await a.wait_idle()
+        assert tts.spoken[-1] == "Your download finished."
+        await a.close()
+
+    asyncio.run(scenario())
