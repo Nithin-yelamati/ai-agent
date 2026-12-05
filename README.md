@@ -87,7 +87,7 @@ calls you "sir", interrupting, Firebase). These are the additions:
 
 **Tools upgrades** (Tools – Jai Surya)
 - [x] 6. Safety check before risky actions ("Shall I proceed, sir?") – already done
-- [ ] 7. Website automation: multi-step click-through on sites (form filling already done)
+- [x] 7. Website automation: multi-step click-through on sites (web agent, `app/agents/web.py`; form filling already done)
 
 **Voice upgrades** (Voice – Nithin)
 - [ ] 8. Reminders to your phone for free through a Telegram bot (Twilio calls stay for later /

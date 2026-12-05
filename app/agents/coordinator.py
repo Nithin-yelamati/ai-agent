@@ -78,6 +78,9 @@ How to work:
 - Use web_search only when {owner} asks you to search or look something up online. Never open a
   search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
 - "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
+- A task that needs working through a website (find and compare prices or trains, look something
+  up inside a site, check an account, add to a cart, go through a site's steps) goes to the web
+  agent with every detail {owner} gave. Tell {owner} what it found; it asks before paying or sending.
 - Emails: list_emails, then read_email to summarise one. "Open that mail" / "show me the second one"
   means open_email (it shows the email on screen); pass the number ("2") or leave it empty for the
   one just talked about. Don't list again for a follow-up. Writing or replying goes to the daily agent.
@@ -293,11 +296,13 @@ class CoordinatorBrain:
             from app.agents.communication import CommunicationAgent
             from app.agents.daily import DailyAgent
             from app.agents.laptop import LaptopAgent
+            from app.agents.web import WebAgent
             from app.voice.container import get_container
 
             return [CommunicationAgent(get_container(), specialist, usage),
                     LaptopAgent(specialist, usage, owner=settings.owner_name),
-                    DailyAgent(specialist, usage, owner=settings.owner_name)]
+                    DailyAgent(specialist, usage, owner=settings.owner_name),
+                    WebAgent(specialist, usage, owner=settings.owner_name)]
 
         if settings.use_firestore:
             from app.db.firebase import get_firestore
