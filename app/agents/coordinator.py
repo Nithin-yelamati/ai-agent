@@ -16,6 +16,9 @@ remembers the confirmation id per call, so a plain "yes" on the next turn approv
 Inbox (laptop, GAIA plan #2): while a slow request finishes in the background, whatever the owner
 says next ("also open Spotify") goes into that request's Inbox. The Coordinator reads it before its
 next step and does it in the same job; anything that arrives after the last step gets one more round.
+
+Stop (laptop, GAIA plan #3): "Jarvis, stop" / "cancel" / "ruko" / "ఆపు" while a background request
+runs cancels that request (not just the speech): nothing more is done and nothing is announced.
 """
 
 from __future__ import annotations
@@ -172,11 +175,48 @@ ADDED = {  # said while a background request is running: it joins that request (
     "hi-IN": "ठीक है{address}, वह भी कर दूँगा।",
     "te-IN": "సరే{address}, అది కూడా చేస్తాను.",
 }
+STOPPED = {  # "stop" while a background request is running: it was cancelled
+    "en-IN": "Okay{address}, I've stopped that.",
+    "hi-IN": "ठीक है{address}, मैंने वह रोक दिया।",
+    "te-IN": "సరే{address}, అది ఆపేశాను.",
+}
 UNAVAILABLE = {
     "en-IN": "Sorry, I can't reach my AI service right now. Please try again.",
     "hi-IN": "माफ़ कीजिए, अभी मेरी AI सेवा से संपर्क नहीं हो पा रहा है। कृपया फिर से कोशिश करें।",
     "te-IN": "క్షమించండి, ఇప్పుడు నా AI సేవ అందుబాటులో లేదు. దయచేసి మళ్ళీ ప్రయత్నించండి.",
 }
+
+
+# "Stop" (GAIA plan #3): the whole utterance, once filler words are dropped. Only these cancel a
+# running request: "stop the music" or "cancel my meeting" are requests, not stops.
+_STOP_PHRASES = frozenset({
+    # English
+    "stop", "cancel", "abort", "enough", "never mind", "nevermind", "forget it", "leave it",
+    "stop stop", "cancel cancel", "don't", "dont", "don't do it", "dont do it",
+    # Hindi
+    "ruko", "ruk jao", "band karo", "rehne do", "chhodo", "chodo", "bas", "mat karo", "cancel karo",
+    "रुको", "रुक जाओ", "बंद करो", "रहने दो", "छोड़ो", "बस", "मत करो", "कैंसल करो",
+    # Telugu
+    "aapu", "apu", "aapey", "aapeyi", "aagu", "vaddu", "aapandi", "cancel cheyi", "cancel chey",
+    "ఆపు", "ఆపేయ్", "ఆపేయి", "ఆగు", "వద్దు", "ఆపండి", "క్యాన్సిల్ చెయ్", "క్యాన్సిల్ చేయి",
+})
+_STOP_FILLERS = frozenset({
+    "jarvis", "hey", "ok", "okay", "please", "sir", "now", "just", "it", "that", "this", "the",
+    "everything", "all", "task", "request", "job", "work", "search", "wait", "no",
+    "जी", "प्लीज़", "సార్", "ప్లీజ్",
+})
+_STOP_PUNCT = re.compile(r"[.,!?;:\"“”‘’()\[\]{}\-–—…।॥]")
+
+
+def is_stop(text: str) -> bool:
+    """True for a plain "stop" ("Jarvis, stop", "cancel that", "ruk jao", "ఆపు"), not "stop the music"."""
+    words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
+    if not words or len(words) > 6:
+        return False
+    if " ".join(words) in _STOP_PHRASES:  # "never mind", "forget it": fillers are part of the phrase
+        return True
+    kept = [w for w in words if w not in _STOP_FILLERS]
+    return bool(kept) and " ".join(kept) in _STOP_PHRASES
 
 
 class Inbox:
@@ -341,6 +381,7 @@ class CoordinatorBrain:
         self.announce: Callable[[str, str], object] | None = None
         self._background: set[asyncio.Task] = set()
         self._inboxes: dict[str, Inbox] = {}  # call_id -> Inbox of its running background request
+        self._jobs: dict[str, asyncio.Task] = {}  # call_id -> its running background request
         self._agents = agents
         self._coordinator: Coordinator | None = None
         self._phone_coordinator: Coordinator | None = None
@@ -478,6 +519,9 @@ class CoordinatorBrain:
         if ctx.direction != "local" or self.announce is None:
             yield await self._owner_reply(ctx, history, user_text)
             return
+        if is_stop(user_text) and self.stop_background(ctx.call_id):
+            yield _localized(STOPPED, ctx.language).format(address=self._address())
+            return
         inbox = self._inboxes.get(ctx.call_id)
         if inbox is not None and not inbox.closed:
             inbox.put(user_text)  # joins the request already running (GAIA plan #2)
@@ -505,6 +549,7 @@ class CoordinatorBrain:
                 return
             self._background.add(task)
             self._inboxes[ctx.call_id] = inbox
+            self._jobs[ctx.call_id] = task
             task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
             yield _localized(WORKING, ctx.language).format(address=self._address())
@@ -521,6 +566,8 @@ class CoordinatorBrain:
                          inbox: Inbox | None = None) -> None:
         if inbox is not None:
             self._close_inbox(call_id, inbox)  # normally already closed by _owner_reply
+        if self._jobs.get(call_id) is task:
+            del self._jobs[call_id]
         self._background.discard(task)
         if task.cancelled():
             return
@@ -539,6 +586,19 @@ class CoordinatorBrain:
 
     def background_tasks(self) -> int:
         return len(self._background)
+
+    def stop_background(self, call_id: str) -> bool:
+        """Cancel this conversation's running background request (GAIA plan #3). True if one was
+        running. Steps already done stay done; nothing more runs and nothing is announced."""
+        task = self._jobs.pop(call_id, None)
+        inbox = self._inboxes.get(call_id)
+        if inbox is not None:
+            self._close_inbox(call_id, inbox)  # anything said from now on is a new request
+        if task is None or task.done():
+            return False
+        task.cancel()
+        log.info("stopped the background request for %s", call_id)
+        return True
 
     async def summarize(self, ctx: CallContext, history: list[Turn]) -> CallResult:
         self._pending.pop(ctx.call_id, None)
