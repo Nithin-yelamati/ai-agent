@@ -23,6 +23,7 @@ WAKE_VERIFIER_THRESHOLD.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import time
 import wave
@@ -173,8 +174,13 @@ def train(model: str = "hey_jarvis", trainer=None, root: Path | None = None) -> 
 
         trainer = openwakeword.train_custom_verifier
     out = verifier_path()
+    # A full path with this OS's separators: openWakeWord names the model by splitting on
+    # os.sep, so "resources/models/hey_jarvis_v0.1.onnx" on Windows gave a KeyError.
+    base = base_model_path(model)
+    if os.path.exists(base):
+        base = os.path.normpath(os.path.abspath(base))
     trainer(positive_reference_clips=positives, negative_reference_clips=negatives,
-            output_path=str(out), model_name=base_model_path(model))
+            output_path=str(out), model_name=base, inference_framework="onnx")
     print(f"Trained on {len(positives)} 'Hey Jarvis' clips from {', '.join(speakers)} -> {out}")
     print("Restart Jarvis (tray -> Quit, then install_jarvis.bat) to use it.")
     return out
