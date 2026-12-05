@@ -603,3 +603,74 @@ def test_owner_is_addressed_as_sir():
     plain = ScriptedLLM(say("Hi."))
     collect(brain(plain).respond(local(), [], "hi"))
     assert 'call them "sir"' not in plain.requests[0]["system"]
+
+
+# ---- talker / doer: slow requests finish in the background (GAIA plan #1) -------------------------
+
+
+class SlowLLM(ScriptedLLM):
+    def __init__(self, delay, *responses):
+        super().__init__(*responses)
+        self.delay = delay
+
+    async def generate(self, **kw):
+        await asyncio.sleep(self.delay)
+        return await super().generate(**kw)
+
+
+def test_quick_requests_answer_as_before_even_with_an_announcer():
+    announced = []
+    b = brain(ScriptedLLM(say("It's 5 pm.")), owner_address="sir")
+    b.announce = lambda text, lang: announced.append(text)
+    assert collect(b.respond(local(), [], "what time is it")) == ["It's 5 pm."]
+    assert announced == []
+
+
+def test_slow_request_says_on_it_then_announces_the_result():
+    async def scenario():
+        announced = []
+        b = brain(SlowLLM(0.2, say("The cheapest train is the Telangana Express at 8 am.")), owner_address="sir")
+        b.quick_seconds = 0.05
+        b.announce = lambda text, lang: announced.append((text, lang))
+        out = [x async for x in b.respond(local(), [], "find the cheapest train to Delhi on Friday")]
+        assert out == ["On it, sir. I'll tell you when it's done."]
+        assert b.background_tasks() == 1 and announced == []
+        await asyncio.sleep(0.3)
+        assert announced == [("The cheapest train is the Telangana Express at 8 am.", "en-IN")]
+        assert b.background_tasks() == 0
+
+    asyncio.run(scenario())
+
+
+def test_background_reply_in_telugu_and_phone_calls_never_background():
+    async def scenario():
+        b = brain(SlowLLM(0.1, say("సరే"), say("ok")))
+        b.quick_seconds = 0.01
+        b.announce = lambda text, lang: None
+        out = [x async for x in b.respond(local(language="te-IN"), [], "ట్రైన్ వెతుకు")]
+        assert out == ["సరే, చేస్తున్నాను. అయ్యాక చెబుతాను."]
+        await asyncio.sleep(0.15)
+        phone = CallContext(call_id="in_1", direction="inbound", language="en-IN", from_number="+91",
+                            to_number="+1")
+        b.llm.delay = 0.05
+        assert [x async for x in b.respond(phone, [], "hi")] == ["ok"]  # waited, no "on it"
+
+    asyncio.run(scenario())
+
+
+def test_interrupted_before_handing_off_cancels_the_work():
+    async def scenario():
+        b = brain(SlowLLM(0.3, say("done")))
+        b.quick_seconds = 1.0
+        announced = []
+        b.announce = lambda text, lang: announced.append(text)
+        gen = b.respond(local(), [], "do something slow")
+        step = asyncio.ensure_future(gen.__anext__())
+        await asyncio.sleep(0.05)
+        step.cancel()  # the owner talked over it
+        await asyncio.gather(step, return_exceptions=True)
+        await gen.aclose()
+        await asyncio.sleep(0.4)
+        assert announced == [] and b.background_tasks() == 0
+
+    asyncio.run(scenario())
