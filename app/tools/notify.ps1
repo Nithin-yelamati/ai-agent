@@ -1,4 +1,5 @@
-# Shows one reminder or alarm as a Windows notification (Jai Surya, app/tools/reminders.py).
+# Shows one reminder or alarm as a Windows notification (Jai Surya, app/tools/reminders.py),
+# and sends it to the owner's phone through Telegram when that's set up (app/tools/telegram.py).
 # Windows Task Scheduler runs this at the set time, so it works even when the assistant is off.
 # The text comes from the reminders JSON file, never from the command line.
 param(
@@ -27,6 +28,24 @@ $xml = "<toast scenario='$scenario'><visual><binding template='ToastGeneric'><te
        "<action activationType='system' arguments='dismiss' content=''/></actions></toast>"
 
 if ($DryRun) { $xml; exit 0 }
+
+# Also to the owner's phone through their Telegram bot, if set up (python -m app.tools.telegram).
+# Best effort: no internet or no setup just means the laptop notification only.
+$tgFile = Join-Path (Split-Path -Parent $Store) 'telegram.json'
+if (Test-Path -LiteralPath $tgFile) {
+    try {
+        $tg = Get-Content -LiteralPath $tgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($tg.token -and $tg.chat_id) {
+            # Windows PowerShell 5.1 may still default to TLS 1.0, which Telegram refuses
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $label = if ($alarm) { 'Alarm' } else { 'Reminder' }
+            $msg = @{ chat_id = [string]$tg.chat_id; text = "$label`: " + [string]$item.text } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot$($tg.token)/sendMessage" `
+                -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($msg)) `
+                -TimeoutSec 15 | Out-Null
+        }
+    } catch {}
+}
 
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
