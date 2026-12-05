@@ -103,7 +103,8 @@ def test_detector_keys_the_verifier_by_the_loaded_model_name(fake_oww):
 def test_detector_falls_back_to_stock_model_if_the_verifier_fails(fake_oww):
     FakeModel.fail_with_verifier = True
     d = OpenWakeWordDetector("hey_jarvis", verifier="/x/broken.pkl")
-    assert not d.verified and d.process(b"\x00\x00" * 1280) is False
+    assert not d.verified and isinstance(d._model, FakeModel)  # stock model, no verifier kwargs
+    assert FakeModel.made == [{}]
 
 
 def test_model_key():
