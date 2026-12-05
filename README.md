@@ -82,7 +82,7 @@ calls you "sir", interrupting, Firebase). These are the additions:
 - [ ] 3. "Jarvis, stop" cancels the running task, not just the speech
 - [ ] 4. Faster, more accurate tool use: the model gets only `find_tool` + `run_tool` and looks up
       the one tool it needs (instead of every tool at once)
-- [ ] 5. Learns about you by itself: a step at the end of each conversation saves new
+- [x] 5. Learns about you by itself: a step at the end of each conversation saves new
       preferences to Firestore memory
 
 **Tools upgrades** (Tools – Jai Surya)

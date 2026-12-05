@@ -595,3 +595,22 @@ def test_announcement_during_silent_follow_up_is_spoken_at_once():
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_conversation_end_hands_its_turns_to_the_learner_once():
+    async def scenario():
+        seen = []
+        a, stt, *_ = make(beeps=False)
+        a.on_conversation_end = lambda turns: seen.append([t.text for t in turns])
+        await a.on_wake()
+        await say(stt, "I go to the gym at six")
+        await a.wait_idle()
+        await asyncio.sleep(0.3)  # follow-up window ends -> idle
+        assert a.state is State.IDLE
+        assert seen == [["I go to the gym at six", "Echo I go to the gym at six."]]
+        await a.on_wake()
+        await asyncio.sleep(0.3)  # woke but said nothing: nothing to learn
+        assert len(seen) == 1
+        await a.close()
+
+    asyncio.run(scenario())
