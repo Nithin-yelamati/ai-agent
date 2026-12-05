@@ -614,3 +614,33 @@ def test_conversation_end_hands_its_turns_to_the_learner_once():
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_barge_in_rules_from_a_real_log():
+    from app.desktop.assistant import is_barge_in
+
+    just_said = {"okay,", "okay", "sir", "i'll", "do", "that", "too"}
+    assert not is_barge_in("Okay, sir.", just_said)  # our previous reply, heard back
+    assert not is_barge_in("Babu.", set(), "te-IN")  # our Telugu voice heard as a stray word
+    assert not is_barge_in("Babu stuck.", set(), "te-IN")  # still too short while speaking Telugu
+    assert is_barge_in("stop", just_said)
+    assert is_barge_in("ఆగు", set(), "te-IN")
+    assert is_barge_in("no, open Gmail instead", just_said)
+    assert is_barge_in("what's the time now", set(), "te-IN")
+
+
+def test_echo_of_the_previous_reply_does_not_interrupt_the_next_one():
+    async def scenario():
+        a, stt, tts, out, *_ = make(brain=SlowBrain(), barge_in=True, beeps=False)
+        a._said.append((time.monotonic(), ["okay,", "sir,", "i'll", "do", "that", "too."]))
+        await a.on_wake()
+        session = stt.session
+        await say(stt, "story")
+        await asyncio.sleep(0.05)
+        assert a.state is State.RESPONDING
+        await session.on_event(Transcript("Okay, sir.", is_final=True, speech_final=True))
+        await session.on_event(Transcript("Babu.", is_final=True, speech_final=True))
+        assert a.state is State.RESPONDING  # neither cut the reply off
+        await a.close()
+
+    asyncio.run(scenario())
