@@ -45,6 +45,7 @@ from app.agents.base import (
     UsageTracker,
 )
 from app.agents.instant import instant_reply, single_request
+from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, search_tools
 from app.brain.memory import DEFAULT_USER, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
     FirestoreRoutineStore,
@@ -431,12 +432,24 @@ class CoordinatorBrain:
             self._built_agents = list(self._agents() if callable(self._agents) else self._agents)
         return self._built_agents
 
-    def _build(self, agents: list[Agent], tools: list[Tool]) -> Coordinator:
+    # Laptop coordinator: each Gemini call gets only the tools it can need (app/agents/tool_search.py).
+    tool_search = True
+
+    def _build(self, agents: list[Agent], tools: list[Tool], *, search: bool = False) -> Coordinator:
         registry = AgentRegistry()
         for agent in agents:
             registry.register(agent)
-        return Coordinator(owner=self.owner, registry=registry, llm=InboxLLM(self.llm, self.owner),
-                           usage=self.usage, extra_tools=tools, address=self.owner_address)
+        coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
+                                  usage=self.usage, extra_tools=tools, address=self.owner_address)
+        llm: LLM = self.llm
+        if search:
+            index = ToolIndex(coordinator.tools)
+            for tool in search_tools(index, coordinator._execute):
+                coordinator.tools[tool.name] = tool
+            coordinator.instructions += TOOL_SEARCH_RULE
+            llm = ToolSearchLLM(llm, index)
+        coordinator.llm = InboxLLM(llm, self.owner)  # the inbox note goes in first, then tools are chosen
+        return coordinator
 
     @property
     def coordinator(self) -> Coordinator:
@@ -445,7 +458,7 @@ class CoordinatorBrain:
             tools = memory_tools(self.memory, self.user_id) + routine_tools(
                 self.routines, self.user_id, run_now=self.scheduler.run_one)
             tools += fast_tools(self._all_agents())  # laptop only: the phone coordinator never gets these
-            self._coordinator = self._build(self._all_agents(), tools)
+            self._coordinator = self._build(self._all_agents(), tools, search=self.tool_search)
         return self._coordinator
 
     @property

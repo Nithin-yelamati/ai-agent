@@ -96,10 +96,9 @@ def test_answers_simple_question_itself_with_context():
     assert out == ["It's 6:30 PM."]
     req = llm.requests[0]
     assert "Hemanth" in req["system"]
-    assert {t["name"] for t in req["tools"]} == {
-        "ask_communication_agent", "confirm_action",
-        "save_contact", "find_contact", "delete_contact", "remember", "recall", "forget",
-        "create_routine", "list_routines", "delete_routine", "run_routine_now"}
+    assert {t["name"] for t in req["tools"]} == {  # routine tools are looked up when needed (tool_search.py)
+        "ask_communication_agent", "confirm_action", "find_tool", "run_tool",
+        "save_contact", "find_contact", "delete_contact", "remember", "recall", "forget"}
     ctx = context_of(llm)
     assert ctx["now"] == "Tuesday 01 December 2026, 06:30 PM"
     assert ctx["language"] == "English" and ctx["channel"] == "laptop"
@@ -491,9 +490,10 @@ def test_laptop_coordinator_calls_common_tools_itself_but_phone_does_not():
 
     collect(b.respond(local(), [], "x"))
     names = tool_names(llm, 0)
-    assert {"open_website", "play_youtube", "close_app", "set_reminder", "list_emails", "open_email"} <= names
-    assert "find_file" in names
-    assert not names & {"move_file", "fill_form", "send_email", "reply_email", "place_call"}  # via agents
+    assert {"open_website", "play_youtube", "close_app", "set_reminder", "list_emails"} <= names
+    # open_email / find_file are the laptop coordinator's own tools too, sent when the request needs them
+    assert {"open_email", "find_file"} <= set(b.coordinator.tools)
+    assert not set(b.coordinator.tools) & {"move_file", "fill_form", "send_email", "reply_email", "place_call"}
     assert {"ask_laptop_agent", "ask_daily_agent"} <= names
 
     collect(b.respond(inbound_owner(), [], "x"))
