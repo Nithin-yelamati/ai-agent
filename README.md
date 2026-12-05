@@ -75,7 +75,7 @@ We keep everything Jarvis already does (wake word, laptop control, calls, Telugu
 calls you "sir", interrupting, Firebase). These are the additions:
 
 **Brain upgrades** (Brain – Hemanth)
-- [ ] 1. Keeps talking while it works: a *talker* agent answers at once ("Yes sir") and hands the
+- [x] 1. Keeps talking while it works: a *talker* agent answers at once ("Yes sir") and hands the
       job to a *doer* agent that runs in the background (`asyncio` task, no Redis)
 - [ ] 2. Add work mid-task: "also open Spotify" goes into an inbox (`asyncio.Queue`) that the doer
       reads before its next step
@@ -90,7 +90,7 @@ calls you "sir", interrupting, Firebase). These are the additions:
 - [x] 7. Website automation: multi-step click-through on sites (web agent, `app/agents/web.py`; form filling already done)
 
 **Voice upgrades** (Voice – Nithin)
-- [ ] 8. Reminders to your phone for free through a Telegram bot (Twilio calls stay for later /
+- [x] 8. Reminders to your phone for free through a Telegram bot (Twilio calls stay for later /
       trial account)
 - [ ] 9. Custom wake word trained on our own voices and accents (Telugu + Indian English),
       trained on free Google Colab; replaces the stock `hey_jarvis` model via `WAKE_WORD=path.onnx`
