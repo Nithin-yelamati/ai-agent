@@ -98,7 +98,7 @@ def test_after_the_job_is_done_a_new_message_is_a_new_request():
         await asyncio.sleep(0.2)
         assert announced == ["Found it."] and b._inboxes == {}
         llm.delay = 0.0
-        assert await ask(b, "what time is it") == ["It's 5 pm."]  # answered, not "I'll do that too"
+        assert await ask(b, "what time is it in London") == ["It's 5 pm."]  # answered, not "I'll do that too"
 
     asyncio.run(scenario())
 
@@ -123,7 +123,7 @@ def test_each_conversation_has_its_own_inbox():
         b, _ = slow_brain(llm)
         await ask(b, "find the train", local(call_id="local_1"))
         await asyncio.sleep(0.08)
-        out = await ask(b, "what time is it", local(call_id="local_2"))
+        out = await ask(b, "what time is it in London", local(call_id="local_2"))
         assert out == ["On it, sir. I'll tell you when it's done."]  # its own request, not an addition
         await asyncio.sleep(0.5)
 

@@ -90,7 +90,7 @@ def test_after_stop_the_next_message_is_a_new_request():
         await asyncio.sleep(0.1)
         await ask(b, "stop")
         llm.delay = 0.0
-        assert await ask(b, "what time is it") == ["It's 5 pm."]  # answered now, not added to the stopped job
+        assert await ask(b, "what time is it in London") == ["It's 5 pm."]  # answered now, not added to the stopped job
 
     asyncio.run(scenario())
 

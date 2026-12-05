@@ -92,7 +92,7 @@ def context_of(llm: ScriptedLLM, request: int = -1) -> dict:
 
 def test_answers_simple_question_itself_with_context():
     llm = ScriptedLLM(say("It's 6:30 PM."))
-    out = collect(brain(llm).respond(local(), [], "What time is it?"))
+    out = collect(brain(llm).respond(local(), [], "What time is it in London?"))
     assert out == ["It's 6:30 PM."]
     req = llm.requests[0]
     assert "Hemanth" in req["system"]
@@ -102,7 +102,7 @@ def test_answers_simple_question_itself_with_context():
     ctx = context_of(llm)
     assert ctx["now"] == "Tuesday 01 December 2026, 06:30 PM"
     assert ctx["language"] == "English" and ctx["channel"] == "laptop"
-    assert last_user_content(llm).startswith("What time is it?")
+    assert last_user_content(llm).startswith("What time is it in London?")
 
 
 def test_history_starts_with_user_and_merges_roles():
@@ -457,7 +457,7 @@ def test_proper_question_and_plain_answers_are_left_alone():
                       say("It's 6 pm."))
     b = brain(llm)
     assert collect(b.respond(local(), [], "call amma")) == ["Should I call Amma?"]
-    assert collect(b.respond(local(call_id="other"), [], "time?")) == ["It's 6 pm."]
+    assert collect(b.respond(local(call_id="other"), [], "time in London?")) == ["It's 6 pm."]
 
 
 # ---- speed: common one-step tools called by the coordinator itself ------------------------
@@ -622,7 +622,7 @@ def test_quick_requests_answer_as_before_even_with_an_announcer():
     announced = []
     b = brain(ScriptedLLM(say("It's 5 pm.")), owner_address="sir")
     b.announce = lambda text, lang: announced.append(text)
-    assert collect(b.respond(local(), [], "what time is it")) == ["It's 5 pm."]
+    assert collect(b.respond(local(), [], "what time is it in London")) == ["It's 5 pm."]
     assert announced == []
 
 
@@ -674,3 +674,11 @@ def test_interrupted_before_handing_off_cancels_the_work():
         assert announced == [] and b.background_tasks() == 0
 
     asyncio.run(scenario())
+
+
+def test_time_question_is_answered_without_gemini():
+    llm = ScriptedLLM()  # no responses: any LLM call would fail
+    b = brain(llm, owner_address="sir")
+    assert collect(b.respond(local("te-IN"), [], "Time ఎంత?")) == [
+        f"ఇప్పుడు సమయం {NOW.strftime('%I:%M %p').lstrip('0')}, sir."]
+    assert llm.requests == []

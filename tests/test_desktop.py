@@ -644,3 +644,15 @@ def test_echo_of_the_previous_reply_does_not_interrupt_the_next_one():
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_echo_with_numbers_and_short_scraps_from_a_real_log():
+    from app.desktop.assistant import _spoken_words, is_barge_in, is_echo
+
+    said = _spoken_words("It is 4:47 PM, sir.") | _spoken_words("On it, sir. I'll tell you when it's done.")
+    for heard in ["It is four forty seven p", "On a", "It is 04:47PM."]:
+        assert is_echo(heard, said) and not is_barge_in(heard, said)
+    said = _spoken_words("Yes, sir, it is Saturday, 5 December 2026, 4:48 PM.")
+    assert is_echo("five december twenty twenty six", said)
+    for heard in ["open spotify", "stop", "what's the weather", "no, open youtube"]:
+        assert not is_echo(heard, said) and is_barge_in(heard, said)

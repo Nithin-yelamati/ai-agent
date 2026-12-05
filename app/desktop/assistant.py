@@ -110,8 +110,53 @@ def _words(text: str) -> list[str]:
     return _PUNCT.sub(" ", text.lower()).split()
 
 
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen " \
+        "sixteen seventeen eighteen nineteen".split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+_DIGITS_OR_LETTERS = re.compile(r"\d+|[^\d]+")
+
+
+def _number_words(n: int) -> list[str]:
+    """How a number may be spoken: 47 -> forty seven, 2026 -> two thousand twenty six / twenty twenty six."""
+    def below_100(k: int) -> list[str]:
+        if k < 20:
+            return [_ONES[k]]
+        return [_TENS[k // 10]] + ([_ONES[k % 10]] if k % 10 else [])
+
+    def below_1000(k: int) -> list[str]:
+        if k < 100:
+            return below_100(k)
+        return [_ONES[k // 100], "hundred"] + (below_100(k % 100) if k % 100 else [])
+
+    if n < 1000:
+        return below_1000(n)
+    if n < 10000:
+        words = [_ONES[n // 1000] if n // 1000 < 20 else str(n // 1000), "thousand"]
+        words += below_1000(n % 1000) if n % 1000 else []
+        if n % 100 and 1000 < n < 10000:  # 2026 -> twenty twenty six, 1995 -> nineteen ninety five
+            words += below_100(n // 100) + below_100(n % 100)
+        return words
+    return [str(n)]
+
+
+def _spoken_words(text: str) -> set[str]:
+    """Our sentence the way speech-to-text may write it back: numbers as words, "pm" as "p" "m"..."""
+    out: set[str] = set()
+    for word in _words(text):
+        out.add(word)
+        for part in _DIGITS_OR_LETTERS.findall(word):  # "4" "47", or "04:47pm" -> "04" "47" "pm"
+            out.add(part)
+            if part.isdigit():
+                out.update(_number_words(int(part)))
+            elif part in {"am", "pm", "a.m", "p.m"}:
+                out.update({part[0], "m"})
+    return out
+
+
 ECHO_TAIL_SECONDS = 2.0  # after a reply, ignore echoes of it for this long
 ECHO_SHARE = 0.6  # this share of heard words also in what we just said -> it's our own voice
+ADDRESS_WORDS = {"sir", "sar", "saar", "సార్", "सर", "ma'am", "maam", "madam", "mam"}  # how we address the owner
+SHORT_FRAGMENT = 2  # this few words, sharing one with what we just said -> our own voice
 ECHO_MEMORY_SECONDS = 10.0  # what we said this recently can still come back (queued audio, last reply)
 # One of these interrupts even alone; anything else needs a few words, so a stray echo like "Babu."
 # (our Telugu voice heard back as other words) doesn't cut the reply off.
@@ -121,6 +166,14 @@ BARGE_IN_WORDS = 2  # while speaking English
 BARGE_IN_WORDS_OTHER = 3  # while speaking Telugu/Hindi: its echo is transcribed less like the text
 
 
+def _said_as_number(word: str, speaking: set[str]) -> bool:
+    """ "04:47pm" heard while we said "four forty seven p m" (or the other way round)."""
+    if not any(c.isdigit() for c in word):
+        return False
+    parts = {p for p in _spoken_words(word) if p != word and not any(c.isdigit() for c in p)}
+    return bool(parts) and parts <= speaking
+
+
 def is_echo(heard: str, speaking: set[str]) -> bool:
     """True if `heard` is (mostly) the assistant's own reply coming back through the mic."""
     words = _words(heard)
@@ -128,7 +181,12 @@ def is_echo(heard: str, speaking: set[str]) -> bool:
         return True
     if not speaking:
         return False
-    same = sum(1 for w in words if w in speaking)
+    same = sum(1 for w in words if w in speaking or _said_as_number(w, speaking))
+    if speaking & ADDRESS_WORDS and any(w in ADDRESS_WORDS for w in words):
+        # "Sorry, sir" / "Ma'am, we have": our Telugu "సరే, sir" heard as English; the owner never says "sir"
+        return True
+    if len(words) <= SHORT_FRAGMENT and same:
+        return True  # "On a" while we said "On it, sir": a scrap of our own voice
     return same / len(words) >= ECHO_SHARE
 
 
@@ -480,7 +538,7 @@ class LocalAssistant:
 
     async def _say(self, sentence: str) -> None:
         self._status("assistant", sentence)
-        self._said.append((time.monotonic(), _words(sentence)))
+        self._said.append((time.monotonic(), sorted(_spoken_words(sentence))))
         async for pcm in self.tts.stream(sentence, self.lang.code):
             self.output.play(pcm)  # queued; we fetch the next sentence while this one plays
 
