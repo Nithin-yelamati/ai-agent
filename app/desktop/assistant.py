@@ -111,7 +111,14 @@ def _words(text: str) -> list[str]:
 
 
 ECHO_TAIL_SECONDS = 2.0  # after a reply, ignore echoes of it for this long
-ECHO_SHARE = 0.6  # this share of heard words also in our current reply -> it's our own voice
+ECHO_SHARE = 0.6  # this share of heard words also in what we just said -> it's our own voice
+ECHO_MEMORY_SECONDS = 10.0  # what we said this recently can still come back (queued audio, last reply)
+# One of these interrupts even alone; anything else needs a few words, so a stray echo like "Babu."
+# (our Telugu voice heard back as other words) doesn't cut the reply off.
+STOP_WORDS = {"stop", "wait", "jarvis", "no", "cancel", "enough", "ఆగు", "ఆపు", "ఆపండి", "ఆగండి", "వద్దు",
+              "रुको", "बस", "रुकिए"}
+BARGE_IN_WORDS = 2  # while speaking English
+BARGE_IN_WORDS_OTHER = 3  # while speaking Telugu/Hindi: its echo is transcribed less like the text
 
 
 def is_echo(heard: str, speaking: set[str]) -> bool:
@@ -123,6 +130,17 @@ def is_echo(heard: str, speaking: set[str]) -> bool:
         return False
     same = sum(1 for w in words if w in speaking)
     return same / len(words) >= ECHO_SHARE
+
+
+def is_barge_in(heard: str, recent: set[str], speaking_language: str = "en-IN") -> bool:
+    """The owner talking over us (not our own voice, not a stray word)?"""
+    if is_echo(heard, recent):
+        return False
+    words = _words(heard)
+    if any(w in STOP_WORDS for w in words):
+        return True
+    needed = BARGE_IN_WORDS if speaking_language.startswith("en") else BARGE_IN_WORDS_OTHER
+    return len(words) >= needed
 
 
 def is_goodbye(text: str) -> bool:
@@ -203,7 +221,7 @@ class LocalAssistant:
         self._pending_audio: deque[bytes] = deque(maxlen=MAX_BUFFERED_FRAMES)
         self._accept_audio_at = 0.0  # loop time; mic audio before this is dropped (beep / echo tail)
         self._words: list[str] = []
-        self._speaking: set[str] = set()  # words of the reply being spoken (echo check)
+        self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
         self._responding: asyncio.Task | None = None
@@ -350,8 +368,8 @@ class LocalAssistant:
         if isinstance(event, Transcript):
             text = event.text.strip()
             if text and self.state is State.RESPONDING and self.opts.barge_in:
-                if is_echo(text, self._speaking):
-                    return  # our own voice through the speakers, not the owner
+                if not is_barge_in(text, self._recent_words(), self.lang.code):
+                    return  # our own voice through the speakers (or a stray word), not the owner
                 log.info("barge-in: %r", text)
                 await self._interrupt()
                 self._words.clear()
@@ -359,7 +377,7 @@ class LocalAssistant:
             if self.state is not State.LISTENING:
                 return
             if text and self.opts.barge_in and time.monotonic() < self._echo_until \
-                    and not self._words and is_echo(text, self._speaking):
+                    and not self._words and is_echo(text, self._recent_words()):
                 return  # the end of our own reply, heard late
             if text:
                 self._restart_timer(self.opts.max_turn_seconds)  # they're talking: stop the no-speech timer
@@ -401,7 +419,6 @@ class LocalAssistant:
         self._record(Turn(role="user", text=text))
         self._ending = not self.opts.continuous and is_goodbye(text)
         self._set_state(State.RESPONDING)
-        self._speaking = set()
         self._responding = asyncio.create_task(self._reply(self.brain.respond(self.ctx, earlier, text)))
 
     async def _reply(self, chunks: AsyncIterator[BrainOutput]) -> None:
@@ -463,7 +480,7 @@ class LocalAssistant:
 
     async def _say(self, sentence: str) -> None:
         self._status("assistant", sentence)
-        self._speaking.update(_words(sentence))
+        self._said.append((time.monotonic(), _words(sentence)))
         async for pcm in self.tts.stream(sentence, self.lang.code):
             self.output.play(pcm)  # queued; we fetch the next sentence while this one plays
 
@@ -513,6 +530,13 @@ class LocalAssistant:
         if self.state is State.IDLE or (self.state is State.LISTENING and not self._words):
             asyncio.ensure_future(self._speak_announcements())
 
+    def _recent_words(self) -> set[str]:
+        """Words we said in the last ECHO_MEMORY_SECONDS: they may still come back through the mic."""
+        cutoff = time.monotonic() - ECHO_MEMORY_SECONDS
+        while self._said and self._said[0][0] < cutoff:
+            self._said.popleft()
+        return {w for _, words in self._said for w in words}
+
     async def _say_announcements(self, spoken: list[str]) -> None:
         while self._announcements:
             text, language = self._announcements.popleft()
@@ -543,7 +567,6 @@ class LocalAssistant:
             yield  # an empty reply: _reply speaks the queued announcements after it
 
         self._set_state(State.RESPONDING)
-        self._speaking = set()
         self._responding = asyncio.create_task(self._reply(nothing_more()))
 
     def _restart_timer(self, seconds: float) -> None:
