@@ -12,11 +12,16 @@ Who the brain is talking to decides what it may do:
 
 Confirmations: when a specialist wants to do something risky it returns a question. The brain
 remembers the confirmation id per call, so a plain "yes" on the next turn approves it.
+
+Inbox (laptop, GAIA plan #2): while a slow request finishes in the background, whatever the owner
+says next ("also open Spotify") goes into that request's Inbox. The Coordinator reads it before its
+next step and does it in the same job; anything that arrives after the last step gets one more round.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import datetime
 import json
 import logging
@@ -162,11 +167,62 @@ WORKING = {  # a laptop request that takes a while: say so at once, finish it in
     "hi-IN": "ठीक है{address}, कर रहा हूँ। हो जाने पर बताऊँगा।",
     "te-IN": "సరే{address}, చేస్తున్నాను. అయ్యాక చెబుతాను.",
 }
+ADDED = {  # said while a background request is running: it joins that request (Inbox)
+    "en-IN": "Okay{address}, I'll do that too.",
+    "hi-IN": "ठीक है{address}, वह भी कर दूँगा।",
+    "te-IN": "సరే{address}, అది కూడా చేస్తాను.",
+}
 UNAVAILABLE = {
     "en-IN": "Sorry, I can't reach my AI service right now. Please try again.",
     "hi-IN": "माफ़ कीजिए, अभी मेरी AI सेवा से संपर्क नहीं हो पा रहा है। कृपया फिर से कोशिश करें।",
     "te-IN": "క్షమించండి, ఇప్పుడు నా AI సేవ అందుబాటులో లేదు. దయచేసి మళ్ళీ ప్రయత్నించండి.",
 }
+
+
+class Inbox:
+    """What the owner adds while a background request is running (GAIA plan #2)."""
+
+    def __init__(self) -> None:
+        self._queue: asyncio.Queue[str] = asyncio.Queue()
+        self.received: list[str] = []  # everything added, kept for a confirmation's original_request
+        self.closed = False
+
+    def put(self, text: str) -> None:
+        self._queue.put_nowait(text)
+        self.received.append(text)
+
+    def take_all(self) -> list[str]:
+        items = []
+        while not self._queue.empty():
+            items.append(self._queue.get_nowait())
+        return items
+
+
+# The Inbox of the request running in this asyncio task (unset everywhere else: phone, routines).
+_INBOX: contextvars.ContextVar[Inbox | None] = contextvars.ContextVar("coordinator_inbox", default=None)
+
+
+def inbox_note(owner: str, items: list[str]) -> str:
+    said = " / ".join(f'"{t}"' for t in items)
+    return (f"While you were working, {owner} also said: {said}. Do that as well (or answer it), "
+            "then reply about everything in one or two short sentences.")
+
+
+class InboxLLM:
+    """The Coordinator's LLM: before every step, adds what's waiting in the running request's Inbox."""
+
+    def __init__(self, inner: LLM, owner: str) -> None:
+        self.inner, self.owner = inner, owner
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]):
+        inbox = _INBOX.get()
+        if inbox is not None and (items := inbox.take_all()):
+            # messages is the loop's own list, so the note stays for the rest of the request
+            messages.append(LLMMessage(role="user", content=inbox_note(self.owner, items)))
+        return await self.inner.generate(system=system, messages=messages, tools=tools)
 
 
 class Coordinator(ToolLoopAgent):
@@ -284,6 +340,7 @@ class CoordinatorBrain:
         # desktop app sets `announce` to speak their result when ready. None = always wait.
         self.announce: Callable[[str, str], object] | None = None
         self._background: set[asyncio.Task] = set()
+        self._inboxes: dict[str, Inbox] = {}  # call_id -> Inbox of its running background request
         self._agents = agents
         self._coordinator: Coordinator | None = None
         self._phone_coordinator: Coordinator | None = None
@@ -337,7 +394,7 @@ class CoordinatorBrain:
         registry = AgentRegistry()
         for agent in agents:
             registry.register(agent)
-        return Coordinator(owner=self.owner, registry=registry, llm=self.llm,
+        return Coordinator(owner=self.owner, registry=registry, llm=InboxLLM(self.llm, self.owner),
                            usage=self.usage, extra_tools=tools, address=self.owner_address)
 
     @property
@@ -421,15 +478,25 @@ class CoordinatorBrain:
         if ctx.direction != "local" or self.announce is None:
             yield await self._owner_reply(ctx, history, user_text)
             return
+        inbox = self._inboxes.get(ctx.call_id)
+        if inbox is not None and not inbox.closed:
+            inbox.put(user_text)  # joins the request already running (GAIA plan #2)
+            yield _localized(ADDED, ctx.language).format(address=self._address())
+            return
         async for out in self._reply_or_background(ctx, history, user_text):
             yield out
 
     quick_seconds = 2.5  # a reply slower than this is finished in the background
 
+    def _address(self) -> str:
+        return f", {self.owner_address}" if self.owner_address else ""
+
     async def _reply_or_background(self, ctx: CallContext, history: list[Turn], user_text: str):
         """Talker / doer: a quick answer is spoken as usual; a slow one gets "On it, sir" at once
-        while the work goes on, and its result is announced when it's done."""
-        task = asyncio.create_task(self._owner_reply(ctx, history, user_text))
+        while the work goes on, and its result is announced when it's done. While it runs, what
+        the owner says next goes into its Inbox."""
+        inbox = Inbox()
+        task = asyncio.create_task(self._owner_reply(ctx, history, user_text, inbox))
         handed_off = False
         try:
             done, _ = await asyncio.wait({task}, timeout=self.quick_seconds)
@@ -437,15 +504,23 @@ class CoordinatorBrain:
                 yield task.result()
                 return
             self._background.add(task)
-            task.add_done_callback(lambda t: self._background_done(t, ctx.language))
+            self._inboxes[ctx.call_id] = inbox
+            task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
-            address = f", {self.owner_address}" if self.owner_address else ""
-            yield _localized(WORKING, ctx.language).format(address=address)
+            yield _localized(WORKING, ctx.language).format(address=self._address())
         finally:
             if not handed_off and not task.done():
                 task.cancel()  # interrupted before we said "on it": drop it, like before
 
-    def _background_done(self, task: asyncio.Task, language: str) -> None:
+    def _close_inbox(self, call_id: str, inbox: Inbox) -> None:
+        inbox.closed = True
+        if self._inboxes.get(call_id) is inbox:
+            del self._inboxes[call_id]
+
+    def _background_done(self, task: asyncio.Task, language: str, call_id: str = "",
+                         inbox: Inbox | None = None) -> None:
+        if inbox is not None:
+            self._close_inbox(call_id, inbox)  # normally already closed by _owner_reply
         self._background.discard(task)
         if task.cancelled():
             return
@@ -477,7 +552,10 @@ class CoordinatorBrain:
 
     # ---- owner: the Coordinator ---------------------------------------------------
 
-    async def _owner_reply(self, ctx: CallContext, history: list[Turn], user_text: str) -> str:
+    async def _owner_reply(self, ctx: CallContext, history: list[Turn], user_text: str,
+                           inbox: Inbox | None = None) -> str:
+        if inbox is not None:
+            _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
         context: dict = {
             "language": LANGUAGE_NAMES.get(ctx.language, ctx.language),
             "now": self.clock().strftime("%A %d %B %Y, %I:%M %p"),
@@ -503,10 +581,15 @@ class CoordinatorBrain:
         # Fixed English sentences: only for a one-thing English request on the laptop.
         instant = on_laptop and (ctx.language or "en").startswith("en") and single_request(user_text)
         result = await coordinator.chat(messages, instant=instant)
+        if inbox is not None:
+            result = await self._finish_inbox(ctx.call_id, coordinator, messages, result, inbox)
         log.info("timing turn=%.2fs", time.monotonic() - started)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
-        self._update_pending(ctx.call_id, result, pending["original_request"] if continuing else user_text)
+        request = pending["original_request"] if continuing else user_text
+        if inbox is not None and inbox.received:
+            request += " Also: " + "; ".join(inbox.received)  # so a "yes" later finishes these too
+        self._update_pending(ctx.call_id, result, request)
         if result.error == "max_steps":
             return _localized(TOO_MANY_STEPS, ctx.language)
         if result.error and result.error.startswith("llm_error"):
@@ -531,6 +614,31 @@ class CoordinatorBrain:
             self._pending[call_id] = ({**asked[-1], "original_request": request}, time.monotonic())
         elif "confirm_action" in result.data:
             self._pending.pop(call_id, None)
+
+    max_inbox_rounds = 3  # extra rounds for things added after the request's last step
+
+    async def _finish_inbox(self, call_id: str, coordinator: Coordinator, messages: list[LLMMessage],
+                            result: AgentResult, inbox: Inbox) -> AgentResult:
+        """Do what reached the Inbox after the last step (one more round, same conversation), then
+        close it. There's no await between the last check and closing, so nothing slips through:
+        anything said later starts a new request."""
+        data = dict(result.data)
+        for _ in range(self.max_inbox_rounds):
+            if result.error or _confirmations(result):
+                break  # a question for the owner comes first; the added items wait in original_request
+            items = inbox.take_all()
+            if not items:
+                break
+            messages.append(LLMMessage(role="assistant", content=result.summary))
+            messages.append(LLMMessage(role="user", content=inbox_note(self.owner, items)))
+            more = await coordinator.chat(messages)
+            data.update(more.data)
+            if more.error:
+                log.warning("inbox round failed: %s", more.error)
+                break  # keep the reply we already have
+            result = more  # it covers everything (inbox_note asks for that)
+        self._close_inbox(call_id, inbox)
+        return replace(result, data=data)
 
     # ---- someone else: outbound task call (no tools) ---------------------------------
 
