@@ -330,6 +330,7 @@ class AgentRegistry:
             parameters=params(["confirmation_id", "approved"],
                               confirmation_id={"type": "string"}, approved={"type": "boolean"}),
             handler=self._confirm,
+            timeout=120.0,  # after a yes, the agent carries on (a web task can take a while)
         ))
         return tools
 
@@ -345,7 +346,7 @@ class AgentRegistry:
             description=f"{agent.description} Give a complete, self-contained instruction.",
             parameters=params(["instruction"], instruction={"type": "string"}),
             handler=handler,
-            timeout=90.0,
+            timeout=getattr(agent, "ask_timeout", 90.0),
         )
 
     async def _confirm(self, confirmation_id: str, approved: bool) -> dict:
