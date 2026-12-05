@@ -291,10 +291,13 @@ async def _text_loop(assistant: LocalAssistant) -> None:
 
 def load_wake_detector(settings: Settings):
     """Loads (and on the very first run downloads) the offline wake-word model."""
+    from app.desktop.voice_training import resolve_verifier
     from app.desktop.wakeword import OpenWakeWordDetector
 
     print("Loading wake word model...")
-    return OpenWakeWordDetector(settings.wake_word, settings.wake_threshold)
+    return OpenWakeWordDetector(settings.wake_word, settings.wake_threshold,
+                                verifier=resolve_verifier(settings.wake_verifier),
+                                verifier_threshold=settings.wake_verifier_threshold)
 
 
 async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, settings: Settings, controls=None,
