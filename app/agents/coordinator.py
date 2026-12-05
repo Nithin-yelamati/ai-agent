@@ -16,6 +16,7 @@ remembers the confirmation id per call, so a plain "yes" on the next turn approv
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import json
 import logging
@@ -156,6 +157,11 @@ TOO_MANY_STEPS = {
     "hi-IN": "यह एक बार में बहुत ज़्यादा था। कृपया बाकी अलग से पूछिए।",
     "te-IN": "ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి.",
 }
+WORKING = {  # a laptop request that takes a while: say so at once, finish it in the background
+    "en-IN": "On it{address}. I'll tell you when it's done.",
+    "hi-IN": "ठीक है{address}, कर रहा हूँ। हो जाने पर बताऊँगा।",
+    "te-IN": "సరే{address}, చేస్తున్నాను. అయ్యాక చెబుతాను.",
+}
 UNAVAILABLE = {
     "en-IN": "Sorry, I can't reach my AI service right now. Please try again.",
     "hi-IN": "माफ़ कीजिए, अभी मेरी AI सेवा से संपर्क नहीं हो पा रहा है। कृपया फिर से कोशिश करें।",
@@ -274,6 +280,10 @@ class CoordinatorBrain:
         self.user_id = user_id
         self.usage = usage or UsageTracker()
         self.clock = clock
+        # Laptop: requests not done within quick_seconds finish in the background (GAIA plan #1); the
+        # desktop app sets `announce` to speak their result when ready. None = always wait.
+        self.announce: Callable[[str, str], object] | None = None
+        self._background: set[asyncio.Task] = set()
         self._agents = agents
         self._coordinator: Coordinator | None = None
         self._phone_coordinator: Coordinator | None = None
@@ -408,7 +418,52 @@ class CoordinatorBrain:
             yield get_language(ctx.language).thanks_bye.format(owner=self.owner)
             yield HANGUP
             return
-        yield await self._owner_reply(ctx, history, user_text)
+        if ctx.direction != "local" or self.announce is None:
+            yield await self._owner_reply(ctx, history, user_text)
+            return
+        async for out in self._reply_or_background(ctx, history, user_text):
+            yield out
+
+    quick_seconds = 2.5  # a reply slower than this is finished in the background
+
+    async def _reply_or_background(self, ctx: CallContext, history: list[Turn], user_text: str):
+        """Talker / doer: a quick answer is spoken as usual; a slow one gets "On it, sir" at once
+        while the work goes on, and its result is announced when it's done."""
+        task = asyncio.create_task(self._owner_reply(ctx, history, user_text))
+        handed_off = False
+        try:
+            done, _ = await asyncio.wait({task}, timeout=self.quick_seconds)
+            if task in done:
+                yield task.result()
+                return
+            self._background.add(task)
+            task.add_done_callback(lambda t: self._background_done(t, ctx.language))
+            handed_off = True
+            address = f", {self.owner_address}" if self.owner_address else ""
+            yield _localized(WORKING, ctx.language).format(address=address)
+        finally:
+            if not handed_off and not task.done():
+                task.cancel()  # interrupted before we said "on it": drop it, like before
+
+    def _background_done(self, task: asyncio.Task, language: str) -> None:
+        self._background.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            log.error("background request failed", exc_info=exc)
+            text = _localized(UNAVAILABLE, language)
+        else:
+            text = task.result()
+        try:
+            out = self.announce(text, language) if self.announce else None
+            if asyncio.iscoroutine(out):
+                asyncio.ensure_future(out)
+        except Exception:
+            log.exception("couldn't announce a background result")
+
+    def background_tasks(self) -> int:
+        return len(self._background)
 
     async def summarize(self, ctx: CallContext, history: list[Turn]) -> CallResult:
         self._pending.pop(ctx.call_id, None)
