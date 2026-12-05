@@ -37,6 +37,7 @@ class Settings:
     voice_mode: str = "realtime"  # realtime | simple
     default_language: str = "en-IN"
     owner_name: str = "Nithin"
+    learn_from_conversations: bool = True  # save lasting facts about the owner after each chat
     owner_address: str = "sir"  # how the assistant addresses the owner ("sir"); empty = by name
     owner_phone_number: str = ""
     forward_calls: bool = True  # ring the owner first when available, then take a message
@@ -104,6 +105,7 @@ class Settings:
             default_language=e("DEFAULT_LANGUAGE", cls.default_language),
             owner_name=e("OWNER_NAME", cls.owner_name),
             owner_address=e("OWNER_ADDRESS", cls.owner_address).strip(),
+            learn_from_conversations=_bool("LEARN_FROM_CONVERSATIONS", True),
             owner_phone_number=e("OWNER_PHONE_NUMBER", ""),
             forward_calls=_bool("FORWARD_CALLS", True),
             forward_timeout_seconds=int(e("FORWARD_TIMEOUT_SECONDS", "20")),
