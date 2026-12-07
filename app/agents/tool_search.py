@@ -161,12 +161,8 @@ class ToolSearchLLM:
 
 
 TOOL_SEARCH_RULE = """
-
-Tools:
-- You see your most-used tools. More exist (notes, to-dos, calendar, files, screen, Wi-Fi,
-  Bluetooth, brightness, mute, lock, screenshot, news, briefing, routines, your phone...): if none
-  of the tools you see fits, call find_tool with a short English description of what's needed
-  ("turn on bluetooth", "add a to-do"), then call the tool it finds."""
+- To do something, call its tool now, in this reply. Saying "opening it" without calling the tool
+  does nothing. If no tool you have fits, call find_tool (in English, e.g. "turn on bluetooth")."""
 
 
 def search_tools(index: ToolIndex, execute: Callable[[ToolCall], Any]) -> list[Tool]:
