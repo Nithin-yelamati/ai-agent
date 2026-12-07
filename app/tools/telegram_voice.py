@@ -1,0 +1,253 @@
+"""Telegram voice notes: speak to Jarvis from the phone, get a spoken answer back (Nithin, issue #44).
+
+The owner holds the mic button in the bot chat and says something (Telugu, Hindi or English). Then:
+
+    voice note (OGG/Opus) -> Deepgram (same model and language as the laptop) -> text
+    text -> handle_text(text, language)  (the Telegram bot's brain call, Surya's part of #44)
+    reply -> ElevenLabs (Jarvis's voice, the model for that language) -> MP3
+    -> sent back as a voice note, with the reply as its caption
+
+Plain time/date questions are answered from the clock (app/agents/clock_answers.py) inside
+handle_text, like on the laptop. Only the owner's chat is answered: anything else is ignored.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from app.tools import telegram
+from app.voice.languages import detect_language
+
+log = logging.getLogger(__name__)
+
+HandleText = Callable[[str, str], Awaitable[str]]  # (text, language) -> reply
+
+LANGUAGES = ["en-IN", "te-IN", "hi-IN"]
+DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
+FILE_URL = "https://api.telegram.org/file/bot{token}/{path}"
+VOICE_FORMAT = "mp3_44100_64"  # Telegram plays MP3 voice notes; small enough to send fast
+MAX_CAPTION = 1000  # Telegram's caption limit is 1024
+MAX_VOICE_BYTES = 20 * 1024 * 1024  # bots can't download bigger files
+
+DIDNT_HEAR = {
+    "en-IN": "Sorry, I couldn't hear anything in that voice note.",
+    "te-IN": "క్షమించండి, ఆ వాయిస్ నోట్‌లో ఏమీ వినిపించలేదు.",
+    "hi-IN": "माफ़ कीजिए, उस वॉइस नोट में कुछ सुनाई नहीं दिया।",
+}
+SOMETHING_WRONG = {
+    "en-IN": "Sorry, something went wrong. Please try again.",
+    "te-IN": "క్షమించండి, ఏదో తప్పు జరిగింది. దయచేసి మళ్ళీ ప్రయత్నించండి.",
+    "hi-IN": "माफ़ कीजिए, कुछ गड़बड़ हो गई। कृपया फिर से कोशिश करें।",
+}
+
+
+@dataclass
+class VoiceReply:
+    heard: str
+    language: str
+    text: str
+    audio: bytes = b""  # MP3; empty if the voice couldn't be made (the text is still sent)
+
+
+def _client():
+    import httpx
+
+    return httpx.AsyncClient(timeout=60)
+
+
+# ---- speech to text / text to speech ---------------------------------------------------------
+
+def listen_params(language: str = "multi", model: str = "nova-3") -> dict:
+    return {"model": model, "language": language, "smart_format": "true", "punctuate": "true"}
+
+
+def transcript_of(body: dict) -> str:
+    """The text from a Deepgram pre-recorded reply ("" if nothing was heard)."""
+    try:
+        return (body["results"]["channels"][0]["alternatives"][0].get("transcript") or "").strip()
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+async def transcribe(audio: bytes, api_key: str, *, language: str = "multi", model: str = "nova-3",
+                     mime: str = "audio/ogg", client=None) -> str:
+    """A whole voice note to text, with Deepgram's pre-recorded API (one request)."""
+    own = client is None
+    client = client or _client()
+    try:
+        resp = await client.post(DEEPGRAM_URL, params=listen_params(language, model), content=audio,
+                                 headers={"Authorization": f"Token {api_key}", "Content-Type": mime})
+        resp.raise_for_status()
+        return transcript_of(resp.json())
+    finally:
+        if own:
+            await client.aclose()
+
+
+async def speak(text: str, language: str, tts) -> bytes:
+    """The reply in Jarvis's voice (tts: an ElevenLabsTTS made with output_format=VOICE_FORMAT)."""
+    chunks = [chunk async for chunk in tts.stream(text, language)]
+    return b"".join(chunks)
+
+
+# ---- one voice note --------------------------------------------------------------------------
+
+async def handle_voice(audio: bytes, handle_text: HandleText, *, transcribe_fn, tts=None,
+                       languages: list[str] | None = None) -> VoiceReply:
+    """Voice note in, VoiceReply out. transcribe_fn(audio) -> text; tts=None means text only."""
+    heard = (await transcribe_fn(audio)).strip()
+    language = detect_language(heard, languages or LANGUAGES) if heard else "en-IN"
+    if not heard:
+        return VoiceReply(heard="", language=language, text=DIDNT_HEAR["en-IN"])
+    log.info("telegram voice: %r (%s)", heard, language)
+    try:
+        reply = (await handle_text(heard, language)).strip()
+    except Exception:
+        log.exception("telegram voice: the brain failed")
+        reply = SOMETHING_WRONG.get(language, SOMETHING_WRONG["en-IN"])
+    audio_out = b""
+    if tts is not None and reply:
+        try:
+            audio_out = await speak(reply, language, tts)
+        except Exception as exc:  # ElevenLabs down or out of credit: the text still goes
+            log.warning("telegram voice: couldn't make the voice reply: %s", exc)
+    return VoiceReply(heard=heard, language=language, text=reply, audio=audio_out)
+
+
+# ---- Telegram plumbing ----------------------------------------------------------------------
+
+def owner_voice(message: dict, owner_chat: str) -> dict | None:
+    """The voice/audio file of a message from the owner's chat, or None (not a voice note, or not the owner)."""
+    chat = str(((message or {}).get("chat") or {}).get("id") or "")
+    if not owner_chat or chat != str(owner_chat):
+        if chat:
+            log.warning("telegram voice: ignored a message from chat %s (not the owner)", chat)
+        return None
+    voice = message.get("voice") or message.get("audio")
+    if not voice or not voice.get("file_id"):
+        return None
+    if (voice.get("file_size") or 0) > MAX_VOICE_BYTES:
+        return None
+    return voice
+
+
+async def download(file_id: str, tok: str, client) -> bytes:
+    info = await client.post(telegram.API.format(token=tok, method="getFile"), json={"file_id": file_id})
+    path = ((info.json() or {}).get("result") or {}).get("file_path")
+    if not path:
+        raise RuntimeError("Telegram didn't give the voice note's file")
+    resp = await client.get(FILE_URL.format(token=tok, path=path))
+    resp.raise_for_status()
+    return resp.content
+
+
+async def send_reply(reply: VoiceReply, chat: str, tok: str, client) -> None:
+    """The voice note with the text as its caption; a long text (or no voice) goes as a message."""
+    caption = reply.text if len(reply.text) <= MAX_CAPTION else ""
+    if reply.audio:
+        resp = await client.post(
+            telegram.API.format(token=tok, method="sendVoice"),
+            data={"chat_id": chat, **({"caption": caption} if caption else {})},
+            files={"voice": ("jarvis.mp3", reply.audio, "audio/mpeg")},
+        )
+        resp.raise_for_status()
+        if caption:
+            return
+    await client.post(telegram.API.format(token=tok, method="sendMessage"),
+                      json={"chat_id": chat, "text": reply.text[:telegram.MAX_TEXT]})
+
+
+async def answer_voice_message(message: dict, handle_text: HandleText, *, settings, tts=None,
+                               client=None) -> VoiceReply | None:
+    """Everything for one incoming Telegram message: None if it isn't the owner's voice note.
+
+    The Telegram bot (issue #44, part 1) calls this for each update that has a voice note.
+    """
+    tok, owner = telegram.token(), telegram.chat_id()
+    voice = owner_voice(message, owner)
+    if voice is None or not tok:
+        return None
+    own = client is None
+    client = client or _client()
+    try:
+        audio = await download(voice["file_id"], tok, client)
+
+        async def hear(data: bytes) -> str:
+            return await transcribe(data, settings.deepgram_api_key, client=client,
+                                    language=settings.local_stt_language or "multi",
+                                    model=settings.local_stt_model or "nova-3",
+                                    mime=voice.get("mime_type") or "audio/ogg")
+
+        reply = await handle_voice(audio, handle_text, transcribe_fn=hear, tts=tts)
+        await send_reply(reply, owner, tok, client)
+        return reply
+    finally:
+        if own:
+            await client.aclose()
+
+
+def make_tts(settings):
+    """Jarvis's ElevenLabs voice as MP3 for voice notes (None if ElevenLabs isn't set up)."""
+    if not (settings.elevenlabs_api_key and settings.elevenlabs_voice_id):
+        return None
+    from app.voice.tts import ElevenLabsTTS, tts_models_by_language
+
+    return ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id, settings.elevenlabs_model,
+                         output_format=VOICE_FORMAT, models_by_language=tts_models_by_language(settings))
+
+
+# ---- try it now: python -m app.tools.telegram_voice ---------------------------------------
+# Until the Telegram bot (issue #44, part 1) runs inside Jarvis, this answers voice notes on its
+# own. Stop Jarvis's tray app first if it polls Telegram too (two pollers steal each other's messages).
+
+def brain_handle_text(brain) -> HandleText:
+    """handle_text on top of a Brain: the owner's own chat, like the laptop (stand-in for part 1)."""
+    from app.contracts import HANGUP, CallContext, Turn
+
+    history: list = []
+
+    async def handle_text(text: str, language: str) -> str:
+        ctx = CallContext(call_id="telegram", direction="local", language=language,
+                          from_number="telegram", to_number="telegram")
+        parts = [str(out) async for out in brain.respond(ctx, list(history), text) if out is not HANGUP]
+        reply = " ".join(p.strip() for p in parts if p.strip())
+        history.extend([Turn(role="user", text=text), Turn(role="assistant", text=reply)])
+        del history[:-12]  # the last few exchanges are enough context
+        return reply
+
+    return handle_text
+
+
+async def run(settings, brain, *, polls: int | None = None) -> None:  # pragma: no cover - network loop
+    tok = telegram.token()
+    if not tok or not telegram.chat_id():
+        print(telegram.NOT_SET_UP["error"])
+        return
+    handle_text, tts, offset = brain_handle_text(brain), make_tts(settings), 0
+    print("Send Jarvis a voice note in Telegram (Ctrl+C to stop).")
+    while polls is None or polls > 0:
+        polls = None if polls is None else polls - 1
+        try:
+            updates = await telegram._call("getUpdates", tok, offset=offset, timeout=30,
+                                           allowed_updates=["message"])
+        except Exception as exc:
+            log.warning("telegram poll failed: %s", exc)
+            await asyncio.sleep(5)
+            continue
+        for update in updates.get("result") or []:
+            offset = max(offset, update["update_id"] + 1)
+            reply = await answer_voice_message(update.get("message") or {}, handle_text, settings=settings, tts=tts)
+            if reply is not None:
+                print(f"You: {reply.heard}\nJarvis: {reply.text}")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    from app.agents.coordinator import CoordinatorBrain
+    from app.config import get_settings
+
+    logging.basicConfig(level=logging.INFO)
+    settings = get_settings()
+    asyncio.run(run(settings, CoordinatorBrain.from_settings(settings)))

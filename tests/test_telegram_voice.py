@@ -1,0 +1,167 @@
+"""Telegram voice notes (issue #44, part 2): voice note in, spoken answer out, owner only."""
+
+import asyncio
+import types
+
+import pytest
+
+from app.tools import telegram
+from app.tools import telegram_voice as tv
+
+
+@pytest.fixture(autouse=True)
+def configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(telegram, "token", lambda: "TOKEN")
+    monkeypatch.setattr(telegram, "chat_id", lambda: "111")
+
+
+class FakeTTS:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    async def stream(self, text, language):
+        self.calls.append((text, language))
+        if self.fail:
+            raise RuntimeError("quota")
+        yield b"ID3"
+        yield b"mp3"
+
+
+class Resp:
+    def __init__(self, body=None, content=b"", status=200):
+        self._body, self.content, self.status_code = body or {}, content, status
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class FakeHTTP:
+    """Telegram getFile / file download / sendVoice / sendMessage and Deepgram, recorded."""
+
+    def __init__(self, transcript="Time ఎంత?"):
+        self.transcript, self.posts, self.gets = transcript, [], []
+
+    async def post(self, url, **kw):
+        self.posts.append((url, kw))
+        if url.endswith("/getFile"):
+            return Resp({"ok": True, "result": {"file_path": "voice/file_7.oga"}})
+        if url.startswith(tv.DEEPGRAM_URL):
+            alt = {"transcript": self.transcript}
+            return Resp({"results": {"channels": [{"alternatives": [alt]}]}})
+        return Resp({"ok": True})
+
+    async def get(self, url, **kw):
+        self.gets.append(url)
+        return Resp(content=b"OggS-voice")
+
+    def sent(self, method):
+        return [kw for url, kw in self.posts if url.endswith("/" + method)]
+
+
+def voice_message(chat="111", **voice):
+    return {"chat": {"id": int(chat), "type": "private"},
+            "voice": {"file_id": "F1", "mime_type": "audio/ogg", "file_size": 9000, **voice}}
+
+
+SETTINGS = types.SimpleNamespace(deepgram_api_key="DG", local_stt_language="", local_stt_model="")
+
+
+def replies(log):
+    async def handle_text(text, language):
+        log.append((text, language))
+        return "ఇప్పుడు సమయం 4:47 PM, sir." if language == "te-IN" else "It's 4:47 PM, sir."
+    return handle_text
+
+
+def test_telugu_voice_note_gets_a_telugu_voice_answer():
+    http, asked, tts = FakeHTTP("Time ఎంత?"), [], FakeTTS()
+    reply = asyncio.run(tv.answer_voice_message(voice_message(), replies(asked), settings=SETTINGS, tts=tts,
+                                                client=http))
+    assert asked == [("Time ఎంత?", "te-IN")]
+    assert reply.text == "ఇప్పుడు సమయం 4:47 PM, sir." and reply.audio == b"ID3mp3"
+    assert tts.calls == [("ఇప్పుడు సమయం 4:47 PM, sir.", "te-IN")]
+    assert http.gets == ["https://api.telegram.org/file/botTOKEN/voice/file_7.oga"]
+    deepgram = [kw for url, kw in http.posts if url == tv.DEEPGRAM_URL][0]
+    assert deepgram["content"] == b"OggS-voice" and deepgram["params"]["language"] == "multi"
+    assert deepgram["headers"]["Authorization"] == "Token DG"
+    (voice,) = http.sent("sendVoice")
+    assert voice["data"] == {"chat_id": "111", "caption": "ఇప్పుడు సమయం 4:47 PM, sir."}
+    assert voice["files"]["voice"][1] == b"ID3mp3"
+    assert http.sent("sendMessage") == []  # the caption already has the text
+
+
+def test_only_the_owner_is_answered():
+    http, asked = FakeHTTP(), []
+    out = asyncio.run(tv.answer_voice_message(voice_message(chat="999"), replies(asked), settings=SETTINGS,
+                                              tts=FakeTTS(), client=http))
+    assert out is None and asked == [] and http.posts == []
+
+
+def test_not_a_voice_note_or_too_big_is_left_alone():
+    assert tv.owner_voice({"chat": {"id": 111}, "text": "hi"}, "111") is None
+    assert tv.owner_voice(voice_message(file_size=tv.MAX_VOICE_BYTES + 1), "111") is None
+    assert tv.owner_voice(voice_message(), "") is None  # Telegram not set up
+
+
+def test_no_voice_if_elevenlabs_fails_the_text_still_goes():
+    http = FakeHTTP("what's the time")
+    reply = asyncio.run(tv.answer_voice_message(voice_message(), replies([]), settings=SETTINGS,
+                                                tts=FakeTTS(fail=True), client=http))
+    assert reply.audio == b"" and http.sent("sendVoice") == []
+    assert http.sent("sendMessage") == [{"json": {"chat_id": "111", "text": "It's 4:47 PM, sir."}}]
+
+
+def test_silent_voice_note_and_brain_failure():
+    async def hear_nothing(audio):
+        return "  "
+
+    async def broken(text, language):
+        raise RuntimeError("gemini down")
+
+    empty = asyncio.run(tv.handle_voice(b"x", replies([]), transcribe_fn=hear_nothing))
+    assert empty.text == tv.DIDNT_HEAR["en-IN"]
+
+    async def hear_telugu(audio):
+        return "యూట్యూబ్ ఓపెన్ చెయ్యి"
+
+    failed = asyncio.run(tv.handle_voice(b"x", broken, transcribe_fn=hear_telugu))
+    assert failed.language == "te-IN" and failed.text == tv.SOMETHING_WRONG["te-IN"]
+
+
+def test_long_reply_goes_as_a_message_next_to_the_voice():
+    async def long_reply(text, language):
+        return "word " * 400
+
+    http = FakeHTTP("summarise my emails")
+    asyncio.run(tv.answer_voice_message(voice_message(), long_reply, settings=SETTINGS, tts=FakeTTS(), client=http))
+    (voice,) = http.sent("sendVoice")
+    assert "caption" not in voice["data"]
+    assert len(http.sent("sendMessage")) == 1
+
+
+def test_transcript_parsing():
+    assert tv.transcript_of({}) == ""
+    assert tv.transcript_of({"results": {"channels": [{"alternatives": [{"transcript": " hi "}]}]}}) == "hi"
+
+
+def test_stand_in_handle_text_uses_the_brain_with_history():
+    from app.contracts import HANGUP
+
+    seen = []
+
+    class Brain:
+        async def respond(self, ctx, history, text):
+            seen.append((ctx.direction, ctx.language, [t.text for t in history], text))
+            yield "Opening "
+            yield "YouTube."
+            yield HANGUP
+
+    handle = tv.brain_handle_text(Brain())
+    assert asyncio.run(handle("open youtube", "en-IN")) == "Opening YouTube."
+    asyncio.run(handle("యూట్యూబ్ మూసేయ్", "te-IN"))
+    assert seen[1] == ("local", "te-IN", ["open youtube", "Opening YouTube."], "యూట్యూబ్ మూసేయ్")
