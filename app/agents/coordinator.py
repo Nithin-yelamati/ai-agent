@@ -548,7 +548,10 @@ class CoordinatorBrain:
         async for out in self._reply_or_background(ctx, history, user_text):
             yield out
 
-    quick_seconds = 2.5  # a reply slower than this is finished in the background
+    # A reply is waited for (no "On it, sir") unless it takes longer than this: then "On it" is said and the
+    # job finishes in the background. Long enough for any normal answer, even a slow Gemini one; only
+    # long jobs (the web agent going through a site) get "On it".
+    quick_seconds = 20.0
 
     def _address(self) -> str:
         return f", {self.owner_address}" if self.owner_address else ""
