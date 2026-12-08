@@ -95,6 +95,9 @@ class CommunicationAgent(ToolLoopAgent):
 
     async def place_call(self, to: str, task: str, language: str | None = None,
                          report_via: str = "") -> dict:
+        not_ready = calls_not_ready(self.c.settings)
+        if not_ready:
+            return {"error": not_ready}
         report_via = report_via or default_report_via()
         rec = await self.c.outbound.place_call(
             OutboundRequest(to=to, task=task, language=language, report_via=report_via)
@@ -132,3 +135,14 @@ def default_report_via() -> str:
     from app.tools import telegram
 
     return "telegram" if telegram.token() and telegram.chat_id() else "sms"
+
+
+def calls_not_ready(settings) -> str:
+    """Why Jarvis can't phone anyone yet ("" if it can): said to the owner instead of a Twilio 400."""
+    if not (settings.twilio_account_sid and settings.twilio_auth_token and settings.twilio_phone_number):
+        return ("Phone calls aren't set up yet: Jarvis still needs its Twilio phone number "
+                "(TWILIO_PHONE_NUMBER in .env).")
+    if not settings.public_base_url.startswith("https://"):
+        return ("Phone calls only work from the Jarvis app on the laptop (it opens the call tunnel). "
+                "Start Jarvis, or set PUBLIC_BASE_URL to the server's https address.")
+    return ""
