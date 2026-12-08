@@ -230,3 +230,22 @@ def test_elevenlabs_reason_reads_its_error():
 def test_edge_voices_are_male_jarvis_voices():
     assert tv.EdgeVoice.VOICES["te-IN"] == "te-IN-MohanNeural"
     assert set(tv.EdgeVoice.VOICES) == {"te-IN", "en-IN", "hi-IN"}
+
+
+def test_free_voice_tries_the_second_voice(monkeypatch):
+    import sys
+
+    used = []
+
+    class Communicate:
+        def __init__(self, text, voice):
+            self.voice = voice
+            used.append(voice)
+
+        async def stream(self):
+            if self.voice == "te-IN-ShrutiNeural":
+                yield {"type": "audio", "data": b"shruti"}
+
+    monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=Communicate))
+    assert collect(tv.EdgeVoice()) == b"shruti"
+    assert used == ["te-IN-MohanNeural", "te-IN-ShrutiNeural"]

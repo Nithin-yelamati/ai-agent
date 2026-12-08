@@ -241,3 +241,13 @@ def test_call_language_wins_over_the_language_of_the_request():
         assert rec.language == "te-IN"
 
     asyncio.run(scenario())
+
+
+def test_calls_not_ready_says_why():
+    from dataclasses import replace
+
+    from app.agents.communication import calls_not_ready
+
+    assert calls_not_ready(SETTINGS) == ""
+    assert "TWILIO_PHONE_NUMBER" in calls_not_ready(replace(SETTINGS, twilio_phone_number=""))
+    assert "laptop" in calls_not_ready(replace(SETTINGS, public_base_url="auto"))
