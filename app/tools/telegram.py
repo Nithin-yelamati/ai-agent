@@ -17,11 +17,32 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 from app.agents.base import Tool, params
 from app.tools._shell import JsonStore
 
 log = logging.getLogger(__name__)
+
+_TOKEN_IN_URL = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+
+
+def hide_token(text: str) -> str:
+    return _TOKEN_IN_URL.sub("bot<token>", str(text))
+
+
+class HideToken(logging.Filter):
+    """httpx logs every request URL, and Telegram's URLs contain the bot token: never let it reach a
+    log file or a screenshot."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if "api.telegram.org" in str(record.msg) or any("api.telegram.org" in str(a) for a in record.args or ()):
+            record.msg = hide_token(record.getMessage())
+            record.args = ()
+        return True
+
+
+logging.getLogger("httpx").addFilter(HideToken())
 
 CONFIG = JsonStore("telegram.json", {})
 API = "https://api.telegram.org/bot{token}/{method}"

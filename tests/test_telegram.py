@@ -77,3 +77,14 @@ def test_tool_contract_and_reminder_script():
 
     script = Path(telegram.__file__).with_name("notify.ps1").read_text(encoding="utf-8")
     assert "telegram.json" in script and "sendMessage" in script and "catch {}" in script
+
+
+def test_bot_token_never_reaches_the_log(caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        logging.getLogger("httpx").info('HTTP Request: %s %s "%s"', "POST",
+                                        "https://api.telegram.org/bot123456:AAH-secret_X/sendMessage", "200 OK")
+    assert "AAH-secret_X" not in caplog.text and "bot<token>/sendMessage" in caplog.text
+    assert telegram.hide_token("Client error for url https://api.telegram.org/bot9:abc-DEF/getFile") == \
+        "Client error for url https://api.telegram.org/bot<token>/getFile"
