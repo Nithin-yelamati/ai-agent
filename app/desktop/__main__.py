@@ -173,6 +173,28 @@ async def _make_store(settings: Settings, session_id: str, language: str):
         return None
 
 
+_call_server_task: asyncio.Task | None = None
+
+
+def start_call_server(settings: Settings) -> bool:
+    """Phone calls (app/desktop/call_server.py): only when Twilio is set up, in the background so
+    "hey Jarvis" isn't delayed, and only once even if the assistant loop restarts."""
+    global _call_server_task
+    from app.desktop import call_server
+
+    if _call_server_task is not None or not call_server.wanted(settings):
+        return False
+    _call_server_task = asyncio.ensure_future(call_server.start_once(settings))
+    return True
+
+
+async def stop_call_server() -> None:
+    from app.desktop import call_server
+
+    if call_server._running is not None:
+        await call_server._running.stop()
+
+
 async def run(args: argparse.Namespace, settings: Settings, controls=None, extra_status=None) -> int:
     chosen = (args.language or settings.local_language or "auto").strip()
     auto = chosen.lower() == "auto"  # understand English, Telugu and Hindi; answer in the one spoken
@@ -196,6 +218,7 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
 
     brain = load_brain(settings)
     start_routines(brain)
+    start_call_server(settings)
     if not args.no_offline:
         from app.desktop.offline import OfflineFallbackBrain
 
@@ -394,6 +417,7 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
                 break
     finally:
         tray.stop()
+        await stop_call_server()  # also closes the Cloudflare tunnel
     log.info("Jarvis stopped")
     return 0
 
