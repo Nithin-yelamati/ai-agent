@@ -45,7 +45,9 @@ class CommunicationAgent(ToolLoopAgent):
                     to={"type": "string", "description": "number in +country format"},
                     task={"type": "string", "description": "what to say or ask them"},
                     language={"type": "string", "enum": ["en-IN", "hi-IN", "te-IN"]},
-                    report_via={"type": "string", "enum": ["sms", "call", "none"]},
+                    report_via={"type": "string", "enum": ["telegram", "sms", "call", "none"],
+                                "description": "how the owner gets the answer; leave empty for the default "
+                                               "(Telegram if it's set up, else SMS)"},
                 ),
                 handler=self.place_call,
                 confirm='Call {to} and ask: "{task}"?',
@@ -92,7 +94,8 @@ class CommunicationAgent(ToolLoopAgent):
     # ---- tool handlers --------------------------------------------------------
 
     async def place_call(self, to: str, task: str, language: str | None = None,
-                         report_via: str = "sms") -> dict:
+                         report_via: str = "") -> dict:
+        report_via = report_via or default_report_via()
         rec = await self.c.outbound.place_call(
             OutboundRequest(to=to, task=task, language=language, report_via=report_via)
         )
@@ -122,3 +125,10 @@ class CommunicationAgent(ToolLoopAgent):
         if rec is None:
             return {"error": f"no call {call_id}"}
         return {"status": rec.status, "result": rec.result}
+
+
+def default_report_via() -> str:
+    """Telegram when it's set up (free, and the owner may not be near the laptop), else SMS."""
+    from app.tools import telegram
+
+    return "telegram" if telegram.token() and telegram.chat_id() else "sms"
