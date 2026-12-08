@@ -571,3 +571,39 @@ def test_daily_agent_whatsapp_needs_yes(monkeypatch, windows):
     result = run(DailyAgent(llm).run(Task("whatsapp Ravi I'm running late")))
     assert result.needs_confirmation and "Running late" in result.summary
     assert opened == []
+
+
+def test_call_me_reminder_keeps_what_the_call_says(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    monkeypatch.setattr(reminders, "powershell", Recorder(done("ok"), done("ok")))
+    monkeypatch.setattr(reminders, "calls_ready", lambda: True)
+    out = run(reminders.set_reminder("call Amma", time="6 pm", day="tomorrow", call_me=True))
+    assert out["calls_your_phone"] is True
+    call = reminders.STORE.load()["items"][out["id"]]["call"]
+    assert call["language"] == "te-IN" and call["voice"] == "Google.te-IN-Standard-A"
+    assert call["lines"] == ["సార్, మీకు ఒక రిమైండర్.", "call Amma", "మళ్ళీ చెప్తున్నాను.", "call Amma"]
+    plain = run(reminders.set_reminder("drink water", in_minutes=5))
+    assert "call" not in reminders.STORE.load()["items"][plain["id"]]  # only when asked: calls cost money
+
+
+def test_call_me_needs_twilio(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "calls_ready", lambda: False)
+    monkeypatch.setattr(reminders, "powershell", Recorder(done("ok")))
+    assert run(reminders.set_reminder("x", in_minutes=5, call_me=True)) == reminders.CALL_NOT_SET_UP
+    assert reminders.STORE.load()["items"] == {}
+
+
+def test_reminder_call_words_per_language():
+    assert reminders.call_script("reminder", "standup", "en-IN")["lines"][0] == "Sir, this is your reminder."
+    alarm = reminders.call_script("alarm", "Alarm", "te-IN")
+    assert alarm["lines"][1] == "అలారం."
+
+
+def test_notify_script_places_the_call_and_stays_ascii():
+    from pathlib import Path
+
+    raw = Path(reminders.__file__).with_name("notify.ps1").read_bytes()
+    assert all(b < 128 for b in raw)  # Windows PowerShell 5.1 misreads non-ASCII .ps1 files
+    script = raw.decode()
+    assert "api.twilio.com/2010-04-01/Accounts/$sid/Calls.json" in script
+    assert "OWNER_PHONE_NUMBER" in script and "SecurityElement]::Escape([string]$l)" in script
