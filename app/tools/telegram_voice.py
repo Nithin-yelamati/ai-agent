@@ -28,7 +28,7 @@ HandleText = Callable[[str, str], Awaitable[str]]  # (text, language) -> reply
 LANGUAGES = ["en-IN", "te-IN", "hi-IN"]
 DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
 FILE_URL = "https://api.telegram.org/file/bot{token}/{path}"
-VOICE_FORMAT = "mp3_44100_64"  # Telegram plays MP3 voice notes; small enough to send fast
+VOICE_FORMAT = "mp3_22050_32"  # Telegram plays MP3 voice notes; ElevenLabs refused mp3_44100_64 (401) for us
 MAX_CAPTION = 1000  # Telegram's caption limit is 1024
 MAX_VOICE_BYTES = 20 * 1024 * 1024  # bots can't download bigger files
 
@@ -193,14 +193,26 @@ class EdgeVoice:
     """Free backup voice (Microsoft's neural voices, the edge-tts package): male Telugu, English, Hindi."""
 
     VOICES = {"te-IN": "te-IN-MohanNeural", "en-IN": "en-IN-PrabhatNeural", "hi-IN": "hi-IN-MadhurNeural"}
+    SECOND = {"te-IN": "te-IN-ShrutiNeural", "en-IN": "en-IN-NeerjaNeural", "hi-IN": "hi-IN-SwaraNeural"}
 
     async def stream(self, text: str, language: str):
         import edge_tts
 
-        talk = edge_tts.Communicate(text, self.VOICES.get(language, self.VOICES["en-IN"]))
-        async for chunk in talk.stream():
-            if chunk.get("type") == "audio" and chunk.get("data"):
-                yield chunk["data"]
+        # Sometimes a voice returns no audio for a sentence: try the language's second voice once.
+        voices = [self.VOICES.get(language, self.VOICES["en-IN"]), self.SECOND.get(language, self.SECOND["en-IN"])]
+        last: Exception | None = None
+        for voice in voices:
+            try:
+                chunks = [chunk["data"] async for chunk in edge_tts.Communicate(text, voice).stream()
+                          if chunk.get("type") == "audio" and chunk.get("data")]
+            except Exception as exc:
+                last = exc
+                continue
+            if chunks:
+                for chunk in chunks:
+                    yield chunk
+                return
+        raise last or RuntimeError("the free voice returned no audio")
 
 
 async def elevenlabs_reason(settings, client=None) -> str:
@@ -210,7 +222,7 @@ async def elevenlabs_reason(settings, client=None) -> str:
     try:
         resp = await client.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{settings.elevenlabs_voice_id}",
-            params={"output_format": "mp3_22050_32"}, headers={"xi-api-key": settings.elevenlabs_api_key},
+            params={"output_format": VOICE_FORMAT}, headers={"xi-api-key": settings.elevenlabs_api_key},
             json={"text": ".", "model_id": settings.elevenlabs_model})
         if resp.status_code < 400:
             return ""
