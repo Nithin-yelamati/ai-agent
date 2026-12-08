@@ -165,3 +165,68 @@ def test_stand_in_handle_text_uses_the_brain_with_history():
     assert asyncio.run(handle("open youtube", "en-IN")) == "Opening YouTube."
     asyncio.run(handle("యూట్యూబ్ మూసేయ్", "te-IN"))
     assert seen[1] == ("local", "te-IN", ["open youtube", "Opening YouTube."], "యూట్యూబ్ మూసేయ్")
+
+
+class FakeVoice:
+    def __init__(self, data=b"", fail=None):
+        self.data, self.fail, self.calls = data, fail, []
+
+    async def stream(self, text, language):
+        self.calls.append(language)
+        if self.fail:
+            raise RuntimeError(self.fail)
+        yield self.data
+
+
+def collect(voice, text="హలో", language="te-IN"):
+    async def run_it():
+        return b"".join([c async for c in voice.stream(text, language)])
+    return asyncio.run(run_it())
+
+
+def test_free_voice_when_elevenlabs_refuses_and_why_is_logged_once(caplog):
+    asked = []
+
+    async def explain():
+        asked.append(1)
+        return "quota_exceeded: This request exceeds your quota"
+
+    eleven, free = FakeVoice(fail="Client error '401 Unauthorized'"), FakeVoice(b"edge-mp3")
+    voice = tv.FallbackVoice(eleven, free, explain)
+    with caplog.at_level("WARNING"):
+        assert collect(voice) == b"edge-mp3"
+        assert collect(voice) == b"edge-mp3"
+    assert free.calls == ["te-IN", "te-IN"] and asked == [1]  # asked ElevenLabs why only once
+    assert "quota_exceeded" in caplog.text
+
+
+def test_elevenlabs_first_when_it_works():
+    eleven, free = FakeVoice(b"eleven-mp3"), FakeVoice(b"edge-mp3")
+    assert collect(tv.FallbackVoice(eleven, free)) == b"eleven-mp3" and free.calls == []
+
+
+def test_no_voice_at_all_still_sends_the_text():
+    voice = tv.FallbackVoice(FakeVoice(fail="401"), None)
+
+    async def hear(audio):
+        return "what's the time"
+
+    async def reply(text, language):
+        return "It's 4 PM, sir."
+
+    out = asyncio.run(tv.handle_voice(b"x", reply, transcribe_fn=hear, tts=voice))
+    assert out.text == "It's 4 PM, sir." and out.audio == b""
+
+
+def test_elevenlabs_reason_reads_its_error():
+    class Client:
+        async def post(self, url, **kw):
+            return Resp({"detail": {"status": "quota_exceeded", "message": "You have 0 credits left."}}, status=401)
+
+    settings = types.SimpleNamespace(elevenlabs_voice_id="v", elevenlabs_api_key="k", elevenlabs_model="m")
+    assert asyncio.run(tv.elevenlabs_reason(settings, Client())) == "quota_exceeded: You have 0 credits left."
+
+
+def test_edge_voices_are_male_jarvis_voices():
+    assert tv.EdgeVoice.VOICES["te-IN"] == "te-IN-MohanNeural"
+    assert set(tv.EdgeVoice.VOICES) == {"te-IN", "en-IN", "hi-IN"}
