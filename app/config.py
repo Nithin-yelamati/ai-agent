@@ -36,6 +36,7 @@ class Settings:
     # Voice
     voice_mode: str = "realtime"  # realtime | simple
     default_language: str = "en-IN"
+    call_language: str = "te-IN"  # phone calls (to others and reminder calls) are always in this language
     owner_name: str = "Nithin"
     learn_from_conversations: bool = True  # save lasting facts about the owner after each chat
     owner_address: str = "sir"  # how the assistant addresses the owner ("sir"); empty = by name
@@ -107,6 +108,7 @@ class Settings:
             validate_twilio_signature=_bool("VALIDATE_TWILIO_SIGNATURE", True),
             voice_mode=e("VOICE_MODE", cls.voice_mode),
             default_language=e("DEFAULT_LANGUAGE", cls.default_language),
+            call_language=e("CALL_LANGUAGE", cls.call_language),
             owner_name=e("OWNER_NAME", cls.owner_name),
             owner_address=e("OWNER_ADDRESS", cls.owner_address).strip(),
             learn_from_conversations=_bool("LEARN_FROM_CONVERSATIONS", True),
