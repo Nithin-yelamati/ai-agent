@@ -9,3 +9,4 @@ pystray>=0.19        # Jarvis tray icon near the clock (python -m app.desktop --
 google-api-python-client>=2.100   # Google Calendar + Gmail (app/tools/google.py)
 google-auth-oauthlib>=1.2          # one-time Google login: python -m app.tools.google
 playwright>=1.45     # fill in web forms (app/tools/forms.py); uses your installed Chrome
+edge-tts>=6.1         # free backup voice for Telegram voice notes when ElevenLabs refuses (app/tools/telegram_voice.py)
