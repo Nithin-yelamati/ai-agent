@@ -112,10 +112,8 @@ async def handle_voice(audio: bytes, handle_text: HandleText, *, transcribe_fn, 
     if tts is not None and reply:
         try:
             audio_out = await speak(reply, language, tts)
-        except Exception as exc:  # ElevenLabs down or out of credit: the text still goes
-            hint = (" (ElevenLabs 401 = free credits used up or the key was refused: check elevenlabs.io usage)"
-                    if "401" in str(exc) else "")
-            log.warning("telegram voice: couldn't make the voice reply: %s%s", exc, hint)
+        except Exception as exc:  # no voice at all: the text still goes
+            log.warning("telegram voice: couldn't make the voice reply: %s", exc)
     return VoiceReply(heard=heard, language=language, text=reply, audio=audio_out)
 
 
@@ -191,14 +189,91 @@ async def answer_voice_message(message: dict, handle_text: HandleText, *, settin
             await client.aclose()
 
 
-def make_tts(settings):
-    """Jarvis's ElevenLabs voice as MP3 for voice notes (None if ElevenLabs isn't set up)."""
-    if not (settings.elevenlabs_api_key and settings.elevenlabs_voice_id):
-        return None
-    from app.voice.tts import ElevenLabsTTS, tts_models_by_language
+class EdgeVoice:
+    """Free backup voice (Microsoft's neural voices, the edge-tts package): male Telugu, English, Hindi."""
 
-    return ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id, settings.elevenlabs_model,
-                         output_format=VOICE_FORMAT, models_by_language=tts_models_by_language(settings))
+    VOICES = {"te-IN": "te-IN-MohanNeural", "en-IN": "en-IN-PrabhatNeural", "hi-IN": "hi-IN-MadhurNeural"}
+
+    async def stream(self, text: str, language: str):
+        import edge_tts
+
+        talk = edge_tts.Communicate(text, self.VOICES.get(language, self.VOICES["en-IN"]))
+        async for chunk in talk.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                yield chunk["data"]
+
+
+async def elevenlabs_reason(settings, client=None) -> str:
+    """Why ElevenLabs refuses, in its own words ("quota_exceeded: ..."); "" if it doesn't. Costs ~1 character."""
+    own = client is None
+    client = client or _client()
+    try:
+        resp = await client.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{settings.elevenlabs_voice_id}",
+            params={"output_format": "mp3_22050_32"}, headers={"xi-api-key": settings.elevenlabs_api_key},
+            json={"text": ".", "model_id": settings.elevenlabs_model})
+        if resp.status_code < 400:
+            return ""
+        try:
+            detail = resp.json().get("detail") or {}
+        except Exception:
+            detail = {}
+        if isinstance(detail, dict):
+            return f"{detail.get('status') or resp.status_code}: {detail.get('message') or ''}".strip(": ")
+        return f"{resp.status_code}: {detail}"
+    except Exception as exc:
+        return f"couldn't ask ElevenLabs: {exc}"
+    finally:
+        if own:
+            await client.aclose()
+
+
+class FallbackVoice:
+    """ElevenLabs (Jarvis's own voice) first; if it refuses (free credits used up...), the free voice."""
+
+    def __init__(self, primary=None, backup=None, explain=None) -> None:
+        self.primary, self.backup, self.explain = primary, backup, explain
+        self._explained = False
+
+    async def stream(self, text: str, language: str):
+        if self.primary is not None:
+            try:
+                chunks = [chunk async for chunk in self.primary.stream(text, language)]
+                if chunks:
+                    for chunk in chunks:
+                        yield chunk
+                    return
+            except Exception as exc:
+                reason = ""
+                if self.explain is not None and not self._explained:
+                    self._explained = True  # ask ElevenLabs why only once
+                    reason = await self.explain()
+                log.warning("telegram voice: ElevenLabs failed (%s)%s; using the free voice",
+                            (str(exc).splitlines() or [type(exc).__name__])[0], f". Reason: {reason}" if reason else "")
+        if self.backup is None:
+            raise RuntimeError("no voice available (install the free one: pip install edge-tts)")
+        async for chunk in self.backup.stream(text, language):
+            yield chunk
+
+
+def make_tts(settings):
+    """The voice for voice-note replies: Jarvis's ElevenLabs voice (MP3), with the free voice as backup."""
+    primary = None
+    if settings.elevenlabs_api_key and settings.elevenlabs_voice_id:
+        from app.voice.tts import ElevenLabsTTS, tts_models_by_language
+
+        primary = ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id, settings.elevenlabs_model,
+                                output_format=VOICE_FORMAT, models_by_language=tts_models_by_language(settings))
+    try:
+        import edge_tts  # noqa: F401
+
+        backup = EdgeVoice()
+    except ImportError:
+        log.warning("telegram voice: no free backup voice (pip install edge-tts)")
+        backup = None
+    if primary is None and backup is None:
+        return None
+    return FallbackVoice(primary, backup, explain=(lambda: elevenlabs_reason(settings)) if primary else None)
 
 
 # ---- try it now: python -m app.tools.telegram_voice ---------------------------------------
