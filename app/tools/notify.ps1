@@ -47,6 +47,41 @@ if (Test-Path -LiteralPath $tgFile) {
     } catch {}
 }
 
+# "Call me at 6 to ...": also ring the owner's phone and read the reminder out (Twilio). The words
+# come from the JSON (item.call); the keys from the project's .env. Best effort, like Telegram.
+if ($item.call) {
+    try {
+        $envFile = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) '.env'
+        $cfg = @{}
+        if (Test-Path -LiteralPath $envFile) {
+            foreach ($line in Get-Content -LiteralPath $envFile -Encoding UTF8) {
+                if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
+                    $v = $Matches[2]
+                    if ($v -match '^["'']') { $v = $v.Trim('"').Trim("'") } else { $v = ($v -replace '\s+#.*$', '').Trim() }
+                    $cfg[$Matches[1]] = $v
+                }
+            }
+        }
+        $sid = $cfg['TWILIO_ACCOUNT_SID']; $tok = $cfg['TWILIO_AUTH_TOKEN']
+        $from = $cfg['TWILIO_PHONE_NUMBER']; $to = $cfg['OWNER_PHONE_NUMBER']
+        if ($sid -and $tok -and $from -and $to) {
+            $voice = [Security.SecurityElement]::Escape([string]$item.call.voice)
+            $lang = [Security.SecurityElement]::Escape([string]$item.call.language)
+            $says = foreach ($l in $item.call.lines) {
+                "<Say voice='$voice' language='$lang'>" + [Security.SecurityElement]::Escape([string]$l) + "</Say><Pause length='1'/>"
+            }
+            $twiml = '<Response>' + ($says -join '') + '</Response>'
+            $form = 'To=' + [Uri]::EscapeDataString($to) + '&From=' + [Uri]::EscapeDataString($from) +
+                    '&Twiml=' + [Uri]::EscapeDataString($twiml)
+            $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($sid):$($tok)"))
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Invoke-RestMethod -Method Post -Uri "https://api.twilio.com/2010-04-01/Accounts/$sid/Calls.json" `
+                -Headers @{ Authorization = "Basic $auth" } -ContentType 'application/x-www-form-urlencoded' `
+                -Body ([Text.Encoding]::UTF8.GetBytes($form)) -TimeoutSec 20 | Out-Null
+        }
+    } catch {}
+}
+
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $doc = New-Object Windows.Data.Xml.Dom.XmlDocument

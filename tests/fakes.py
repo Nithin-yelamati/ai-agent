@@ -18,6 +18,7 @@ SETTINGS = Settings(
     deepgram_api_key="dg",
     elevenlabs_api_key="el",
     elevenlabs_voice_id="voice",
+    call_language="",  # tests choose the call language per call
 )
 
 

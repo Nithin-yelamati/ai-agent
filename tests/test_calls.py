@@ -196,3 +196,48 @@ def test_inbound_simple_echo_keeps_history():
         assert isinstance(turns[0], Turn)
 
     asyncio.run(scenario())
+
+
+def test_call_result_can_go_to_telegram(monkeypatch):
+    from app.tools import telegram
+
+    sent = []
+
+    async def fake_send(text):
+        sent.append(text)
+        return {"sent_to_phone": True}
+
+    monkeypatch.setattr(telegram, "send_text", fake_send)
+
+    async def scenario():
+        c, tel, *_ = make()
+        rec = await c.outbound.place_call(OutboundRequest(to="+91800", task="Hi?", report_via="telegram"))
+        await c.finalizer.finalize(rec.call_id, "no-answer")
+        assert sent == ["📞 Call to +91800 was not answered (no-answer)."]
+        assert tel.sms == []  # not by SMS as well
+
+    asyncio.run(scenario())
+
+
+def test_place_call_reports_to_telegram_when_it_is_set_up(monkeypatch):
+    from app.agents import communication
+    from app.tools import telegram
+
+    monkeypatch.setattr(telegram, "token", lambda: "T")
+    monkeypatch.setattr(telegram, "chat_id", lambda: "1")
+    assert communication.default_report_via() == "telegram"
+    monkeypatch.setattr(telegram, "chat_id", lambda: "")
+    assert communication.default_report_via() == "sms"
+
+
+def test_call_language_wins_over_the_language_of_the_request():
+    from dataclasses import replace
+
+    async def scenario():
+        tel, stt, tts = FakeTelephony(), FakeSTT(), FakeTTS()
+        c = build_container(replace(SETTINGS, call_language="te-IN"), store=MemoryCallStore(),
+                            brain=StubBrain("Nithin"), telephony=tel, stt=stt, tts=tts)
+        rec = await c.outbound.place_call(OutboundRequest(to="+91800", task="Hi?", language="en-IN"))
+        assert rec.language == "te-IN"
+
+    asyncio.run(scenario())

@@ -45,7 +45,7 @@ class OutboundRequest:
     task: str  # what to ask / say
     language: str | None = None
     report_to: str | None = None  # defaults to OWNER_PHONE_NUMBER
-    report_via: str = "sms"  # sms | call | none
+    report_via: str = "sms"  # sms | call | telegram | none
     mode: str | None = None  # realtime | simple; default VOICE_MODE
 
 
@@ -57,7 +57,9 @@ class OutboundService:
 
     async def place_call(self, req: OutboundRequest) -> CallRecord:
         s = self.settings
-        lang = get_language(req.language, s.default_language)
+        # CALL_LANGUAGE (Telugu by default) wins over the language the owner asked in: the person
+        # being called hears it, whatever language the owner typed the request in.
+        lang = get_language(getattr(s, "call_language", "") or req.language, s.default_language)
         call_id = "out_" + secrets.token_hex(8)
         rec = CallRecord(
             call_id=call_id,
@@ -113,6 +115,13 @@ class CallFinalizer:
         return result
 
     async def _report(self, rec: CallRecord, result: CallResult) -> None:
+        if rec.report_via == "telegram":  # free, and it reaches the phone wherever the owner is
+            from app.tools import telegram
+
+            sent = await telegram.send_text(f"📞 {result.summary}")
+            if "error" in sent:
+                log.warning("telegram report failed for %s: %s", rec.call_id, sent["error"])
+            return
         if not rec.report_to or rec.report_via == "none":
             return
         try:

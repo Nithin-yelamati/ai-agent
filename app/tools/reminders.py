@@ -4,6 +4,11 @@ Each one is a Windows scheduled task (folder \\AIAgent\\ in Task Scheduler) that
 at the set time and shows a notification: reminders also speak, alarms ring until dismissed.
 Using Task Scheduler means they still go off after a restart or when the assistant isn't running.
 The text lives in <data dir>/reminders.json; the task only gets the store path and an id.
+
+"Call me at 6 to ..." (call_me=True): at the set time the owner's phone also rings and the
+reminder is read out (Twilio, in CALL_LANGUAGE, Telugu by default). notify.ps1 makes that call
+itself with the TWILIO_* and OWNER_PHONE_NUMBER values from the project's .env, so it works even
+when the assistant isn't running. Each call costs a little Twilio credit, so only when asked.
 """
 
 from __future__ import annotations
@@ -53,9 +58,43 @@ def _now() -> datetime:
     return datetime.now().replace(microsecond=0)
 
 
-async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float, repeat: str) -> dict:
+CALL_NOT_SET_UP = {"error": "Reminder calls need Twilio: put TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, "
+                            "TWILIO_PHONE_NUMBER and OWNER_PHONE_NUMBER in .env (see docs/TOOLS.md)."}
+
+
+def calls_ready() -> bool:
+    """Can a reminder phone the owner? (notify.ps1 reads the same values from .env)"""
+    from app.config import get_settings
+
+    s = get_settings()
+    return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_phone_number and s.owner_phone_number)
+
+
+CALL_WORDS = {  # what the reminder call says: intro, the reminder, "once again", the reminder
+    "te-IN": ("సార్, మీకు ఒక రిమైండర్.", "మళ్ళీ చెప్తున్నాను."),
+    "hi-IN": ("सर, आपके लिए एक रिमाइंडर।", "फिर से।"),
+    "en-IN": ("Sir, this is your reminder.", "Once again."),
+}
+
+
+def call_script(kind: str, text: str, language: str | None = None) -> dict:
+    """What notify.ps1 says on the reminder call (kept in the JSON, so the .ps1 stays plain ASCII)."""
+    from app.config import get_settings
+    from app.voice.languages import get_language
+
+    lang = get_language(language or get_settings().call_language or "te-IN")
+    intro, again = CALL_WORDS.get(lang.code, CALL_WORDS["en-IN"])
+    if kind == "alarm" and text == "Alarm":
+        text = {"te-IN": "అలారం.", "hi-IN": "अलार्म।"}.get(lang.code, "Alarm.")
+    return {"language": lang.code, "voice": lang.twilio_voice, "lines": [intro, text, again, text]}
+
+
+async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float, repeat: str,
+                    call_me: bool = False) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if call_me and not calls_ready():
+        return CALL_NOT_SET_UP
     repeat = (repeat or "none").lower()
     if repeat not in REPEATS:
         return {"error": f"repeat must be one of {', '.join(REPEATS)}"}
@@ -68,6 +107,8 @@ async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float
     item_id = new_id()
     data = STORE.load()
     data["items"][item_id] = {"kind": kind, "text": text.strip(), "at": when.isoformat(), "repeat": repeat}
+    if call_me:
+        data["items"][item_id]["call"] = call_script(kind, text.strip())
     STORE.save(data)  # before the task exists, so it can always find its text
 
     out = await powershell(REGISTER, at=when.isoformat(), repeat=repeat, args=task_arguments(item_id),
@@ -80,19 +121,21 @@ async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float
     result = {"id": item_id, "when": _when.spoken(when, now)}
     if repeat != "none":
         result["repeat"] = repeat
+    if call_me:
+        result["calls_your_phone"] = True
     return result
 
 
 async def set_reminder(text: str, time: str = "", day: str = "", in_minutes: float = 0,
-                       repeat: str = "none") -> dict:
+                       repeat: str = "none", call_me: bool = False) -> dict:
     if not text.strip():
         return {"error": "What should I remind you about?"}
-    return await _schedule("reminder", text, time, day, in_minutes, repeat)
+    return await _schedule("reminder", text, time, day, in_minutes, repeat, call_me)
 
 
 async def set_alarm(time: str = "", day: str = "", in_minutes: float = 0, repeat: str = "none",
-                    label: str = "") -> dict:
-    return await _schedule("alarm", label or "Alarm", time, day, in_minutes, repeat)
+                    label: str = "", call_me: bool = False) -> dict:
+    return await _schedule("alarm", label or "Alarm", time, day, in_minutes, repeat, call_me)
 
 
 def upcoming(now: datetime | None = None) -> list[dict]:
@@ -137,12 +180,15 @@ def get_tools() -> list[Tool]:
         day={"type": "string", "description": "optional: 'today', 'tomorrow', a weekday, or YYYY-MM-DD"},
         in_minutes={"type": "number", "description": "instead of time: minutes from now"},
         repeat={"type": "string", "enum": list(REPEATS)},
+        call_me={"type": "boolean", "description": "true only if the owner asks to be phoned/called for it "
+                                                   "('call me at 6 to...'): their phone rings and it's read out"},
     )
     return [
         Tool("set_reminder",
              "Remind the owner about something at a time: a notification pops up on the laptop and is "
-             "read aloud. E.g. 'remind me at 5 pm to call Amma', 'in 20 minutes check the oven'. "
-             "Use repeat for 'every day' / 'every weekday' / 'every week'.",
+             "read aloud, and sent to the phone on Telegram. E.g. 'remind me at 5 pm to call Amma', 'in 20 "
+             "minutes check the oven'. Use repeat for 'every day' / 'every weekday' / 'every week'. "
+             "'Call me at 6 to ...' also phones the owner: call_me=true.",
              params(["text"], text={"type": "string", "description": "what to remind about"}, **when),
              set_reminder),
         Tool("set_alarm",
