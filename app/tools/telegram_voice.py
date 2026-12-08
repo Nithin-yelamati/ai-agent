@@ -113,7 +113,9 @@ async def handle_voice(audio: bytes, handle_text: HandleText, *, transcribe_fn, 
         try:
             audio_out = await speak(reply, language, tts)
         except Exception as exc:  # ElevenLabs down or out of credit: the text still goes
-            log.warning("telegram voice: couldn't make the voice reply: %s", exc)
+            hint = (" (ElevenLabs 401 = free credits used up or the key was refused: check elevenlabs.io usage)"
+                    if "401" in str(exc) else "")
+            log.warning("telegram voice: couldn't make the voice reply: %s%s", exc, hint)
     return VoiceReply(heard=heard, language=language, text=reply, audio=audio_out)
 
 
@@ -231,15 +233,21 @@ async def run(settings, brain, *, polls: int | None = None) -> None:  # pragma: 
     while polls is None or polls > 0:
         polls = None if polls is None else polls - 1
         try:
-            updates = await telegram._call("getUpdates", tok, offset=offset, timeout=30,
+            # long poll shorter than the HTTP client's 15 s timeout, or every quiet poll "fails"
+            updates = await telegram._call("getUpdates", tok, offset=offset, timeout=10,
                                            allowed_updates=["message"])
         except Exception as exc:
-            log.warning("telegram poll failed: %s", exc)
+            log.warning("telegram poll failed: %s", telegram.hide_token(exc) or type(exc).__name__)
             await asyncio.sleep(5)
             continue
         for update in updates.get("result") or []:
             offset = max(offset, update["update_id"] + 1)
-            reply = await answer_voice_message(update.get("message") or {}, handle_text, settings=settings, tts=tts)
+            try:
+                reply = await answer_voice_message(update.get("message") or {}, handle_text, settings=settings,
+                                                   tts=tts)
+            except Exception as exc:
+                log.warning("telegram voice: that message failed: %s", telegram.hide_token(exc))
+                continue
             if reply is not None:
                 print(f"You: {reply.heard}\nJarvis: {reply.text}")
 
