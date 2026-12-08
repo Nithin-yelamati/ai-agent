@@ -100,8 +100,8 @@ def _cached(value):
 
 def test_call_app_has_only_the_call_routes():
     pytest.importorskip("fastapi")
-    paths = {route.path for route in cs.call_app().routes}
-    assert "/voice/answer" in paths and "/voice/stream" in paths
+    paths = set(cs.call_app().openapi()["paths"])  # the public HTTP routes, whatever FastAPI's version
+    assert "/voice/answer" in paths and "/voice/status" in paths
     assert not any(p.startswith("/brain") for p in paths)  # contacts/memories never go on the internet
 
 
