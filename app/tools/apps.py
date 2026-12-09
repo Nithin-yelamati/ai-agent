@@ -142,6 +142,10 @@ def _launch(target: str) -> None:
     os.startfile(target)  # Windows only; same as double-clicking it
 
 
+def _launch_with(target: str, arguments: str) -> None:
+    os.startfile(target, arguments=arguments)
+
+
 # ---- tools --------------------------------------------------------------------
 
 
@@ -156,10 +160,15 @@ async def open_app(name: str) -> dict:
         if m and browser.browser_key(m["browser"]):  # "YouTube in Chrome": open the site in that browser
             return await browser.open_website(m["site"], browser=m["browser"])
         return {"error": f"I couldn't find an app called {name!r} on this laptop."}
-    await asyncio.to_thread(_launch, target)
-    from app.tools import browser
+    from app.tools import browser, profiles
 
-    if key := browser.browser_key(normalize(name)):  # "open Brave": websites and videos go there next
+    key = browser.browser_key(normalize(name))
+    folder = profiles.remembered(key) if key else None
+    if folder:  # "open Chrome" after "use my Work profile": that profile again
+        await asyncio.to_thread(_launch_with, target, browser.launch_arguments("", folder))
+    else:
+        await asyncio.to_thread(_launch, target)
+    if key:  # "open Brave": websites and videos go there next
         browser._last_browser["name"] = key
     return {"opened": name}
 

@@ -93,3 +93,23 @@ def test_two_profiles_with_one_name_ask_which(chrome_profiles):
     assert "dash (Dash One)" in names and "Work" in names
     assert "no Chrome profile like" in asyncio.run(browser.open_browser_profile("college"))["error"]
     assert "Chrome, Brave and Edge" in asyncio.run(browser.open_browser_profile("x", browser="firefox"))["error"]
+
+
+def test_open_chrome_uses_the_remembered_profile(chrome_profiles, monkeypatch):
+    import asyncio
+
+    from app.tools import apps
+
+    monkeypatch.setattr(apps, "is_windows", lambda: True)
+    exe = {"chrome": "chrome", "google chrome": "chrome", "notepad": "notepad"}
+    monkeypatch.setattr(apps, "find_app", lambda name: rf"C:\Apps\{exe[name.lower()]}.exe")
+    launched = []
+    monkeypatch.setattr(apps, "_launch", lambda target: launched.append((target, "")))
+    monkeypatch.setattr(apps, "_launch_with", lambda target, arguments: launched.append((target, arguments)))
+    asyncio.run(apps.open_app("Chrome"))
+    assert launched[-1] == (r"C:\Apps\chrome.exe", "")  # nothing chosen yet: Chrome as usual
+    profiles.remember("chrome", "Profile 3")
+    asyncio.run(apps.open_app("Google Chrome"))
+    assert launched[-1] == (r"C:\Apps\chrome.exe", '--profile-directory="Profile 3"')
+    asyncio.run(apps.open_app("Notepad"))
+    assert launched[-1] == (r"C:\Apps\notepad.exe", "")  # other apps never get browser arguments
