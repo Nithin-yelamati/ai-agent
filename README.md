@@ -33,6 +33,8 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Screen reading: "what's on my screen?", "read this error and fix it" (offline OCR)
 - [x] Typing / dictation into any app (any language)
 - [x] Safe shortcuts in any app: copy, paste, cut, undo, redo, select all, save, find
+- [x] "Call me when it's done": a download, a program (render, install) or a command you ask it to run;
+      you get a Telugu call + Telegram message with the result
 - [x] Browser tasks: search, open sites, play on YouTube
 - [x] Fill in web forms (in the assistant's own browser window; asks before submitting)
 
