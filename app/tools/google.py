@@ -221,18 +221,22 @@ async def list_emails(unread_only: bool = True, limit: int = 5, query: str = "")
 
 def _pick(which: str) -> tuple[str, str] | None:
     """'' -> the email last read (or the first listed); '2' / 'second' -> from the last list; else an id."""
-    which = (which or "").strip().lower()
     listed = _recent["listed"]
-    if not which or which in {"that", "this", "it", "that one", "this one"}:
+    said = (which or "").strip()
+    which = re.sub(r"^(?:the|number|no\.?|email|mail)\s+", "", said.lower())
+    which = re.sub(r"\s+(?:one|email|mail)$", "", which).strip()
+    if not which or which in {"that", "this", "it"}:
         return _recent["last"] or (listed[0] if listed else None)
-    words = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "last": len(listed) or 1}
-    n = words.get(which.split()[0]) if which.split()[0] in words else (int(which) if which.isdigit() else None)
+    words = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+             "ninth": 9, "tenth": 10, "last": len(listed) or 1}
+    number = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?", which)
+    n = words.get(which) if which in words else (int(number[1]) if number else None)
     if n is not None:
         return listed[n - 1] if 0 < n <= len(listed) else None
     for item in listed:
-        if item[0] == which:
+        if item[0] == said:
             return item
-    return (which, which)
+    return (said, said)  # an id from earlier
 
 
 async def read_email(email_id: str = "") -> dict:

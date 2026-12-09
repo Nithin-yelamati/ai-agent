@@ -330,6 +330,16 @@ def test_html_mail_reads_as_plain_text():
     assert google._plain_text({"mimeType": "text/html", "body": {"data": data}}).startswith("Hi Jai,")
 
 
+def test_pick_email_the_way_people_say_it(monkeypatch):
+    listed = [("m1", "t1"), ("m2", "t2"), ("m3", "t3")]
+    monkeypatch.setattr(google, "_recent", {"listed": listed, "last": None})
+    for said, want in [("second", "m2"), ("the second one", "m2"), ("2", "m2"), ("2nd", "m2"),
+                       ("number 3", "m3"), ("the last email", "m3"), ("first mail", "m1"), ("that one", "m1")]:
+        assert google._pick(said)[0] == want, said
+    assert google._pick("fifth") is None  # only three were listed
+    assert google._pick("18c2fA9b") == ("18c2fA9b", "18c2fA9b")  # an id is kept as it was
+
+
 def test_expired_google_login_asks_to_sign_in_again(monkeypatch, tmp_path):
     from google.auth.exceptions import RefreshError
 
