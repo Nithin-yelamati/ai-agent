@@ -222,3 +222,13 @@ def test_switch_off_sends_every_tool_again():
     collect(b.respond(local(), [], "hi"))
     assert "find_tool" not in b.coordinator.tools
     assert sent(llm) == set(b.coordinator.tools)  # every tool, like before
+
+
+def test_rule_says_to_act_with_a_tool_not_just_say_it():
+    """Live bug (Telugu chat, 7 Dec): "File Explorer open చేయండి" got "opening it" with no tool call, 6/8 times.
+    The old rule ("you see your most-used tools, more exist...") made the model talk instead of act."""
+    b, llm, *_ = setup(say("ok"))
+    collect(b.respond(local(), [], "hi"))
+    system = llm.requests[0]["system"]
+    assert "call its tool now" in system and "does nothing" in system
+    assert "most-used tools" not in system

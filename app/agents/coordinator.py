@@ -89,6 +89,13 @@ How to work:
 - Use web_search only when {owner} asks you to search or look something up online. Never open a
   search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
 - "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
+- "Open my <name> repository": open_website with github.com/<username>/<repo> (digits as digits,
+  "three node thirty eight zero seven" -> 3node3807). The username may be in remembered_facts or
+  recall; if not, ask for it (never guess one) and save it with remember when {owner} says it.
+  A spoken username is every word joined, lowercase, numbers as digits: "Hemanth రెడ్డి టూ ఫోర్ త్రీ"
+  -> hemanthreddy243. Never web_search for {owner}'s own things.
+- Right after you ask {owner} a question, their next words are the answer to it (a name, a username,
+  which one), not a new request, even if they sound like one.
 - A task that needs working through a website (find and compare prices or trains, look something
   up inside a site, check an account, add to a cart, go through a site's steps) goes to the web
   agent with every detail {owner} gave. Tell {owner} what it found; it asks before paying or sending.
@@ -116,6 +123,10 @@ Confirmations:
   with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
   original_request that are still left; if {owner} said no, skip the steps that depended on it.
 - If you can't do something, say so plainly. Never claim something was done unless a tool said so.
+- An agent's result has tools_used: what it really did. Trust that, not its summary. If none of
+  them does what was asked (e.g. it says it clicked a button, but it only read the screen and typed),
+  tell {owner} it couldn't be done, and don't try the same thing again. A result with not_done
+  was not done, whatever its summary says.
 - If {owner} asks what you can do, describe only what your tools and agents can do (from their
   descriptions), in a sentence or two. Never offer abilities you don't have a tool for.
 
@@ -265,6 +276,73 @@ class InboxLLM:
             # messages is the loop's own list, so the note stays for the rest of the request
             messages.append(LLMMessage(role="user", content=inbox_note(self.owner, items)))
         return await self.inner.generate(system=system, messages=messages, tools=tools)
+
+
+# What a specialist really did. Its reply is its own words ("I clicked Enable Editing"), so the
+# Coordinator also gets the tools it called and can tell when the words claim more than that.
+_TOOLS_USED: contextvars.ContextVar[list | None] = contextvars.ContextVar("tools_used", default=None)
+
+# type_text only types characters. Asked to "close the tab" or "click Enable Editing", models send
+# shortcut syntax ("^w", "{F6}", "%fe", "{Alt}e", "ctrl+w") that gets typed as plain text.
+_SHORTCUT = re.compile(r"\{[a-z0-9 +]+\}|^\s*[\^%][a-z{]|\b(ctrl|alt|win|shift)\s*\+|^\s*$", re.I)
+SHORTCUT_NOTE = ("type_text only types characters: it can't press shortcut keys or click. {text!r} was typed "
+                 "as plain text, so nothing was closed, clicked or changed. Tell the owner it couldn't be done.")
+
+
+def typed_shortcut(text) -> bool:
+    return isinstance(text, str) and bool(_SHORTCUT.search(text))
+
+
+class ToolsUsedLLM:
+    """A specialist's LLM, unchanged: it only notes the tools each answer calls."""
+
+    def __init__(self, inner: LLM) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    async def generate(self, **kwargs):
+        response = await self.inner.generate(**kwargs)
+        used = _TOOLS_USED.get()
+        if used is not None:
+            used.extend(response.tool_calls)
+        return response
+
+
+def with_tools_used(tool: Tool) -> Tool:
+    """ask_<agent>_agent that adds "tools_used" (names, in order) to the agent's result, and a note
+    when it tried to press a shortcut with type_text."""
+    ask = tool.handler
+
+    async def handler(**kwargs):
+        token = _TOOLS_USED.set([])
+        try:
+            result = await ask(**kwargs)
+            calls = _TOOLS_USED.get() or []
+        finally:
+            _TOOLS_USED.reset(token)
+        if isinstance(result, dict):
+            result = {**result, "tools_used": [c.name for c in calls] or "none"}
+            typed = [c.args.get("text") for c in calls if c.name == "type_text"]
+            if typed and all(typed_shortcut(t) for t in typed):
+                result["not_done"] = SHORTCUT_NOTE.format(text=typed[-1])
+        return result
+
+    return replace(tool, handler=handler)
+
+
+def honest_typing(tool: Tool) -> Tool:
+    """The Coordinator's own type_text: same tool, but says so when a shortcut was typed as text."""
+    type_text = tool.handler
+
+    async def handler(**kwargs):
+        result = await type_text(**kwargs)
+        if isinstance(result, dict) and typed_shortcut(kwargs.get("text")):
+            result = {**result, "not_done": SHORTCUT_NOTE.format(text=kwargs.get("text"))}
+        return result
+
+    return replace(tool, handler=handler)
 
 
 class Coordinator(ToolLoopAgent):
@@ -431,6 +509,10 @@ class CoordinatorBrain:
     def _all_agents(self) -> list[Agent]:
         if self._built_agents is None:
             self._built_agents = list(self._agents() if callable(self._agents) else self._agents)
+            for agent in self._built_agents:  # note what each one really does (ToolsUsedLLM)
+                llm = getattr(agent, "llm", None)
+                if hasattr(llm, "generate") and not isinstance(llm, ToolsUsedLLM):
+                    agent.llm = ToolsUsedLLM(agent.llm)
         return self._built_agents
 
     # Laptop coordinator: each Gemini call gets only the tools it can need (app/agents/tool_search.py).
@@ -442,6 +524,11 @@ class CoordinatorBrain:
             registry.register(agent)
         coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
                                   usage=self.usage, extra_tools=tools, address=self.owner_address)
+        for name, tool in list(coordinator.tools.items()):
+            if name.startswith("ask_"):
+                coordinator.tools[name] = with_tools_used(tool)
+            elif name == "type_text":
+                coordinator.tools[name] = honest_typing(tool)
         llm: LLM = self.llm
         if search:
             index = ToolIndex(coordinator.tools)
