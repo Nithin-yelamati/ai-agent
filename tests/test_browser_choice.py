@@ -256,3 +256,40 @@ def test_scroll_stops_when_another_app_comes_in_front(monkeypatch, keys):
 
     run(scenario())
     assert keys == [browser.chord((0x26,))] * 2
+
+
+def fake_results_page(videos):
+    """A cut-down YouTube results page: ytInitialData with videoRenderers, compact JSON like YouTube's."""
+    import json
+
+    items = [{"videoRenderer": {"videoId": vid, "thumbnail": {}, "title": {"runs": [{"text": title}]}}}
+             for vid, title in videos]
+    data = json.dumps({"contents": items}, ensure_ascii=False, separators=(",", ":"))
+    return f"var ytInitialData = {data};"
+
+
+def test_parse_results_reads_titles_in_order():
+    page = fake_results_page([("GWNrPJyRTcA", "Full Video: Chuttamalle - Devara | NTR"),
+                              ("QQwDeJFSVvc", 'Daavudi - దావూదీ | "Devara"'),
+                              ("GWNrPJyRTcA", "repeat of the first")])
+    assert browser.parse_results(page) == [
+        {"id": "GWNrPJyRTcA", "title": "Full Video: Chuttamalle - Devara | NTR"},
+        {"id": "QQwDeJFSVvc", "title": 'Daavudi - దావూదీ | "Devara"'}]
+    assert browser.parse_results('"videoId":"aaaaaaaaaaa"') == [{"id": "aaaaaaaaaaa", "title": ""}]
+
+
+def test_choices_first_then_play_the_one_picked(monkeypatch, opened):
+    page = fake_results_page([("aaaaaaaaaaa", "Chuttamalle"), ("bbbbbbbbbbb", "Daavudi"),
+                              ("ccccccccccc", "Dheere Dheere")])
+
+    async def results(q):
+        assert q == "ntr janhvi kapoor song"
+        return browser.parse_results(page)
+
+    monkeypatch.setattr(browser, "video_results", results)
+    out = run(browser.youtube_choices("ntr janhvi kapoor song", count=3))
+    assert [r["title"] for r in out["results"]] == ["Chuttamalle", "Daavudi", "Dheere Dheere"]
+    assert opened["default"] == []  # nothing plays until the owner picks
+    assert run(browser.play_youtube(result=2)) == {"playing": "ntr janhvi kapoor song", "result": 2}
+    assert opened["default"][-1].endswith("bbbbbbbbbbb")  # "the second one" = Daavudi, as read out
+    assert "What should I look for" in run(browser.youtube_choices(" "))["error"]

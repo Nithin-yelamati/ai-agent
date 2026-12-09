@@ -6,6 +6,7 @@ Opens pages in the default browser, or in a browser the owner names ("open YouTu
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -166,11 +167,50 @@ async def open_website(site: str, browser: str | None = None, new_tab: bool = Fa
     return _result({"opened": url}, browser, used)
 
 
-async def video_ids(query: str) -> list[str]:
-    """YouTube's results for query, in order (no repeats)."""
+_VIDEO_RENDERER = re.compile(r'"videoRenderer":\{"videoId":"([\w-]{11})"')
+_TITLE = re.compile(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"')
+
+
+def parse_results(page: str) -> list[dict]:
+    """The videos on a YouTube results page, in order: [{"id", "title"}] (no repeats, no ads or shorts).
+    Falls back to bare ids (title "") if YouTube changed its page."""
+    results: dict[str, str] = {}
+    for m in _VIDEO_RENDERER.finditer(page):
+        title = _TITLE.search(page, m.end(), m.end() + 4000)
+        try:
+            text = json.loads(f'"{title[1]}"') if title else ""
+        except ValueError:
+            text = ""
+        results.setdefault(m[1], text)
+    if not results:
+        results = dict.fromkeys(_VIDEO_ID.findall(page), "")
+    return [{"id": i, "title": t} for i, t in results.items()]
+
+
+async def video_results(query: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=8, headers={"Accept-Language": "en"}) as http:
         r = await http.get(YOUTUBE_RESULTS + quote_plus(query))
-    return list(dict.fromkeys(_VIDEO_ID.findall(r.text)))
+    return parse_results(r.text)
+
+
+async def video_ids(query: str) -> list[str]:
+    """YouTube's results for query, in order (no repeats): the same order youtube_choices reads out."""
+    return [v["id"] for v in await video_results(query)]
+
+
+async def youtube_choices(query: str, count: int = 5) -> dict:
+    """The top results' titles, so the owner can pick ("NTR Janhvi Kapoor song" has several)."""
+    query = (query or "").strip()
+    if not query:
+        return {"error": "What should I look for on YouTube?"}
+    try:
+        found = await video_results(query)
+    except httpx.HTTPError:
+        return {"error": "I couldn't reach YouTube right now."}
+    count = max(1, min(int(count or 5), 8))
+    _last_youtube.update(query=query, result=0)  # "play the second one" now means this list
+    return {"query": query, "results": [{"number": n, "title": v["title"][:100] or "(no title)"}
+                                        for n, v in enumerate(found[:count], 1)]}
 
 
 async def first_video(query: str) -> str | None:
@@ -376,6 +416,14 @@ def get_tools() -> list[Tool]:
                     result={"type": "integer", "description": "which search result, 1 = top; leave out for "
                                                               "'another one'"}),
              play_youtube),
+        Tool("youtube_choices",
+             "List the top YouTube results' titles without playing anything. Use it when the owner names "
+             "actors, a movie or a singer but not one song ('NTR Janhvi Kapoor song', 'Devara songs'): read "
+             "out the different songs briefly and ask which one, then play_youtube with no query and "
+             "result=<its number>.",
+             params(["query"], query={"type": "string"},
+                    count={"type": "integer", "description": "how many, default 5"}),
+             youtube_choices),
         Tool("browser_control",
              "Control the owner's own browser and media: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
              "previous_tab, go_to_tab with number) and pages (go_back, go_forward, reload, scroll_down, scroll_up, "
