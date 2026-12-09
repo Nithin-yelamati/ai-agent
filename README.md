@@ -172,7 +172,29 @@ python -m app.desktop                       # 4. hands-free: say "hey jarvis", t
   speak Telugu. Expect Telugu replies to start a little slower than English or Hindi.
 - Saved routines ("every night at 10 ...") run while the laptop app is open, as well as on the server.
 
-## Try a real phone call
+## Use Jarvis from your phone (Telegram)
+
+1. In Telegram, open **@BotFather** → `/newbot` → copy the token into `TELEGRAM_BOT_TOKEN` in `.env`.
+2. Open your new bot and press **Start**, then run `python -m app.tools.telegram` once (it saves your chat).
+3. Start Jarvis. Now text the bot or send it a voice note, in English, Telugu or Hindi:
+   - "remind me at 5 to call Amma", "what's on my calendar today?"
+   - "call Hemanth and tell him I'm busy, ask if he has a message for me" (it asks "Should I call...?" first)
+   - "call Hemanth at 6 pm and ask if he's free" (saved as a one-off routine; runs at 6)
+   - "call me in 10 minutes to check the oven" (your phone rings)
+4. Call results come back to the same chat.
+
+Jarvis has to be running on the laptop for this (see "Known limits"). Only your own chat is answered.
+
+## Phone calls from the laptop (Twilio)
+
+1. Get a Twilio account + phone number, put the SID / token / number and `OWNER_PHONE_NUMBER` in `.env`.
+2. Install cloudflared once: `winget install --id Cloudflare.cloudflared`. Leave `PUBLIC_BASE_URL=auto`:
+   when Jarvis starts it opens a free Cloudflare tunnel and points its calls at it. Nothing else to run.
+3. Calls to India need the India geo permission (Twilio console → Voice → Geo permissions).
+4. Without ElevenLabs credits, calls run in **simple mode** (Twilio's speech recognition + Google Telugu voice).
+   Each reply takes about 3–4 s today; the log shows `replied in N.Ns` for Jarvis's part of it.
+
+## Try a real phone call on a server
 
 1. Get a Twilio account + phone number, put the SID / token / number in `.env`.
 2. Expose your server: `ngrok http 8000`, put the https URL in `PUBLIC_BASE_URL`.
