@@ -99,6 +99,20 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   Risky commands never run offline. Speech-to-text is a cloud service (Deepgram), so with no internet at
   all use `--mode text`. Offline speech recognition (e.g. Vosk) is a possible next step.
 
+## "Call me when it's done" (`app/tools/when_done.py`)
+
+Say or text it to Jarvis; when the job ends you get a Telegram message and a phone call in Telugu
+(`CALL_LANGUAGE`) that reads out what happened. Add "just message me" for Telegram only.
+
+| Say | Tool | Done when |
+|---|---|---|
+| "call me when the download is done" | `call_me_when_download_done` | nothing in Downloads is still `.crdownload` / `.part` and the newest file hasn't changed for 10 s |
+| "call me when Blender is done" | `call_me_when_program_done` | that program's process has exited |
+| "run python train.py in my project folder and call me when it's done" | `run_and_call_me` (asks first) | the command exits; you hear success, or the exit code and its last line |
+
+"What are you watching?" lists them; "stop watching the download" stops one (a running command is
+stopped too). Watches live inside Jarvis: if Jarvis is closed they stop. Each gives up after 12 hours.
+
 ## Not done yet
 
 - Custom (non-`<select>`) dropdowns and file uploads in web forms.
