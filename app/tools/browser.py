@@ -137,7 +137,17 @@ async def first_video(query: str) -> str | None:
     return ids[0] if ids else None
 
 
-async def play_youtube(query: str, browser: str | None = None, result: int = 1) -> dict:
+# The last YouTube search, so "play the second one" / "play the next one" can follow it.
+_last_youtube: dict = {"query": "", "browser": None}
+
+
+async def play_youtube(query: str = "", browser: str | None = None, result: int = 1) -> dict:
+    follow_up = not (query or "").strip()  # "play the second one": same search, same browser
+    query = (query or "").strip() or _last_youtube["query"]
+    if not query:
+        return {"error": "What should I play? Say a song or video name."}
+    if follow_up:
+        browser = browser or _last_youtube["browser"]
     result = max(1, int(result or 1))
     try:
         if result == 1:
@@ -147,6 +157,7 @@ async def play_youtube(query: str, browser: str | None = None, result: int = 1) 
             video = ids[result - 1] if len(ids) >= result else None
     except httpx.HTTPError:
         video = None
+    _last_youtube.update(query=query, browser=browser)
     if video is None:  # couldn't pick one: show the results instead
         used = await asyncio.to_thread(_open_in, YOUTUBE_RESULTS + quote_plus(query), browser)
         return _result({"opened_results_for": query}, browser, used)
@@ -164,8 +175,9 @@ def get_tools() -> list[Tool]:
              params(["site"], site={"type": "string"}, browser=BROWSER_PARAM), open_website),
         Tool("play_youtube",
              "Play a song or video on YouTube in the browser, e.g. 'Naatu Naatu song'. Plays the top result; "
-             "result=2 plays the second one, and so on.",
-             params(["query"], query={"type": "string"}, browser=BROWSER_PARAM,
+             "result=2 plays the second one, and so on. For 'play the second video' or 'play the next one' "
+             "after an earlier YouTube request, leave query empty to reuse the last search.",
+             params([], query={"type": "string"}, browser=BROWSER_PARAM,
                     result={"type": "integer", "description": "which search result, 1 = top (default)"}),
              play_youtube),
     ]

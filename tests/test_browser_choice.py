@@ -92,3 +92,17 @@ def test_play_a_later_search_result(monkeypatch, opened):
     assert opened["default"][-1].endswith("aaaaaaaaaaa")
     out = run(browser.play_youtube("naatu naatu", result=9))  # fewer results: show the list
     assert out == {"opened_results_for": "naatu naatu"}
+
+
+def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
+    monkeypatch.setattr(browser, "_last_youtube", {"query": "", "browser": None})
+    assert "What should I play" in run(browser.play_youtube(""))["error"]
+
+    async def ids(q):
+        assert q == "telugu songs"
+        return ["aaaaaaaaaaa", "bbbbbbbbbbb"]
+
+    monkeypatch.setattr(browser, "video_ids", ids)
+    run(browser.play_youtube("telugu songs"))
+    assert run(browser.play_youtube(result=2)) == {"playing": "telugu songs", "result": 2}
+    assert opened["default"][-1].endswith("bbbbbbbbbbb")
