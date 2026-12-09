@@ -7,6 +7,9 @@ Needs only Twilio, so it is the fallback for languages without streaming STT
 
 from __future__ import annotations
 
+import logging
+import os
+import time
 from typing import AsyncIterator
 
 from app.config import Settings
@@ -18,6 +21,15 @@ from app.voice.messages import PIN_PLACEHOLDER
 from app.voice.twiml import gather_twiml, say_hangup_twiml
 
 MAX_SILENT_PROMPTS = 2
+
+log = logging.getLogger(__name__)
+
+
+def speech_timeout() -> str:
+    """CALL_SPEECH_TIMEOUT in .env: "auto" (default, fastest) or seconds of silence like 2, if
+    people get cut off mid-sentence."""
+    value = os.environ.get("CALL_SPEECH_TIMEOUT", "auto").strip().lower()
+    return value if value == "auto" or value.isdigit() and value != "0" else "auto"
 
 
 async def collect(chunks: AsyncIterator[BrainOutput]) -> tuple[str, bool]:
@@ -52,7 +64,7 @@ class SimpleFlow:
         action, no_input = self._urls(call_id, silent)
         return gather_twiml(
             text, voice=lang.twilio_voice, language=lang.code, action_url=action, no_input_url=no_input,
-            keypad=keypad,
+            keypad=keypad, speech_timeout=speech_timeout(), hints=self.settings.owner_name,
         )
 
     async def start(self, call_id: str) -> str:
@@ -85,10 +97,13 @@ class SimpleFlow:
         secret = rec.purpose == "verify"  # never store the PIN in the transcript
         await self.store.add_turn(call_id, Turn(role="user", text=PIN_PLACEHOLDER if secret else speech))
         ctx = context_from_record(rec)
+        started = time.monotonic()
         try:
             text, hangup = await collect(self.brain.respond(ctx, history, speech))
         except Exception:
+            log.exception("call %s: reply failed", call_id)
             text, hangup = lang.error, True
+        log.info("call %s: heard %r, replied in %.1fs", call_id, speech, time.monotonic() - started)
         if text:
             await self.store.add_turn(call_id, Turn(role="assistant", text=text))
         # ctx.purpose changes from "verify" to "assistant" once the PIN is right

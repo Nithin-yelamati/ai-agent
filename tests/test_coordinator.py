@@ -247,10 +247,24 @@ def test_task_call_hangs_up_after_max_turns():
     assert collect(brain(llm).respond(outbound(), history, "hmm"))[-1] is HANGUP
 
 
-def test_task_call_llm_failure_says_bye():
+def test_task_call_llm_failure_asks_again_instead_of_hanging_up():
     llm = ScriptedLLM(RuntimeError("down"))
     out = collect(brain(llm).respond(outbound(language="en-IN"), [], "yes"))
+    assert out == ["Sorry, I couldn't hear you. Could you say that again?"]  # no HANGUP
+
+
+def test_task_call_llm_failure_on_the_last_turn_says_bye():
+    llm = ScriptedLLM(RuntimeError("down"))
+    history = [Turn("user", "hmm")] * (MAX_TASK_TURNS - 1)
+    out = collect(brain(llm).respond(outbound(language="en-IN"), history, "yes"))
     assert out == ["Thank you! I'll let Hemanth know. Bye!", HANGUP]
+
+
+def test_task_call_prompt_handles_cut_off_speech_and_asks_for_more():
+    llm = ScriptedLLM(say("Okay."))
+    collect(brain(llm).respond(outbound(language="en-IN"), [], "yes I"))
+    system = llm.requests[0]["system"]
+    assert "cut off" in system and "anything else" in system
 
 
 def test_outbound_without_task_never_reaches_coordinator():
