@@ -111,6 +111,21 @@ def test_close_app_is_graceful_and_protects_windows(monkeypatch, windows):
     assert "isn't running" in run(apps.close_app("Notepad"))["error"]
 
 
+def test_close_app_finds_an_unknown_app_by_its_description(monkeypatch, windows):
+    shell = Recorder(done("INFO: No tasks are running"), done("SUCCESS"))
+    ps = Recorder(done("ms-teams\n"))
+    monkeypatch.setattr(apps, "run", shell)
+    monkeypatch.setattr(apps, "powershell", ps)
+    assert run(apps.close_app("Microsoft Teams")) == {"closed": "Microsoft Teams"}
+    assert shell.calls[1][0][0] == ["taskkill", "/IM", "ms-teams.exe"]
+    assert ps.calls[0][1] == {"query": "microsoft teams"}  # the name goes in as data, not code
+    monkeypatch.setattr(apps, "run", Recorder(done("INFO: No tasks are running")))
+    monkeypatch.setattr(apps, "powershell", Recorder(done("")))
+    assert "isn't running" in run(apps.close_app("Zoom Workplace"))["error"]
+    monkeypatch.setattr(apps, "powershell", Recorder(done("explorer\n")))
+    assert "won't close" in run(apps.close_app("Windows Explorer"))["error"]
+
+
 def test_switch_to_app_passes_the_name_as_data_not_code(monkeypatch, windows):
     ps = Recorder(done("Inbox - Google Chrome\n"), done(""))
     monkeypatch.setattr(apps, "powershell", ps)

@@ -176,6 +176,18 @@ async def _running(image: str) -> bool:
     return image.lower() in out.stdout.lower()
 
 
+async def _process_by_description(key: str) -> str | None:
+    """The exe of an open app whose own description is the name said ("Microsoft Teams" -> ms-teams.exe).
+    Not window titles: "close report" mustn't close every Word window."""
+    script = ("$q = $env:ARG_QUERY.ToLower();"
+              "$p = Get-Process | Where-Object { $_.MainWindowTitle -and $_.Description -and "
+              "$_.Description.ToLower() -eq $q } | Select-Object -First 1;"
+              "if ($p) { $p.ProcessName }")
+    out = await powershell(script, query=key)
+    found = out.stdout.strip()
+    return f"{found}.exe" if found and re.fullmatch(r"[\w.\- ]+", found) else None
+
+
 async def close_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -185,7 +197,12 @@ async def close_app(name: str) -> dict:
     if image.lower() in PROTECTED:
         return {"error": f"I won't close {name}: Windows or the assistant needs it."}
     if not await _running(image):
-        return {"error": f"{name} isn't running."}
+        found = None if known else await _process_by_description(key)
+        if found is None:
+            return {"error": f"{name} isn't running."}
+        image = found  # "Microsoft Teams" runs as ms-teams.exe
+        if image.lower() in PROTECTED:
+            return {"error": f"I won't close {name}: Windows or the assistant needs it."}
     # No /F: asks the app to close like clicking X, so it can offer to save work.
     out = await run(["taskkill", "/IM", image])
     if out.returncode != 0:
