@@ -798,6 +798,7 @@ def test_offline_brightness(offline_tools, monkeypatch):
 
 def test_offline_help_lists_websites():
     assert "website" in offline.OFFLINE_HELP and "volume or brightness" in offline.OFFLINE_HELP
+    assert "pause or skip a song" in offline.OFFLINE_HELP
 
 
 def test_parse_day_spoken_dates():

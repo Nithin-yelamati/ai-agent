@@ -30,8 +30,8 @@ log = logging.getLogger(__name__)
 
 AI_HOST = ("generativelanguage.googleapis.com", 443)
 OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app or a website, change "
-                "the volume or brightness, lock the laptop, take a screenshot, set a quick reminder, or "
-                "add a note or to-do.")
+                "the volume or brightness, pause or skip a song, lock the laptop, take a screenshot, set a "
+                "quick reminder, or add a note or to-do.")
 
 Handler = Callable[[re.Match], Awaitable[str]]
 
