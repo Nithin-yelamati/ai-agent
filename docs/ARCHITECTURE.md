@@ -158,12 +158,14 @@ laptop and phone (`BRAIN_IMPL`), so all three behave the same.
 |---|---|---|
 | How | Twilio Media Stream → Deepgram STT → Brain → ElevenLabs TTS | Twilio `<Gather>` + `<Say>` per turn |
 | Needs | Twilio + Deepgram + ElevenLabs keys | Twilio only |
-| Latency | low, streaming | ~1–2 s per turn |
+| Latency | low, streaming | ~3–4 s per turn on real Telugu calls (Dec 2026) |
 | Interrupting | yes (barge-in) | no |
 | Languages | en-IN, hi-IN | en-IN, hi-IN, te-IN |
 
 Calls fall back to simple mode automatically when realtime keys are missing or the
 language has no streaming STT configured (`stt_code=None` in `app/voice/languages.py`).
+They also fall back when ElevenLabs refuses (no credits / 401), so the caller never hears silence
+(`OutboundService._mode`). Telugu calls use Twilio's `Google.te-IN-Chirp3-HD-Charon` voice.
 
 ## Voice track roadmap (Nithin)
 
