@@ -60,7 +60,10 @@ PROTECTED = {"explorer.exe", "python.exe", "pythonw.exe", "py.exe", "svchost.exe
 def normalize(name: str) -> str:
     n = re.sub(r"\s+", " ", name.strip().lower())
     n = re.sub(r"^(the|my) ", "", n)
-    return re.sub(r" (app|application)$", "", n)
+    n = re.sub(r" (app|application)$", "", n)
+    # "Brave browser", "Chrome web browser" -> "brave", "chrome" (but "Tor Browser" stays itself)
+    short = re.sub(r" (web )?browser$", "", n)
+    return short if short != n and short in KNOWN_APPS else n
 
 
 # ---- finding an app ----------------------------------------------------------

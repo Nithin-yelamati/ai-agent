@@ -52,6 +52,13 @@ def test_find_app_tries_known_launch_targets_in_order(monkeypatch):
     assert apps.find_app("Settings") == "ms-settings:"
 
 
+def test_normalize_drops_browser_after_a_known_browser():
+    assert apps.normalize("Brave browser") == "brave"
+    assert apps.normalize("the Chrome web browser") == "chrome"
+    assert apps.normalize("Tor Browser") == "tor browser"  # not a known app without "browser"
+    assert apps.normalize("browser") == "browser"
+
+
 def test_find_app_unknown_name_uses_start_menu_then_path(monkeypatch):
     monkeypatch.setattr(apps, "_app_paths", lambda exe: None)
     monkeypatch.setattr(apps, "_start_menu", lambda n: None)
