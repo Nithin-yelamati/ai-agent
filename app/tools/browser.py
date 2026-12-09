@@ -125,23 +125,34 @@ async def open_website(site: str, browser: str | None = None) -> dict:
     return _result({"opened": url}, browser, used)
 
 
-async def first_video(query: str) -> str | None:
+async def video_ids(query: str) -> list[str]:
+    """YouTube's results for query, in order (no repeats)."""
     async with httpx.AsyncClient(timeout=8, headers={"Accept-Language": "en"}) as http:
         r = await http.get(YOUTUBE_RESULTS + quote_plus(query))
-    m = _VIDEO_ID.search(r.text)
-    return m.group(1) if m else None
+    return list(dict.fromkeys(_VIDEO_ID.findall(r.text)))
 
 
-async def play_youtube(query: str, browser: str | None = None) -> dict:
+async def first_video(query: str) -> str | None:
+    ids = await video_ids(query)
+    return ids[0] if ids else None
+
+
+async def play_youtube(query: str, browser: str | None = None, result: int = 1) -> dict:
+    result = max(1, int(result or 1))
     try:
-        video = await first_video(query)
+        if result == 1:
+            video = await first_video(query)
+        else:
+            ids = await video_ids(query)
+            video = ids[result - 1] if len(ids) >= result else None
     except httpx.HTTPError:
         video = None
     if video is None:  # couldn't pick one: show the results instead
         used = await asyncio.to_thread(_open_in, YOUTUBE_RESULTS + quote_plus(query), browser)
         return _result({"opened_results_for": query}, browser, used)
     used = await asyncio.to_thread(_open_in, f"https://www.youtube.com/watch?v={video}", browser)
-    return _result({"playing": query}, browser, used)
+    out = {"playing": query} if result == 1 else {"playing": query, "result": result}
+    return _result(out, browser, used)
 
 
 def get_tools() -> list[Tool]:
@@ -152,6 +163,9 @@ def get_tools() -> list[Tool]:
              "('Gmail', 'YouTube', 'Instagram', 'Google Drive').",
              params(["site"], site={"type": "string"}, browser=BROWSER_PARAM), open_website),
         Tool("play_youtube",
-             "Play a song or video on YouTube in the browser: plays the top result, e.g. 'Naatu Naatu song'.",
-             params(["query"], query={"type": "string"}, browser=BROWSER_PARAM), play_youtube),
+             "Play a song or video on YouTube in the browser, e.g. 'Naatu Naatu song'. Plays the top result; "
+             "result=2 plays the second one, and so on.",
+             params(["query"], query={"type": "string"}, browser=BROWSER_PARAM,
+                    result={"type": "integer", "description": "which search result, 1 = top (default)"}),
+             play_youtube),
     ]

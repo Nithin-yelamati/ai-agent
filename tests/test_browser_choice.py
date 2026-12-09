@@ -79,3 +79,16 @@ def test_ordering_and_booking_sites_by_name():
     assert browser.site_url("IRCTC website") == "https://www.irctc.co.in"
     assert browser.site_url("BookMyShow") == "https://in.bookmyshow.com"
     assert browser.site_url("prime video") == "https://www.primevideo.com"
+
+
+def test_play_a_later_search_result(monkeypatch, opened):
+    async def ids(q):
+        return ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+
+    monkeypatch.setattr(browser, "video_ids", ids)
+    assert run(browser.play_youtube("naatu naatu", result=2)) == {"playing": "naatu naatu", "result": 2}
+    assert opened["default"][-1] == "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+    assert run(browser.play_youtube("naatu naatu"))["playing"] == "naatu naatu"  # top result as before
+    assert opened["default"][-1].endswith("aaaaaaaaaaa")
+    out = run(browser.play_youtube("naatu naatu", result=9))  # fewer results: show the list
+    assert out == {"opened_results_for": "naatu naatu"}
