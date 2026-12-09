@@ -772,7 +772,7 @@ def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
     assert {t.name for t in tools if t.confirm} == {"delete_note", "remove_todo", "reply_email", "send_email",
-                                                  "send_whatsapp"}
+                                                  "send_whatsapp", "send_written_email"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):
@@ -1005,3 +1005,34 @@ def test_offline_scroll_commands(monkeypatch):
     assert "Say stop" in run(offline.handle("scroll up the page"))
     assert run(offline.handle("stop scrolling")) == "Stopped."
     assert did == ["auto_scroll_down", "auto_scroll_down", "auto_scroll_up"]
+
+
+def test_write_an_email_in_the_browser_then_send_it_after_yes(monkeypatch):
+    from app.tools import _shell, keyboard
+    from app.tools import browser as web
+
+    opened, keys = [], []
+
+    async def go(url, browser=None, new_tab=False):
+        opened.append(url)
+        return "chrome"
+
+    monkeypatch.setattr(web, "_go", go)
+    monkeypatch.setattr(keyboard, "_send", keys.append)
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    monkeypatch.setattr(google, "_draft", {})
+    assert "full email address" in run(google.write_email("Ravi", "Hi", "x"))["error"]
+
+    out = run(google.write_email("ravi@example.com", "Running late", "Hi Ravi, I'll be 10 minutes late & sorry."))
+    assert out["written_to"] == "ravi@example.com" and "Nothing is sent" in out["next"]
+    assert opened[-1].startswith("https://mail.google.com/mail/?view=cm&fs=1&to=ravi%40example.com&su=Running+late")
+    assert "late+%26+sorry" in opened[-1] and keys == []  # written, not sent
+
+    assert "not hemanth@x.com" in run(google.send_written_email("hemanth@x.com"))["error"]  # asked about Ravi
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "Inbox - WhatsApp")
+    assert "isn't in front" in run(google.send_written_email("ravi@example.com"))["error"] and keys == []
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "Compose Mail - Gmail - Google Chrome")
+    assert run(google.send_written_email("Ravi@Example.com")) == {"sent_email_to": "ravi@example.com",
+                                                               "subject": "Running late"}
+    assert keys == [keyboard.chord((0x11, 0x0D))]  # Ctrl+Enter, once
+    assert "no email written" in run(google.send_written_email("ravi@example.com"))["error"]  # never twice

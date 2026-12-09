@@ -315,6 +315,55 @@ async def send_email(to: str, subject: str, text: str) -> dict:
     return {"sent_email_to": to, "subject": msg["Subject"]}
 
 
+# ---- Gmail in the owner's browser (works without the Google sign-in above) -----------------
+
+COMPOSE_URL = "https://mail.google.com/mail/?view=cm&fs=1&"
+SEND_KEYS = (0x11, 0x0D)  # Ctrl+Enter: Gmail's "send" in the compose window
+_draft: dict = {}  # the email written last, so send_written_email sends exactly that one
+
+
+def compose_link(to: str, subject: str, text: str) -> str:
+    from urllib.parse import urlencode
+
+    return COMPOSE_URL + urlencode({"to": to, "su": subject, "body": text})
+
+
+async def write_email(to: str, subject: str, text: str, browser: str = "") -> dict:
+    """Open Gmail's 'new email' window in the owner's browser, already filled in. Nothing is sent."""
+    from app.tools import browser as web
+
+    to = to.strip()
+    if not EMAIL_ADDRESS.match(to):
+        return {"error": f"I need a full email address for {to or 'the recipient'}, like name@gmail.com."}
+    subject = subject.strip() or "(no subject)"
+    used = await web._go(compose_link(to, subject, text), browser or None)
+    _draft.clear()
+    _draft.update(to=to.lower(), subject=subject)
+    return {"written_to": to, "subject": subject, "browser": used,
+            "next": "Nothing is sent yet. Ask the owner to check it; after they say yes, send_written_email."}
+
+
+async def send_written_email(to: str) -> dict:
+    """Send the email write_email opened: Ctrl+Enter in that Gmail window, only if it's in front."""
+    from app.tools._shell import foreground_title, is_windows
+    from app.tools.keyboard import _send, chord
+
+    if not _draft:
+        return {"error": "There's no email written yet; use write_email first."}
+    if to.strip().lower() != _draft["to"]:
+        return {"error": f"The email I wrote is to {_draft['to']}, not {to}. Ask the owner again."}
+    if not is_windows():
+        return {"error": "Sending from the browser works on Windows only."}
+    title = await asyncio.to_thread(foreground_title)
+    if "gmail" not in title.lower():  # never press Ctrl+Enter in some other window
+        return {"error": "The Gmail window isn't in front, so I didn't send it. Press Send in Gmail, or "
+                         "bring it to the front and ask again."}
+    await asyncio.to_thread(_send, chord(SEND_KEYS))
+    sent = dict(_draft)
+    _draft.clear()
+    return {"sent_email_to": sent["to"], "subject": sent["subject"]}
+
+
 EMAIL_WHICH = {"type": "string", "description": "id or number from list_emails ('2', 'second'); empty = the "
                                       "email just read or listed first"}
 
@@ -355,6 +404,19 @@ def get_tools() -> list[Tool]:
              params(["to", "subject", "text"], to={"type": "string", "description": "email address"},
                     subject={"type": "string"}, text={"type": "string", "description": "the email body"}),
              send_email, confirm='Send an email to {to}, subject "{subject}": "{text}"?'),
+        Tool("write_email",
+             "Write a new email in Gmail in the owner's browser, filled in and shown on screen, without "
+             "sending it. Use this when Google isn't connected, or when the owner wants to see it first. "
+             "Needs the full email address.",
+             params(["to", "subject", "text"], to={"type": "string", "description": "email address"},
+                    subject={"type": "string"}, text={"type": "string", "description": "the email body"},
+                    browser={"type": "string", "description": "only if the owner named a browser"}),
+             write_email),
+        Tool("send_written_email",
+             "Send the email write_email just opened (presses Send in that Gmail window). Only after the "
+             "owner said yes; 'to' is its address.",
+             params(["to"], to={"type": "string"}), send_written_email,
+             confirm="Send the email to {to} now?"),
     ]
 
 
