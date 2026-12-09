@@ -165,6 +165,17 @@ def test_brightness_on_a_screen_without_support(monkeypatch, windows):
     assert ps.calls[0][1] == {"level": "70"}
 
 
+def test_change_brightness_from_the_current_level(monkeypatch, windows):
+    ps = Recorder(done(" 60 "), done("ok"))
+    monkeypatch.setattr(system, "powershell", ps)
+    assert run(system.change_brightness(20)) == {"brightness": 80}
+    assert ps.calls[1][1] == {"level": "80"}
+    monkeypatch.setattr(system, "powershell", Recorder(done("90"), done("ok")))
+    assert run(system.change_brightness(30)) == {"brightness": 100}  # never above 100
+    monkeypatch.setattr(system, "powershell", Recorder(done("")))
+    assert "can't be changed" in run(system.change_brightness(-20))["error"]
+
+
 # ---- files --------------------------------------------------------------------
 
 
