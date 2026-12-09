@@ -51,6 +51,44 @@ def parse_time(text: str) -> tuple[int, int]:
     return hour, minute
 
 
+MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september",
+          "october", "november", "december"]
+
+
+def _month(word: str) -> int | None:
+    word = word.rstrip(".")
+    for i, name in enumerate(MONTHS, start=1):
+        if len(word) >= 3 and name.startswith(word):  # "dec", "sept", "december"
+            return i
+    return None
+
+
+def _spoken_date(d: str, today: date) -> date | None:
+    """'24 december', 'december 24th', 'the 15th' (this month, or next if it's gone) -> the next such day."""
+    d = re.sub(r"^(?:on )?(?:the )?", "", d)
+    d = re.sub(r"(\d{1,2})(?:st|nd|rd|th)\b", r"\1", d).replace(",", "").replace(" of ", " ")
+    m = re.fullmatch(r"(\d{1,2}) ([a-z.]+)(?: (\d{4}))?|([a-z.]+) (\d{1,2})(?: (\d{4}))?|(\d{1,2})", d)
+    if not m:
+        return None
+    if m.group(7):  # just a day number
+        day, month, year = int(m.group(7)), today.month, today.year
+        if day < today.day:
+            month, year = (1, year + 1) if month == 12 else (month + 1, year)
+    else:
+        day = int(m.group(1) or m.group(5))
+        month = _month(m.group(2) or m.group(4))
+        year = int(m.group(3) or m.group(6) or today.year)
+        if month is None:
+            return None
+    try:
+        when = date(year, month, day)
+    except ValueError:
+        raise WhenError(f"{d!r} isn't a real date.") from None
+    if when < today and not (m.group(3) or m.group(6)):
+        when = when.replace(year=when.year + 1)  # "5 january" said in December = next year
+    return when
+
+
 def parse_day(text: str, today: date) -> date | None:
     """None = no day given."""
     d = text.strip().lower()
@@ -66,6 +104,9 @@ def parse_day(text: str, today: date) -> date | None:
     if d in WEEKDAYS:
         ahead = (WEEKDAYS.index(d) - today.weekday()) % 7
         return today + timedelta(days=ahead or 7)  # "friday" said on a Friday = next week
+    spoken_date = _spoken_date(d, today)
+    if spoken_date:
+        return spoken_date
     try:
         return date.fromisoformat(d)
     except ValueError:

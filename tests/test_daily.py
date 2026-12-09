@@ -5,7 +5,7 @@ import asyncio
 import base64
 import email
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 import pytest
@@ -693,3 +693,16 @@ def test_offline_brightness(offline_tools, monkeypatch):
 
 def test_offline_help_lists_websites():
     assert "website" in offline.OFFLINE_HELP and "volume or brightness" in offline.OFFLINE_HELP
+
+
+def test_parse_day_spoken_dates():
+    today = NOW.date()  # Tuesday 1 December 2026
+    assert _when.parse_day("24 December", today) == date(2026, 12, 24)
+    assert _when.parse_day("Dec 24th", today) == date(2026, 12, 24)
+    assert _when.parse_day("the 15th", today) == date(2026, 12, 15)
+    assert _when.parse_day("5th of January", today) == date(2027, 1, 5)  # gone this year: next year
+    assert _when.parse_day("march 3, 2027", today) == date(2027, 3, 3)
+    with pytest.raises(_when.WhenError, match="real date"):
+        _when.parse_day("31 february", today)
+    with pytest.raises(_when.WhenError):
+        _when.parse_day("someday", today)
