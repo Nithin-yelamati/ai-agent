@@ -165,9 +165,10 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:the |my )?(?:volume|sound)(?: up| down)? (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"), _volume),
     (_p(r"(?:put |turn |set )?(?:the )?volume (?:on |at |to )?(?P<n>full|max|maximum)|"
         r"(?P<n2>full|max|maximum) volume"), _volume_full),
-    (_p(r"(?:turn (?:the )?volume up|volume up|louder|increase (?:the )?volume)"), _louder),
-    (_p(r"(?:turn (?:the )?volume down|volume down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"),
-     _quieter),
+    (_p(r"(?:turn (?:the |my )?(?:volume|sound) up|volume up|louder|"
+        r"(?:increase|raise) (?:the |my )?(?:volume|sound))"), _louder),
+    (_p(r"(?:turn (?:the |my )?(?:volume|sound) down|volume down|quieter|"
+        r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
     (_p(r"(?:set )?(?:the )?(?:screen )?brightness (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _brightness),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
