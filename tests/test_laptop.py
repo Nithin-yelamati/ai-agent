@@ -76,6 +76,23 @@ def test_open_app(monkeypatch, windows):
     assert "couldn't find" in run(apps.open_app("Foo"))["error"]
 
 
+def test_open_app_site_in_a_browser_opens_the_website(monkeypatch, windows):
+    from app.tools import browser
+
+    monkeypatch.setattr(apps, "find_app", lambda n: None)
+    opened = []
+
+    async def open_website(site, browser=None):
+        opened.append((site, browser))
+        return {"opened": site, "browser": browser}
+
+    monkeypatch.setattr(browser, "open_website", open_website)
+    assert run(apps.open_app("YouTube in Chrome")) == {"opened": "YouTube", "browser": "Chrome"}
+    assert run(apps.open_app("Gmail on the Brave browser"))["browser"] == "Brave"
+    assert opened == [("YouTube", "Chrome"), ("Gmail", "Brave")]
+    assert "couldn't find" in run(apps.open_app("Notes in Safari"))["error"]  # not a browser we know
+
+
 def test_tools_say_so_when_not_on_windows(monkeypatch):
     monkeypatch.setattr(apps, "is_windows", lambda: False)
     monkeypatch.setattr(system, "is_windows", lambda: False)

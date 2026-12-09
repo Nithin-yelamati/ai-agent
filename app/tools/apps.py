@@ -66,6 +66,10 @@ def normalize(name: str) -> str:
     return short if short != n and short in KNOWN_APPS else n
 
 
+# "YouTube in Chrome", "Gmail on Brave browser": a website in a browser, not an app.
+_SITE_IN_BROWSER = re.compile(r"^(?P<site>.+?) (?:in|on) (?:the )?(?P<browser>[a-z ]+?)(?: (?:web )?browser)?$", re.I)
+
+
 # ---- finding an app ----------------------------------------------------------
 
 
@@ -146,6 +150,11 @@ async def open_app(name: str) -> dict:
         return NOT_WINDOWS
     target = await asyncio.to_thread(find_app, name)
     if target is None:
+        from app.tools import browser
+
+        m = _SITE_IN_BROWSER.match(name.strip())
+        if m and browser.browser_key(m["browser"]):  # "YouTube in Chrome": open the site in that browser
+            return await browser.open_website(m["site"], browser=m["browser"])
         return {"error": f"I couldn't find an app called {name!r} on this laptop."}
     await asyncio.to_thread(_launch, target)
     return {"opened": name}
