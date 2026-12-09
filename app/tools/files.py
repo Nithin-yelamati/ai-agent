@@ -17,9 +17,11 @@ from datetime import datetime
 from pathlib import Path
 
 from app.agents.base import Tool, params
+from app.tools import _pick
 from app.tools._shell import KNOWN_FOLDERS, home, known_folder
 
 MAX_RESULTS = 10
+_recent: dict = {"found": [], "last": None}  # the last find_file list, and the file opened last
 SEARCH_SECONDS = 8.0
 SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "AppData", "$RECYCLE.BIN"}
 # Opening these would run a program: apps go through open_app instead.
@@ -113,11 +115,12 @@ async def find_file(query: str, folder: str = "") -> dict:
     deadline = time.monotonic() + SEARCH_SECONDS
     hits, finished = await asyncio.to_thread(search, query, roots, deadline=deadline)
     hits.sort(key=_modified, reverse=True)  # newest first: usually the one they mean
+    _recent["found"] = hits[:MAX_RESULTS]  # "open the second one" next
     out: dict = {
         "files": [
-            {"name": p.name, "path": str(p), "folder": p.parent.name, "is_folder": p.is_dir(),
+            {"number": n, "name": p.name, "path": str(p), "folder": p.parent.name, "is_folder": p.is_dir(),
              "modified": datetime.fromtimestamp(_modified(p)).strftime("%Y-%m-%d")}
-            for p in hits[:MAX_RESULTS]
+            for n, p in enumerate(hits[:MAX_RESULTS], 1)
         ],
         "total_found": len(hits),
     }
@@ -133,18 +136,37 @@ def _open(path: Path) -> None:
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
+def _from_recent(said: str) -> Path | None:
+    """'the second one' / '2' -> from the last find_file list; 'it' / 'that one' -> the one just used,
+    or the only one found."""
+    found = _recent["found"]
+    if _pick.is_this_one(said):
+        return _recent["last"] or (found[0] if len(found) == 1 else None)
+    n = _pick.which_number(said, len(found))
+    return found[n - 1] if n else None
+
+
+def _target(path: str) -> Path:
+    return known_folder(path) or _from_recent(path) or Path(path).expanduser()
+
+
 async def open_file(path: str) -> dict:
-    target = known_folder(path) or Path(path).expanduser()
+    target = _target(path)
     if not target.exists():
+        found = _recent["found"]
+        if found and (_pick.is_this_one(path) or _pick.position(path) is not None):  # unclear: ask
+            return {"error": "Which one? Ask the owner.", "found": [f"{n}. {p.name}" for n, p in
+                                                                    enumerate(found, 1)]}
         return {"error": f"There's no file at {path}. Use find_file first."}
     if target.is_file() and target.suffix.lower() in RUNNABLE:
         return {"error": f"{target.name} is a program or script; I only open documents and folders."}
     await asyncio.to_thread(_open, target)
+    _recent["last"] = target
     return {"opened": target.name}
 
 
 async def move_file(path: str, to_folder: str) -> dict:
-    source = Path(path).expanduser()
+    source = Path(path).expanduser()  # a real path: the owner was asked about exactly this one
     if not source.exists():
         return {"error": f"There's no file at {path}."}
     dest_dir = known_folder(to_folder) or Path(to_folder).expanduser()

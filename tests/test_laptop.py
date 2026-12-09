@@ -198,6 +198,7 @@ def test_change_brightness_from_the_current_level(monkeypatch, windows):
 def profile(tmp_path, monkeypatch):
     monkeypatch.setattr(_shell, "home", lambda: tmp_path)
     monkeypatch.setattr(files, "home", lambda: tmp_path)
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
 
     def make(rel: str, age_days: float = 0) -> str:
         path = tmp_path / rel
@@ -249,6 +250,30 @@ def test_open_file_refuses_programs(profile, monkeypatch):
     for runs_something in ("Desktop/Game.lnk", "Downloads/tool.jar", "Desktop/site.url"):
         assert "program or script" in run(files.open_file(profile(runs_something)))["error"]
     assert len(opened) == 1
+
+
+def test_open_the_second_one_after_a_search(profile, monkeypatch):
+    opened = []
+    monkeypatch.setattr(files, "_open", opened.append)
+    new = profile("Documents/Resume_2025.pdf", age_days=1)
+    old = profile("Downloads/resume-old.pdf", age_days=30)
+    out = run(files.find_file("resume"))
+    assert [f["number"] for f in out["files"]] == [1, 2]
+    assert run(files.open_file("the second one")) == {"opened": "resume-old.pdf"}
+    assert run(files.open_file("it")) == {"opened": "resume-old.pdf"}  # the one just opened
+    assert run(files.open_file("1st")) == {"opened": "Resume_2025.pdf"}
+    assert [str(p) for p in opened] == [old, old, new]
+    assert "Which one" in run(files.open_file("the fifth one"))["error"]  # only two were found
+    assert run(files.open_file("documents")) == {"opened": "Documents"}  # a folder name stays a folder
+
+
+def test_open_it_needs_one_clear_file(profile, monkeypatch):
+    monkeypatch.setattr(files, "_open", lambda p: None)
+    profile("Documents/a.pdf")
+    profile("Documents/b.pdf")
+    run(files.find_file("pdf"))
+    out = run(files.open_file("that one"))  # two found, none opened yet: ask
+    assert "Which one" in out["error"] and sorted(f[3:] for f in out["found"]) == ["a.pdf", "b.pdf"]
 
 
 def test_move_file_never_overwrites(profile, tmp_path):
