@@ -58,6 +58,11 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [ ] Live call translation (Telugu ⇄ English)
 - [ ] Voice recognition so only the owner can control it
 
+**Use it from your phone** (Voice – Nithin)
+- [x] Telegram bot inside Jarvis: text it or send a voice note, it does the job and answers by text + voice
+- [x] Works for anything the laptop assistant does, including "call Hemanth and tell him I'm busy"
+- [ ] Works with the laptop off (needs a small always-on server; see "Known limits")
+
 **Brain & memory** (Brain – Hemanth)
 - [x] Remembers preferences and people ("call Amma" knows the number)
 - [x] Multi-step tasks ("save Ravi's number and text him I'm late"; steps in order, one confirmation)
