@@ -261,6 +261,7 @@ class OfflineFallbackBrain:
         self.primary = primary
         self.is_online = is_online or OnlineCheck()
         self.ai_down = _ai_down_messages()
+        self._last_text = ""  # the latest request, for offline_announce
 
     def __getattr__(self, name: str):  # memory, user_id, ... (used for speech key terms)
         return getattr(self.primary, name)
@@ -269,6 +270,7 @@ class OfflineFallbackBrain:
         return self.primary.opening(ctx)
 
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
+        self._last_text = user_text
         if not await self.is_online():
             yield await handle(user_text) or OFFLINE_HELP
             return
@@ -280,6 +282,26 @@ class OfflineFallbackBrain:
                 return
             first = False
             yield chunk
+
+    def offline_announce(self, announce: Callable):
+        """Wraps the real brain's announce. A slow request finishes in the background and its result
+        is announced later; if that result is "the AI is down", do the request with the offline
+        commands instead when it is one of them ("open settings", "volume to 100")."""
+
+        def wrapped(text: str, language: str | None = None):
+            request = self._last_text
+            if text.strip() not in self.ai_down or not request:
+                return announce(text, language)
+
+            async def fallback() -> None:
+                local = await handle(request)
+                out = announce(local or text, language)
+                if asyncio.iscoroutine(out):
+                    await out
+
+            return asyncio.ensure_future(fallback())
+
+        return wrapped
 
     async def summarize(self, ctx: CallContext, history: list[Turn]) -> CallResult:
         try:

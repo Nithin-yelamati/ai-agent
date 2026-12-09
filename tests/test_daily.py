@@ -805,3 +805,24 @@ def test_daily_agent_knows_spoken_dates_and_removing_todos():
     from app.agents.daily import INSTRUCTIONS
 
     assert "24 December" in INSTRUCTIONS and "remove_todo" in INSTRUCTIONS and "clear_done_todos" in INSTRUCTIONS
+
+
+def test_offline_announce_does_a_failed_background_request_itself(offline_tools):
+    async def online():
+        return True
+
+    brain = offline.OfflineFallbackBrain(EchoBrain("Opening it."), is_online=online)
+    heard = []
+    announce = brain.offline_announce(lambda text, language=None: heard.append(text))
+
+    async def scenario():
+        await collect(brain.respond(CTX, [], "open VS Code"))
+        announce("Done, VS Code is open.")  # a normal result goes straight through
+        down = next(iter(brain.ai_down))
+        await announce(down)  # the AI failed in the background: do it offline
+        brain._last_text = "write me a poem"
+        await announce(down)  # not an offline command: the real message
+
+    run(scenario())
+    assert heard == ["Done, VS Code is open.", "Opening VS Code.", next(iter(brain.ai_down))]
+    assert [d[0] for d in offline_tools] == ["open_app"]
