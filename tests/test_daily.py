@@ -846,3 +846,22 @@ def test_offline_patterns_match_the_whole_sentence(offline_tools):
                           "turn on bluetooth and call Ravi"):
         assert run(offline.handle(not_a_command)) is None, not_a_command
     assert run(offline.handle("note: parking on level 2")) == "Noted."
+
+def test_offline_media_keys(offline_tools, monkeypatch):
+    from app.tools import browser
+
+    pressed = []
+
+    async def browser_control(action, browser=None, number=None):
+        pressed.append(action)
+        return {"done": action}
+
+    monkeypatch.setattr(browser, "browser_control", browser_control)
+    assert run(offline.handle("pause the music")) == "Done."
+    assert run(offline.handle("resume")) == "Done."
+    assert run(offline.handle("next song")) == "Next one."
+    assert run(offline.handle("skip this song")) == "Next one."
+    assert run(offline.handle("play the previous track")) == "Previous one."
+    assert pressed == ["play_pause", "play_pause", "next_track", "next_track", "previous_track"]
+    assert run(offline.handle("play Naatu Naatu")) is None  # a song name needs the AI (YouTube)
+    assert run(offline.handle("stop")) is None  # "stop" means stop talking, never play/pause

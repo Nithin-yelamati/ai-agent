@@ -66,6 +66,19 @@ def _level(m: re.Match) -> int:
     return _NUMBER_WORDS[n] if n in _NUMBER_WORDS else int(n)
 
 
+async def _media(m: re.Match) -> str:
+    from app.tools import browser
+
+    said = m.group(0).lower()
+    if "next" in said or "skip" in said:
+        action, ok = "next_track", "Next one."
+    elif "previous" in said or "last" in said or "back" in said:
+        action, ok = "previous_track", "Previous one."
+    else:
+        action, ok = "play_pause", "Done."
+    return _done(await browser.browser_control(action), ok)
+
+
 async def _site_in_browser(m: re.Match) -> str:
     from app.tools import browser
 
@@ -181,6 +194,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:turn (?:the |my )?(?:volume|sound) down|volume down|quieter|"
         r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
+    (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
+        r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
+        r"go back a (?:song|track)"), _media),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
      _brightness),
     (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"
