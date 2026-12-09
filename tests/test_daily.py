@@ -727,3 +727,9 @@ def test_parse_day_spoken_dates():
         _when.parse_day("31 february", today)
     with pytest.raises(_when.WhenError):
         _when.parse_day("someday", today)
+
+
+def test_daily_agent_knows_spoken_dates_and_removing_todos():
+    from app.agents.daily import INSTRUCTIONS
+
+    assert "24 December" in INSTRUCTIONS and "remove_todo" in INSTRUCTIONS and "clear_done_todos" in INSTRUCTIONS
