@@ -49,6 +49,11 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Laptop mic + speaker voice loop (follow-ups, interrupting, text mode)
 - [x] Wake word for hands-free use ("hey jarvis", offline)
 - [x] Answer calls when busy: ring you first, else take a message and SMS it to you
+- [x] Calls are in Telugu by default (`CALL_LANGUAGE`), with a real back-and-forth: answers "who is this?",
+      takes messages for you, asks "anything else?" before hanging up, and sends you the result on Telegram
+- [x] "Call me at 6 to ..." rings your own phone and reads the reminder out
+- [x] Scheduled calls to others: "call Hemanth at 6 pm and ask if he's free" (one-off routine)
+- [x] Keeps talking when ElevenLabs credits run out: free Microsoft voices on the laptop, Twilio's voice on calls
 - [ ] Book things by phone ("book a table for 4 at 8")
 - [ ] Live call translation (Telugu ⇄ English)
 - [ ] Voice recognition so only the owner can control it
