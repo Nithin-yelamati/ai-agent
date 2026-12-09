@@ -23,6 +23,7 @@ from html import unescape
 from pathlib import Path
 
 from app.agents.base import Tool, params
+from app.tools import _pick as _pick_from
 from app.tools import _when
 from app.tools._shell import data_dir
 
@@ -223,16 +224,11 @@ def _pick(which: str) -> tuple[str, str] | None:
     """'' -> the email last read (or the first listed); '2' / 'second' -> from the last list; else an id."""
     listed = _recent["listed"]
     said = (which or "").strip()
-    which = re.sub(r"^(?:the|number|no\.?|email|mail)\s+", "", said.lower())
-    which = re.sub(r"\s+(?:one|email|mail)$", "", which).strip()
-    if not which or which in {"that", "this", "it"}:
+    if _pick_from.is_this_one(said):
         return _recent["last"] or (listed[0] if listed else None)
-    words = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
-             "ninth": 9, "tenth": 10, "last": len(listed) or 1}
-    number = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?", which)
-    n = words.get(which) if which in words else (int(number[1]) if number else None)
-    if n is not None:
-        return listed[n - 1] if 0 < n <= len(listed) else None
+    if _pick_from.position(said) is not None:  # "the second one", "2nd", "number 3", "the last one"
+        n = _pick_from.which_number(said, len(listed))
+        return listed[n - 1] if n else None
     for item in listed:
         if item[0] == said:
             return item
