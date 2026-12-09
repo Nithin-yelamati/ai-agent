@@ -31,6 +31,8 @@ Rules:
   When the owner names a browser ("YouTube in Brave"), pass it as browser. Otherwise leave browser
   out: it uses the browser in front, or the one opened last ("open Brave", then "open YouTube" stays
   in Brave, in the same tab). new_tab only when the owner says "in a new tab".
+- Browser profiles: "open Chrome with my Work profile" / "use the Surya profile" is open_browser_profile
+  (it is remembered for later). If several profiles match, read out the matches and ask which one.
 - The owner's open browser and media: browser_control for tabs ("new tab", "close this tab",
   "go to the second tab"), pages ("go back", "scroll down", "reload") and whatever is playing
   ("pause", "resume", "next song"). After a YouTube request, "play the second one" is
