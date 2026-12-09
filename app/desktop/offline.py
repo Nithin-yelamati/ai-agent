@@ -187,8 +187,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
-    t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you)[, ]+", "", t, flags=re.I)
-    t = re.sub(r"^(?:please)[, ]+", "", t, flags=re.I)
+    for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
+        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you|will you)[,.!? ]+", "", t,
+                   flags=re.I)
     return re.sub(r"[, ]+please$", "", t, flags=re.I).strip()
 
 

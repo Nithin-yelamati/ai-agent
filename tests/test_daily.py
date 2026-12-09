@@ -658,3 +658,9 @@ def test_offline_louder_and_quieter_phrases(offline_tools):
                        ("turn the sound down", -20), ("lower the volume", -20)):
         run(offline.handle(said))
         assert offline_tools[-1] == ("change_volume", (step,), {}), said
+
+
+def test_offline_clean_strips_polite_starts():
+    assert offline.clean("Ok. Can you please open Notepad?") == "open Notepad"
+    assert offline.clean("Jarvis, will you lock the laptop, please.") == "lock the laptop"
+    assert offline.clean("Okay! Open settings") == "Open settings"
