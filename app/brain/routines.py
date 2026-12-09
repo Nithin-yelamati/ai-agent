@@ -12,6 +12,9 @@ routine's steps, so when it runs nobody has to confirm. Routines can't be create
 Firestore: users/{uid}/routines/{id}, plus routine_runs/{uid}_{id}_{date} created once per run, so
 a routine runs once even when the server and the laptop app are both running.
 
+One-off routines ("call Hemanth at 6 pm today and ask if he's free"): days = today / tomorrow / a date.
+They run once on that date and then switch themselves off.
+
 Times are the machine's local time.
 """
 
@@ -48,12 +51,19 @@ class Routine:
     created_at: float = field(default_factory=time.time)
     last_run: str = ""  # date of the last run, "2026-12-01"
     last_result: str = ""
+    date: str = ""  # one-off: runs only on this date ("2026-12-09"), then switches itself off
 
     def brief(self) -> dict:
-        return {"name": self.name, "time": self.time, "days": describe_days(self.days), "steps": self.steps}
+        days = f"once, {self.date}" if self.date else describe_days(self.days)
+        return {"name": self.name, "time": self.time, "days": days, "steps": self.steps}
 
     def due(self, now: dt.datetime) -> bool:
-        if not self.enabled or WEEK[now.weekday()] not in self.days or self.last_run == now.date().isoformat():
+        if not self.enabled or self.last_run == now.date().isoformat():
+            return False
+        if self.date:
+            if self.date != now.date().isoformat():
+                return False
+        elif WEEK[now.weekday()] not in self.days:
             return False
         hour, minute = map(int, self.time.split(":"))
         at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -98,6 +108,32 @@ def parse_days(items: list[str] | str) -> list[str] | None:
         else:
             return None
     return [d for d in WEEK if d in found] or None
+
+
+ONCE_WORDS = ("today", "tonight", "tomorrow", "day after tomorrow")
+
+
+def parse_once(text: str, at: str, now: dt.datetime) -> str | None:
+    """"today" / "tomorrow" / "2026-12-24" -> that date ("YYYY-MM-DD") for a one-off routine.
+    None = not a one-off (weekday names etc. stay repeating). Raises ValueError if it's already past."""
+    key = (text or "").strip().lower()
+    if key == "tonight":
+        key = "today"
+    if key in ONCE_WORDS:
+        from app.tools._when import parse_day
+
+        day = parse_day(key, now.date())
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", key):
+        try:
+            day = dt.date.fromisoformat(key)
+        except ValueError:
+            return None
+    else:
+        return None
+    hour, minute = map(int, at.split(":"))
+    if dt.datetime.combine(day, dt.time(hour, minute)) <= now:
+        raise ValueError(f"{day.isoformat()} {at} is already past; pick a later time or tomorrow.")
+    return day.isoformat()
 
 
 def describe_days(days: list[str]) -> str:
@@ -220,6 +256,8 @@ class Scheduler:
             log.exception("routine %r failed", routine.name)
             result = f"Failed: {exc}"
         routine.last_run, routine.last_result = now.date().isoformat(), result
+        if routine.date:  # one-off: done
+            routine.enabled = False
         await self.store.save(self.user_id, routine)
         return result
 
@@ -233,7 +271,8 @@ def routine_instruction(routine: Routine, owner: str) -> str:
 # ---- tools for the Coordinator (laptop only) ---------------------------------------------------------
 
 
-def routine_tools(store: RoutineStore, user_id: str, run_now: Callable[[Routine], Awaitable[str]]) -> list[Tool]:
+def routine_tools(store: RoutineStore, user_id: str, run_now: Callable[[Routine], Awaitable[str]],
+                  clock: Callable[[], dt.datetime] = dt.datetime.now) -> list[Tool]:
     async def find(name: str) -> list[Routine]:
         key = name.strip().casefold()
         routines = await store.list(user_id)
@@ -241,21 +280,28 @@ def routine_tools(store: RoutineStore, user_id: str, run_now: Callable[[Routine]
         return exact or [r for r in routines if key and key in r.name.casefold()]
 
     async def create_routine(name: str, time: str, days: str, steps: str) -> dict:
-        at, which = parse_time(time), parse_days(days)
+        at = parse_time(time)
         if not at:
             return {"error": f"Couldn't understand the time {time!r}; use e.g. 22:00 or 10 pm."}
-        if not which:
+        try:
+            once = parse_once(days, at, clock())
+        except ValueError as exc:
+            return {"error": str(exc)}
+        which = [] if once else parse_days(days)
+        if not once and not which:
             return {"error": f"Couldn't understand the days {days!r}; use daily, weekdays, weekends or day names."}
         existing = await find(name)
         routine = existing[0] if existing and existing[0].name.casefold() == name.strip().casefold() else None
         routine = routine or Routine(name=name.strip(), time=at, days=which, steps=steps.strip())
         routine.time, routine.days, routine.steps, routine.enabled = at, which, steps.strip(), True
+        routine.date, routine.last_run = once or "", ""
         await store.save(user_id, routine)
         return {"saved": routine.brief()}
 
     async def list_routines() -> dict:
-        routines = sorted(await store.list(user_id), key=lambda r: r.time)
-        return {"routines": [{**r.brief(), "last_run": r.last_run or "never"} for r in routines]}
+        routines = sorted(await store.list(user_id), key=lambda r: (r.date or "", r.time))
+        return {"routines": [{**r.brief(), "last_run": r.last_run or "never"}
+                             for r in routines if r.enabled or not r.date]}  # finished one-offs are hidden
 
     async def delete_routine(name: str) -> dict:
         found = await find(name)
@@ -272,12 +318,15 @@ def routine_tools(store: RoutineStore, user_id: str, run_now: Callable[[Routine]
 
     return [
         Tool("create_routine", "Save a routine that runs on its own at a set time on set days, e.g. 'every night "
-             "at 10 close everything and set an alarm for 6'. Also updates a routine with the same name.",
+             "at 10 close everything and set an alarm for 6'. Also one-off scheduled tasks: days='today', "
+             "'tomorrow' or a date, e.g. 'call Hemanth at 6 pm and ask if he is free'. Also updates a "
+             "routine with the same name.",
              params(["name", "time", "days", "steps"],
                     name={"type": "string", "description": "short name, e.g. 'night routine'"},
                     time={"type": "string", "description": "24-hour local time, e.g. 22:00"},
                     days={"type": "string",
-                          "description": "daily, weekdays, weekends, or day names like 'monday, friday'"},
+                          "description": "repeating: daily, weekdays, weekends, or day names like 'monday, "
+                                         "friday'; just once: today, tomorrow or YYYY-MM-DD"},
                     steps={"type": "string",
                            "description": "everything to do, as one complete instruction with all details"}),
              create_routine,
