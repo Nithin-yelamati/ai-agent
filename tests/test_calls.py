@@ -251,3 +251,18 @@ def test_calls_not_ready_says_why():
     assert calls_not_ready(SETTINGS) == ""
     assert "TWILIO_PHONE_NUMBER" in calls_not_ready(replace(SETTINGS, twilio_phone_number=""))
     assert "laptop" in calls_not_ready(replace(SETTINGS, public_base_url="auto"))
+
+
+def test_call_uses_twilios_voice_when_elevenlabs_has_no_credits():
+    from app.voice.calls import OutboundService
+
+    async def scenario(problem):
+        async def voice_problem():
+            return problem
+
+        tel = FakeTelephony()
+        svc = OutboundService(SETTINGS, MemoryCallStore(), tel, voice_problem=voice_problem)
+        return (await svc.place_call(OutboundRequest(to="+91800", task="Hi?", language="te-IN"))).mode
+
+    assert asyncio.run(scenario("quota_exceeded: You have 0 credits remaining")) == "simple"
+    assert asyncio.run(scenario("")) == "realtime"
