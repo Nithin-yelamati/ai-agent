@@ -13,7 +13,7 @@ when the assistant isn't running. Each call costs a little Twilio credit, so onl
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.agents.base import Tool, params
@@ -152,8 +152,29 @@ def upcoming(now: datetime | None = None) -> list[dict]:
     return items
 
 
+FINISHED_AFTER = timedelta(hours=1)  # notify.ps1 reads the text at the set time: leave it a while
+
+
+async def clean_up_finished(now: datetime | None = None) -> int:
+    """Forget one-off reminders that went off over an hour ago, and remove their Windows tasks.
+    Without this, every past reminder stayed in reminders.json and Task Scheduler forever."""
+    now = now or _now()
+    data = STORE.load()
+    gone = [item_id for item_id, item in data["items"].items()
+            if item["repeat"] == "none" and datetime.fromisoformat(item["at"]) < now - FINISHED_AFTER]
+    if not gone:
+        return 0
+    for item_id in gone:
+        await powershell(UNREGISTER, name=task_name(item_id), folder=TASK_FOLDER)
+        data["items"].pop(item_id, None)
+    STORE.save(data)
+    return len(gone)
+
+
 async def list_reminders() -> dict:
     now = _now()
+    if is_windows():
+        await clean_up_finished(now)
     items = upcoming(now)
     return {"reminders": [
         {"id": i["id"], "kind": i["kind"], "text": i["text"],

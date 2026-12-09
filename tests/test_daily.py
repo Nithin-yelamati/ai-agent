@@ -106,15 +106,30 @@ def test_list_and_cancel(monkeypatch, windows):
         "amma": {"kind": "reminder", "text": "call Amma", "at": "2026-12-02T17:00:00", "repeat": "none"},
     }})
     monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
     listed = run(reminders.list_reminders())["reminders"]
     assert [(r["id"], r["when"]) for r in listed] == [("gym", "daily at 06:00"), ("amma", "tomorrow at 17:00")]
 
-    ps = Recorder(done("ok"))
-    monkeypatch.setattr(reminders, "powershell", ps)
     assert run(reminders.cancel_reminder("amma")) == {"cancelled": "call Amma", "kind": "reminder"}
-    assert ps.calls[0][1]["name"] == "reminder-amma"
+    assert ps.calls[-1][1]["name"] == "reminder-amma"
     assert "amma" not in reminders.STORE.load()["items"]
     assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
+
+
+def test_finished_reminders_are_cleaned_up(monkeypatch, windows):
+    reminders.STORE.save({"items": {
+        "old": {"kind": "reminder", "text": "gone", "at": "2026-12-01T08:00:00", "repeat": "none"},
+        "just": {"kind": "reminder", "text": "just now", "at": "2026-12-01T20:30:00", "repeat": "none"},
+        "gym": {"kind": "alarm", "text": "Alarm", "at": "2026-11-01T06:00:00", "repeat": "daily"},
+    }})
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    run(reminders.list_reminders())
+    assert set(reminders.STORE.load()["items"]) == {"just", "gym"}  # 30 min ago may still be showing
+    assert [c[1]["name"] for c in ps.calls] == ["reminder-old"]
+    assert run(reminders.clean_up_finished(NOW)) == 0
 
 
 def test_cancel_reminder_by_words(monkeypatch, windows):
