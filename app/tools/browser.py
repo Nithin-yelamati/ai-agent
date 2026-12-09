@@ -91,7 +91,13 @@ def _open_in(url: str, browser: str | None = None) -> str:
     return "default"
 
 
+def _remember_browser(used: str) -> None:
+    if used != "default":
+        _last_browser["name"] = used
+
+
 def _result(out: dict, browser: str | None, used: str) -> dict:
+    _remember_browser(used)
     if browser and used == "default":
         out["note"] = f"{browser} isn't installed or wasn't found, so it opened in the default browser."
     elif used != "default":
@@ -166,6 +172,113 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
     return _result(out, browser, used)
 
 
+# ---- the owner's own browser: tabs and pages ------------------------------------
+
+VK_CONTROL, VK_SHIFT, VK_MENU = 0x11, 0x10, 0x12  # Ctrl, Shift, Alt
+VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT, VK_HOME, VK_END = 0x25, 0x27, 0x21, 0x22, 0x24, 0x23
+VK_TAB, VK_F5, VK_F11 = 0x09, 0x74, 0x7A
+VK_OEM_PLUS, VK_OEM_MINUS = 0xBB, 0xBD
+KEYUP = 0x2
+
+# action -> keys pressed together (modifiers first). Works in Chrome, Brave, Edge and Firefox.
+BROWSER_KEYS: dict[str, tuple[int, ...]] = {
+    "new_tab": (VK_CONTROL, ord("T")),
+    "close_tab": (VK_CONTROL, ord("W")),
+    "reopen_closed_tab": (VK_CONTROL, VK_SHIFT, ord("T")),
+    "next_tab": (VK_CONTROL, VK_TAB),
+    "previous_tab": (VK_CONTROL, VK_SHIFT, VK_TAB),
+    "go_back": (VK_MENU, VK_LEFT),
+    "go_forward": (VK_MENU, VK_RIGHT),
+    "reload": (VK_F5,),
+    "scroll_down": (VK_NEXT,),
+    "scroll_up": (VK_PRIOR,),
+    "top_of_page": (VK_HOME,),
+    "bottom_of_page": (VK_END,),
+    "fullscreen": (VK_F11,),
+    "zoom_in": (VK_CONTROL, VK_OEM_PLUS),
+    "zoom_out": (VK_CONTROL, VK_OEM_MINUS),
+}
+BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab"]
+_BROWSER_PROCESSES = {"chrome": "chrome", "brave": "brave", "msedge": "edge", "firefox": "firefox"}
+_last_browser: dict = {"name": None}
+
+
+def chord(keys: tuple[int, ...]) -> list[tuple[int, int, int]]:
+    """Keys pressed in order, released in reverse: (vk, scan, flags) events for SendInput."""
+    return [(k, 0, 0) for k in keys] + [(k, 0, KEYUP) for k in reversed(keys)]
+
+
+def tab_keys(number: int) -> tuple[int, ...]:
+    """Ctrl+1..8 = that tab, Ctrl+9 = the last tab."""
+    return (VK_CONTROL, ord(str(min(max(number, 1), 9))))
+
+
+def _foreground_browser() -> str | None:
+    """The browser in front, if the window in front is one (Windows only)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        buf, size = ctypes.create_unicode_buffer(512), wintypes.DWORD(512)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return None
+    finally:
+        kernel32.CloseHandle(handle)
+    exe = os.path.basename(buf.value).lower().removesuffix(".exe")
+    return _BROWSER_PROCESSES.get(exe)
+
+
+async def _bring_browser_to_front(browser: str | None) -> str | None:
+    """Put a browser window in front: the named one, else the one in front / last used / any open."""
+    from app.tools.apps import switch_to_app
+
+    named = browser_key(browser)
+    if not named:
+        in_front = await asyncio.to_thread(_foreground_browser)
+        if in_front:
+            return in_front
+    for name in dict.fromkeys(n for n in (named, _last_browser["name"], "brave", "chrome", "edge", "firefox") if n):
+        out = await switch_to_app(name)
+        if "switched_to" in out:
+            await asyncio.sleep(0.35)  # let the window come to the front before the keys
+            return name
+        if named:
+            break  # the owner named this one: don't control a different browser
+    return None
+
+
+async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
+    from app.tools._shell import NOT_WINDOWS, is_windows
+    from app.tools.keyboard import _send
+
+    if not is_windows():
+        return NOT_WINDOWS
+    action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if action == "go_to_tab":
+        if not number:
+            return {"error": "Which tab number?"}
+        keys = tab_keys(int(number))
+    elif action in BROWSER_KEYS:
+        keys = BROWSER_KEYS[action]
+    else:
+        return {"error": f"I can't do {action!r} in the browser.", "can_do": BROWSER_ACTIONS}
+    used = await _bring_browser_to_front(browser)
+    if used is None:
+        return {"error": f"{browser or 'A browser'} isn't open."}
+    _last_browser["name"] = used
+    await asyncio.to_thread(_send, chord(keys))
+    out: dict = {"done": action, "browser": used}
+    if action == "go_to_tab":
+        out["tab"] = int(number)
+    return out
+
+
 def get_tools() -> list[Tool]:
     return [
         Tool("web_search", "Search Google in the browser, e.g. 'cheap flights to Delhi'.",
@@ -180,4 +293,11 @@ def get_tools() -> list[Tool]:
              params([], query={"type": "string"}, browser=BROWSER_PARAM,
                     result={"type": "integer", "description": "which search result, 1 = top (default)"}),
              play_youtube),
+        Tool("browser_control",
+             "Control the owner's own open browser: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
+             "previous_tab, go_to_tab with number) and pages (go_back, go_forward, reload, scroll_down, scroll_up, "
+             "top_of_page, bottom_of_page, fullscreen, zoom_in, zoom_out).",
+             params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
+                    number={"type": "integer", "description": "tab number, only for go_to_tab"}),
+             browser_control),
     ]

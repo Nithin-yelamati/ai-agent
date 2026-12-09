@@ -106,3 +106,44 @@ def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
     run(browser.play_youtube("telugu songs"))
     assert run(browser.play_youtube(result=2)) == {"playing": "telugu songs", "result": 2}
     assert opened["default"][-1].endswith("bbbbbbbbbbb")
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    from app.tools import _shell, keyboard
+
+    sent = []
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    monkeypatch.setattr(browser, "_last_browser", {"name": None})
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(browser.asyncio, "sleep", lambda s: real_sleep(0))
+    return sent
+
+
+def test_chord_and_tab_keys():
+    assert browser.chord((0x11, ord("T"))) == [(0x11, 0, 0), (84, 0, 0), (84, 0, 2), (0x11, 0, 2)]
+    assert browser.tab_keys(3) == (0x11, ord("3")) and browser.tab_keys(42) == (0x11, ord("9"))
+
+
+def test_browser_control_uses_the_browser_in_front(monkeypatch, keys):
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "chrome")
+    assert run(browser.browser_control("new tab")) == {"done": "new_tab", "browser": "chrome"}
+    assert keys == [browser.chord(browser.BROWSER_KEYS["new_tab"])]
+    assert run(browser.browser_control("go_to_tab", number=2))["tab"] == 2
+    assert "Which tab" in run(browser.browser_control("go_to_tab"))["error"]
+    assert "can_do" in run(browser.browser_control("print page"))
+
+
+def test_browser_control_switches_to_the_named_browser_only(monkeypatch, keys):
+    switched = []
+
+    async def switch_to_app(name):
+        switched.append(name)
+        return {"switched_to": "YouTube - Brave"} if name == "brave" else {"error": "no window"}
+
+    monkeypatch.setattr("app.tools.apps.switch_to_app", switch_to_app)
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: None)
+    assert run(browser.browser_control("go_back", browser="Brave"))["browser"] == "brave"
+    out = run(browser.browser_control("reload", browser="Firefox"))
+    assert out == {"error": "Firefox isn't open."} and switched[-1] == "firefox"  # never another browser
