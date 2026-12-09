@@ -298,3 +298,9 @@ def test_coordinator_can_delegate_to_laptop():
     registry.register(LaptopAgent(ScriptedLLM()))
     names = [t.name for t in registry.delegation_tools()]
     assert "ask_laptop_agent" in names
+
+
+def test_laptop_agent_knows_about_browser_control():
+    agent = LaptopAgent(ScriptedLLM([]))
+    assert "browser_control" in agent.instructions and "pauses or skips" in agent.description
+    assert "browser_control" in {t.name for t in laptop_tools()}
