@@ -522,6 +522,9 @@ def test_full_number(said, full):
 def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
     opened, enters = [], []
     monkeypatch.setattr(whatsapp, "LOAD_SECONDS", 0)
+    monkeypatch.setattr(whatsapp, "WAIT_FOR_FRONT", 0.05)
+    monkeypatch.setattr(whatsapp, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(whatsapp, "COLD_START_EXTRA", 0)
     monkeypatch.setattr(whatsapp, "_open", opened.append)
     monkeypatch.setattr(whatsapp, "_press_enter", lambda: enters.append(1))
     monkeypatch.setattr(whatsapp, "foreground_app", lambda: "chrome.exe")
@@ -531,6 +534,16 @@ def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
     assert run(whatsapp.send_whatsapp("+919876543210", "Running late")) == {"sent_whatsapp_to": "+919876543210"}
     assert enters == [1] and "text=Running+late" in opened[-1]
     assert "country code" in run(whatsapp.send_whatsapp("12345", "x"))["error"]
+    # a cold start: WhatsApp comes to the front only on the third look, and is still there for Enter
+    fronts = iter(["explorer.exe", "explorer.exe", "WhatsApp.exe", "WhatsApp.exe"])
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: next(fronts))
+    assert run(whatsapp.send_whatsapp("+919876543210", "On my way")) == {"sent_whatsapp_to": "+919876543210"}
+    assert enters == [1, 1]
+    # it came up, but the owner switched away before Enter: don't press it
+    fronts = iter(["WhatsApp.exe", "chrome.exe"])
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: next(fronts))
+    assert "didn't send" in run(whatsapp.send_whatsapp("+919876543210", "x"))["error"]
+    assert enters == [1, 1]
 
 
 def test_browser(monkeypatch):

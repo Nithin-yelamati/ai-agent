@@ -19,6 +19,9 @@ from app.tools._shell import foreground_exe as foreground_app
 VK_RETURN = 0x0D
 KEYEVENTF_KEYUP = 0x2
 LOAD_SECONDS = 4.0  # WhatsApp needs a moment to open the chat
+WAIT_FOR_FRONT = 15.0  # seconds to wait for WhatsApp to start and come to the front
+POLL_SECONDS = 0.5
+COLD_START_EXTRA = 2.0  # after a slow start, the chat itself still needs a moment
 
 
 def full_number(phone: str) -> str | None:
@@ -68,15 +71,31 @@ async def _open_chat(phone: str, text: str) -> dict | None:
     return None
 
 
+async def _in_front() -> bool:
+    return "whatsapp" in (await asyncio.to_thread(foreground_app)).lower()
+
+
+async def _wait_until_in_front() -> bool:
+    """Wait for WhatsApp to come to the front (a cold start can take 10 seconds), then for the chat to
+    load: at least LOAD_SECONDS after opening, or COLD_START_EXTRA more if it came up late."""
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    while not await _in_front():
+        if loop.time() - start >= WAIT_FOR_FRONT:
+            return False
+        await asyncio.sleep(POLL_SECONDS)
+    waited = loop.time() - start
+    await asyncio.sleep(LOAD_SECONDS - waited if waited < LOAD_SECONDS else COLD_START_EXTRA)
+    return True
+
+
 async def send_whatsapp(phone: str, text: str) -> dict:
     if not text.strip():
         return {"error": "The message is empty."}
     problem = await _open_chat(phone, text)
     if problem:
         return problem
-    await asyncio.sleep(LOAD_SECONDS)
-    front = await asyncio.to_thread(foreground_app)
-    if "whatsapp" not in front.lower():
+    if not await _wait_until_in_front() or not await _in_front():  # checked again right before Enter
         return {"error": "I typed the message in WhatsApp but it wasn't in front, so I didn't send it. "
                          "Press Enter in WhatsApp to send it."}
     await asyncio.to_thread(_press_enter)
