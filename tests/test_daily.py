@@ -272,6 +272,17 @@ def test_weather_tomorrow(monkeypatch):
         "place": "Hyderabad", "tomorrow": "thunderstorm, 18 to 25°C", "chance_of_rain": "80%"}
 
 
+def test_weather_and_news_say_when_offline(monkeypatch):
+    def no_internet(request):
+        raise httpx.ConnectError("getaddrinfo failed")
+
+    monkeypatch.setattr(briefing, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(no_internet)))
+    assert "internet" in run(briefing.get_weather("Hyderabad"))["error"]
+    assert "internet" in run(briefing.get_news())["error"]
+    fake_http(monkeypatch, {briefing.NEWS_URL: "<html><body>Before you continue to Google</body"})
+    assert "couldn't get the news" in run(briefing.get_news())["error"]  # a consent page, not a feed
+
+
 def test_briefing_survives_a_failing_source(monkeypatch):
     async def broken(city=""):
         raise httpx.ConnectError("no internet")
