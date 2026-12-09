@@ -109,3 +109,30 @@ def test_download_wait_gives_up_after_the_limit(tmp_path):
     clock = FakeClock()
     out = run(when_done.wait_download(tmp_path, clock=clock.time, sleep=clock.sleep, max_wait=60))
     assert "error" in out
+
+
+# ---- programs ------------------------------------------------------------------------------------
+
+
+def test_program_names_become_process_names():
+    assert when_done.process_image("VS Code") == "Code.exe"
+    assert when_done.process_image("vlc") == "vlc.exe"
+    assert when_done.process_image("handbrake.exe") == "handbrake.exe"
+
+
+def test_program_wait_ends_when_the_process_exits():
+    checks = iter([True, True, True, False])
+
+    async def running(image):
+        return next(checks)
+
+    clock = FakeClock()
+    out = run(when_done.wait_program("blender.exe", running=running, clock=clock.time, sleep=clock.sleep))
+    assert out == {"closed": "blender.exe", "minutes": 0}
+
+
+def test_program_wait_needs_the_program_running():
+    async def running(image):
+        return False
+
+    assert "isn't running" in run(when_done.wait_program("x.exe", running=running))["error"]

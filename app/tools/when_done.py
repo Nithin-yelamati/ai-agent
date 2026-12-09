@@ -118,3 +118,39 @@ async def wait_download(folder: Path | None = None, *, poll: float = POLL, quiet
                     return {"file": newest.name}
         await sleep(poll)
     return {"error": "No download finished in 12 hours."}
+
+
+# ---- watching a program --------------------------------------------------------------------------
+
+
+def process_image(name: str) -> str:
+    """'VS Code' -> 'Code.exe', 'vlc' -> 'vlc.exe' (the name tasklist shows)."""
+    from app.tools.apps import KNOWN_APPS, normalize
+
+    key = normalize(name)
+    known = KNOWN_APPS.get(key)
+    if known:
+        return known.process
+    image = key.replace(" ", "")
+    return image if image.endswith(".exe") else image + ".exe"
+
+
+async def is_running(image: str) -> bool:
+    from app.tools._shell import run as run_cmd
+
+    out = await run_cmd(["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"])
+    return image.lower() in out.stdout.lower()
+
+
+async def wait_program(image: str, *, running=None, poll: float = 10.0, max_wait: float = MAX_WAIT,
+                       clock=time.time, sleep=asyncio.sleep) -> dict:
+    """Wait until no process called `image` is running. Errors at once if it isn't running now."""
+    running = running or is_running
+    if not await running(image):
+        return {"error": f"{image} isn't running, so there's nothing to wait for."}
+    started = clock()
+    while clock() - started < max_wait:
+        await sleep(poll)
+        if not await running(image):
+            return {"closed": image, "minutes": round((clock() - started) / 60)}
+    return {"error": f"{image} was still running after 12 hours."}
