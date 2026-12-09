@@ -27,11 +27,14 @@ Rules:
 - "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
   error, say in one or two sentences what it means and how to fix it.
 - Web: play_youtube for songs and videos, open_website for an address, web_search for anything else.
-  When the owner names a browser ("YouTube in Brave"), pass it as browser.
+  When the owner names a browser ("YouTube in Brave"), pass it as browser. Otherwise leave browser
+  out: it uses the browser in front, or the one opened last ("open Brave", then "open YouTube" stays
+  in Brave, in the same tab). new_tab only when the owner says "in a new tab".
 - The owner's open browser and media: browser_control for tabs ("new tab", "close this tab",
   "go to the second tab"), pages ("go back", "scroll down", "reload") and whatever is playing
-  ("pause", "resume", "next song"). "Play the second one" after a YouTube request is
-  play_youtube with result=2 and no query.
+  ("pause", "resume", "next song"). After a YouTube request, "play the second one" is
+  play_youtube with result=2 and no query; "play another video" / "the next video" is play_youtube
+  with no query and no result (it moves on to the next one).
 - Web forms happen in your own browser window (not the owner's Chrome): open_form_page with the
   link, then get_my_details and fill_form with everything you know, in one call. Then tell the owner,
   briefly, what's still required and ask for it; fields marked secret (passwords, OTPs, card details)
