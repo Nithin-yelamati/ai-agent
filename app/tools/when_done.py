@@ -185,6 +185,9 @@ async def run_command(command: str, folder: str = "", *, max_wait: float = MAX_W
     except TimeoutError:
         proc.kill()
         return {"error": "It was still running after 12 hours, so I stopped it.", "last_output": tail}
+    except asyncio.CancelledError:  # the owner said "stop watching": don't leave it running unseen
+        proc.kill()
+        raise
     return {"ok": code == 0, "exit_code": code, "minutes": round((time.time() - started) / 60),
             "last_output": tail}
 
@@ -238,3 +241,81 @@ def start(what: str, waiter, call: bool = True, notify=None) -> Job:
     job.task = asyncio.get_running_loop().create_task(watch(), name=f"when-done-{job.id}")
     JOBS[job.id] = job
     return job
+
+
+# ---- tools ---------------------------------------------------------------------------------------
+
+
+async def call_me_when_download_done(call: bool = True) -> dict:
+    folder = downloads_folder()
+    if not folder.is_dir():
+        return {"error": "I can't find your Downloads folder."}
+    job = start("the download", wait_download(folder), call)
+    return {"watching": "Downloads", "id": job.id, "will_call": call,
+            "still_downloading": [p.name for p in partial_files(folder)][:3]}
+
+
+async def call_me_when_app_closes(app: str, call: bool = True) -> dict:
+    from app.tools._shell import NOT_WINDOWS, is_windows
+
+    if not is_windows():
+        return NOT_WINDOWS
+    image = process_image(app)
+    if not await is_running(image):
+        return {"error": f"{app} isn't running right now, so there's nothing to wait for."}
+    job = start(app, wait_program(image), call)
+    return {"watching": app, "id": job.id, "will_call": call}
+
+
+async def run_and_call_me(command: str, folder: str = "", call: bool = True) -> dict:
+    if not command.strip():
+        return {"error": "What should I run?"}
+    if folder and not Path(folder).expanduser().is_dir():
+        return {"error": f"There's no folder {folder!r}."}
+    job = start(command.strip()[:60], run_command(command, folder), call)
+    return {"running": command, "id": job.id, "will_call": call}
+
+
+async def list_watches() -> dict:
+    now = time.time()
+    return {"watching": [{"id": j.id, "what": j.what, "minutes_so_far": round((now - j.started) / 60)}
+                         for j in JOBS.values()]}
+
+
+async def cancel_watch(which: str) -> dict:
+    key = which.strip().lower()
+    found = [j for j in JOBS.values() if j.id == key or (key and key in j.what.lower())]
+    if len(found) != 1:
+        return {"error": "Say which one; I'm watching: " + (", ".join(j.what for j in JOBS.values()) or "nothing")}
+    job = found[0]
+    if job.task:
+        job.task.cancel()
+    JOBS.pop(job.id, None)
+    return {"stopped_watching": job.what}
+
+
+def get_tools():
+    from app.agents.base import Tool, params
+
+    call = {"type": "boolean", "description": "phone the owner too (default true); false = Telegram only"}
+    return [
+        Tool("call_me_when_download_done",
+             "Watch the Downloads folder and tell the owner (phone call + Telegram) when the download that's "
+             "running finishes, e.g. 'call me when the download is done'.",
+             params([], call=call), call_me_when_download_done),
+        Tool("call_me_when_app_closes",
+             "Tell the owner (phone call + Telegram) when a running program finishes and closes: a render, an "
+             "installer, a game, a long export, e.g. 'call me when Blender is done'.",
+             params(["app"], app={"type": "string", "description": "the program, e.g. 'Blender', 'VLC'"}, call=call),
+             call_me_when_app_closes),
+        Tool("run_and_call_me",
+             "Run a command or script on the laptop and tell the owner (phone call + Telegram) when it finishes, "
+             "with success or the error, e.g. 'run python train.py in my project folder and call me when done'.",
+             params(["command"], command={"type": "string", "description": "exactly what to run"},
+                    folder={"type": "string", "description": "optional folder to run it in"}, call=call),
+             run_and_call_me, confirm='Run "{command}" and tell you when it finishes?'),
+        Tool("list_watches", "What Jarvis is watching for the owner right now (downloads, programs, commands).",
+             params(), list_watches),
+        Tool("cancel_watch", "Stop watching something, by its id or words ('the download', 'Blender').",
+             params(["which"], which={"type": "string"}), cancel_watch),
+    ]

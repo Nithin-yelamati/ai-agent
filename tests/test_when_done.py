@@ -211,3 +211,73 @@ def test_a_crashing_watch_still_tells_the_owner():
 
     run(scenario())
     assert told and "watching it failed" in told[0]
+
+
+# ---- tools ---------------------------------------------------------------------------------------
+
+
+def test_tools_follow_the_contract_and_running_commands_asks_first():
+    from app.agents.tool_contract import check_tools
+
+    tools = {t.name: t for t in when_done.get_tools()}
+    assert check_tools(list(tools.values())) == []
+    assert tools["run_and_call_me"].confirm and not tools["call_me_when_download_done"].confirm
+
+
+def test_run_and_call_me_then_list_and_cancel(monkeypatch):
+    told = []
+
+    async def notify(text, call=True):
+        told.append(text)
+
+    monkeypatch.setattr(when_done, "notify_owner", notify)
+
+    async def scenario():
+        out = await when_done.run_and_call_me("sleep 5", call=False)
+        assert out["will_call"] is False
+        await asyncio.sleep(0.2)  # it has started
+        listed = (await when_done.list_watches())["watching"]
+        assert [w["what"] for w in listed] == ["sleep 5"]
+        assert (await when_done.cancel_watch("sleep"))["stopped_watching"] == "sleep 5"
+        assert (await when_done.list_watches())["watching"] == []
+
+    run(scenario())
+    assert told == []  # cancelled: nobody is phoned
+
+
+def test_finished_command_is_reported(monkeypatch):
+    told = []
+
+    async def notify(text, call=True):
+        told.append(text)
+
+    monkeypatch.setattr(when_done, "notify_owner", notify)
+
+    async def scenario():
+        await when_done.run_and_call_me("exit 2")
+        await asyncio.gather(*[j.task for j in when_done.JOBS.values()])
+
+    run(scenario())
+    assert told and "failed (exit code 2)" in told[0]
+
+
+def test_download_tool_names_what_is_still_downloading(monkeypatch, tmp_path):
+    (tmp_path / "big.iso.crdownload").write_text("x")
+    monkeypatch.setattr(when_done, "downloads_folder", lambda: tmp_path)
+
+    async def scenario():
+        out = await when_done.call_me_when_download_done()
+        await asyncio.sleep(0)
+        for j in list(when_done.JOBS.values()):
+            j.task.cancel()
+        when_done.JOBS.clear()
+        return out
+
+    assert run(scenario())["still_downloading"] == ["big.iso.crdownload"]
+
+
+def test_app_watch_is_windows_only(monkeypatch):
+    from app.tools import _shell
+
+    monkeypatch.setattr(_shell, "is_windows", lambda: False)
+    assert "Windows" in run(when_done.call_me_when_app_closes("Blender"))["error"]
