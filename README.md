@@ -32,6 +32,7 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Files: find, open, move ("find my resume PDF")
 - [x] Screen reading: "what's on my screen?", "read this error and fix it" (offline OCR)
 - [x] Typing / dictation into any app (any language)
+- [x] Safe shortcuts in any app: copy, paste, cut, undo, redo, select all, save, find
 - [x] Browser tasks: search, open sites, play on YouTube
 - [x] Fill in web forms (in the assistant's own browser window; asks before submitting)
 
@@ -41,7 +42,9 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Gmail: read out and reply by voice
 - [x] WhatsApp: send messages (reading them needs an API WhatsApp doesn't offer)
 - [x] Morning briefing: weather, calendar, email, reminders, to-dos, news
-- [x] Notes and to-dos
+- [x] Notes and to-dos (no duplicates, remove items, clear finished ones)
+- [x] Cancel a reminder by its words ("cancel the Amma reminder"); finished ones clean themselves up
+- [x] Weather for tomorrow ("will it rain tomorrow?")
 
 **Voice & calls** (Voice – Nithin)
 - [x] Make and take phone calls (realtime + simple modes, barge-in)
@@ -72,7 +75,8 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 
 **App** (Jai Surya)
 - [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
-- [x] Offline fallback for basic commands (when the AI service is unreachable)
+- [x] Offline fallback for basic commands (when the AI service is unreachable), incl. pause / next song
+      and copy / paste / undo / save
 
 ## Next: GAIA-inspired upgrades (5-day plan)
 
