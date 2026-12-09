@@ -282,3 +282,13 @@ def test_app_watch_is_windows_only(monkeypatch):
     monkeypatch.setattr(_shell, "is_windows", lambda: False)
     assert "Windows" in run(when_done.call_me_when_program_done("Blender"))["error"]
 
+
+
+def test_tool_search_finds_the_right_watch():
+    from app.agents.tool_search import ToolIndex
+
+    index = ToolIndex({t.name: t for t in when_done.get_tools()})
+    assert index.search("call me when the download is done")[0] == "call_me_when_download_done"
+    assert index.search("call me when Blender is done")[0] == "call_me_when_program_done"
+    assert index.search("run python train.py and call me when it finishes")[0] == "run_and_call_me"
+    assert index.search("డౌన్‌లోడ్ అయిపోయాక కాల్ చెయ్")[0] == "call_me_when_download_done"
