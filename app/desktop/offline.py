@@ -86,6 +86,16 @@ async def _shortcut(m: re.Match) -> str:
     return _done(await keyboard.press_shortcut(name), "Done.")
 
 
+async def _scroll(m: re.Match) -> str:
+    from app.tools import browser
+
+    said = m.group(0).lower()
+    if "stop" in said:
+        return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
+    action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
+    return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
+
+
 async def _site_in_browser(m: re.Match) -> str:
     from app.tools import browser
 
@@ -204,6 +214,7 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
         r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
+    (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
     (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
      _shortcut),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
@@ -279,6 +290,20 @@ def _ai_down_messages() -> set[str]:
     return {m.strip() for table in (RATE_LIMITED, UNAVAILABLE) for m in table.values()}
 
 
+STOPPED = {"en-IN": "Stopped.", "hi-IN": "रोक दिया।", "te-IN": "ఆపేశాను."}
+
+
+def _stops_what_we_started(text: str) -> bool:
+    """A plain "stop" ("Jarvis, stop", "ruko", "ఆపు") while something we started keeps going (scrolling).
+    Stops it and says True; anything else (or nothing running) is left for the brain."""
+    from app.agents.coordinator import is_stop
+    from app.tools import browser
+
+    if not browser.is_scrolling() or not is_stop(text):
+        return False
+    return browser.stop_scrolling()
+
+
 class OfflineFallbackBrain:
     """Brain wrapper: the real brain when it works, basic commands when it can't."""
 
@@ -296,6 +321,12 @@ class OfflineFallbackBrain:
 
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         self._last_text = user_text
+        if _stops_what_we_started(user_text):  # "stop" while it scrolls: stop that, at once, no AI call
+            stop_running = getattr(self.primary, "stop_background", None)
+            if callable(stop_running):
+                stop_running(ctx.call_id)  # a request running in the background stops too
+            yield STOPPED.get(ctx.language, STOPPED["en-IN"])
+            return
         if not await self.is_online():
             yield await handle(user_text) or OFFLINE_HELP
             return

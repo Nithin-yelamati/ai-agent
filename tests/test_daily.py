@@ -959,3 +959,49 @@ def test_offline_shortcuts(offline_tools, monkeypatch):
     assert pressed == ["copy", "paste", "undo", "redo", "select_all", "save", "cut"]
     assert run(offline.handle("copy the file to my desktop")) is None  # needs the AI
     assert run(offline.handle("save this as a note")) is None
+
+
+def test_stop_stops_the_scrolling_without_asking_the_ai(monkeypatch):
+    from app.tools import browser
+
+    async def online():
+        return True
+
+    class Coordinator(EchoBrain):
+        stopped = []
+
+        def stop_background(self, call_id):
+            self.stopped.append(call_id)
+            return False
+
+    scrolling = {"on": True}
+    monkeypatch.setattr(browser, "is_scrolling", lambda: scrolling["on"])
+    monkeypatch.setattr(browser, "stop_scrolling", lambda: scrolling.update(on=False) or True)
+    brain = offline.OfflineFallbackBrain(Coordinator("From the AI."), is_online=online)
+    assert run(collect(brain.respond(CTX, [], "Jarvis, stop."))) == ["Stopped."]
+    assert not scrolling["on"] and Coordinator.stopped == ["c"]  # a background request stops too
+    te = CallContext(call_id="t", direction="local", language="te-IN", from_number="local", to_number="local")
+    scrolling["on"] = True
+    assert run(collect(brain.respond(te, [], "ఆపు"))) == ["ఆపేశాను."]
+    # nothing scrolling: "stop" goes to the AI as before; "stop the music" is never a plain stop
+    assert run(collect(brain.respond(CTX, [], "stop"))) == ["From the AI."]
+    scrolling["on"] = True
+    assert run(collect(brain.respond(CTX, [], "stop the music"))) == ["From the AI."] and scrolling["on"]
+
+
+def test_offline_scroll_commands(monkeypatch):
+    from app.tools import browser
+
+    did = []
+
+    async def browser_control(action, browser=None, number=None):
+        did.append(action)
+        return {"scrolling": action}
+
+    monkeypatch.setattr(browser, "browser_control", browser_control)
+    monkeypatch.setattr(browser, "stop_scrolling", lambda: True)
+    assert "Say stop" in run(offline.handle("scroll down"))
+    assert "Say stop" in run(offline.handle("keep scrolling"))
+    assert "Say stop" in run(offline.handle("scroll up the page"))
+    assert run(offline.handle("stop scrolling")) == "Stopped."
+    assert did == ["auto_scroll_down", "auto_scroll_down", "auto_scroll_up"]
