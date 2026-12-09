@@ -478,6 +478,22 @@ def test_offline_notes_todos_and_unknown(offline_tools):
     assert offline_tools == []
 
 
+def test_offline_open_a_known_site_opens_the_website(offline_tools, monkeypatch):
+    from app.tools import browser
+
+    opened = []
+
+    async def open_website(site, browser=None):
+        opened.append((site, browser))
+        return {"opened": "https://www.youtube.com"}
+
+    monkeypatch.setattr(browser, "open_website", open_website)
+    assert run(offline.handle("open YouTube")) == "Opening YouTube."
+    assert opened == [("YouTube", None)] and offline_tools == []  # not open_app
+    assert run(offline.handle("open VS Code")) == "Opening VS Code."
+    assert offline_tools[-1][0] == "open_app"
+
+
 class EchoBrain:
     memory = "the memory"
 

@@ -40,7 +40,11 @@ def _done(result: dict, ok: str) -> str:
 
 
 async def _open(m: re.Match) -> str:
+    from app.tools import browser
+
     name = m["name"]
+    if browser.known_site(name):  # "open YouTube": the website, not an app called YouTube
+        return _done(await browser.open_website(name), f"Opening {name}.")
     if known_folder(name):
         return _done(await files.open_file(name), f"Opening {name}.")
     return _done(await apps.open_app(name), f"Opening {name}.")
