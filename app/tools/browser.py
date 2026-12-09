@@ -220,22 +220,9 @@ def tab_keys(number: int) -> tuple[int, ...]:
 
 def _foreground_browser() -> str | None:
     """The browser in front, if the window in front is one (Windows only)."""
-    import ctypes
-    from ctypes import wintypes
+    from app.tools._shell import foreground_exe
 
-    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-    pid = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
-    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        return None
-    try:
-        buf, size = ctypes.create_unicode_buffer(512), wintypes.DWORD(512)
-        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-            return None
-    finally:
-        kernel32.CloseHandle(handle)
-    exe = os.path.basename(buf.value).lower().removesuffix(".exe")
+    exe = foreground_exe().lower().removesuffix(".exe")
     return _BROWSER_PROCESSES.get(exe)
 
 
