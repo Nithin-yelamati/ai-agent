@@ -162,8 +162,13 @@ Have a short, natural, friendly conversation to get this done:
   say you will pass it on.
 - Don't share anything about {owner} beyond this task. Don't agree to anything on {owner}'s behalf
   (meetings, money, promises); say you will tell {owner}.
-- End only when you have their answer (and any message), they say goodbye, or they clearly don't want
-  to talk: then thank them warmly in one sentence and end your reply with [END]."""
+- What they say reaches you through phone speech recognition: words can be slightly wrong, and a
+  reply can be cut off in the middle. Read it for what they most likely meant. If it looks cut off
+  or makes no sense, ask them to finish or say it again; never end the call on a half sentence.
+- Once you have their answer, don't hang up straight away: briefly confirm it and ask if there is
+  anything else they want to tell {owner}.
+- End only after that ("no", "that's all"), or when they say goodbye, or clearly don't want to talk:
+  then thank them warmly in one sentence and end your reply with [END]."""
 
 SUMMARY_INSTRUCTIONS = """Summarise a phone call an assistant made for {owner}.
 Task: "{task}"
@@ -171,7 +176,7 @@ Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with 
 "answered": true/false, "data": {{<short snake_case keys with the answer, e.g. "took_tablets": true>}}}}"""
 
 END_TOKEN = "[END]"
-MAX_TASK_TURNS = 8  # the other person's replies before we politely wrap up anyway (room for a real conversation)
+MAX_TASK_TURNS = 10  # the other person's replies before we politely wrap up anyway (room for a real conversation)
 
 RATE_LIMITED = {
     "en-IN": "I'm getting too many requests right now. Please try again in a minute.",
@@ -836,6 +841,10 @@ class CoordinatorBrain:
             log.exception("task call reply failed for %s", ctx.call_id)
             text = ""
         replies = sum(1 for t in history if t.role == "user") + 1
+        if not text and replies < MAX_TASK_TURNS:
+            # Gemini failed or said nothing: don't hang up on them mid-conversation, ask again.
+            yield lang.no_input
+            return
         done = not text or END_TOKEN in text or replies >= MAX_TASK_TURNS
         text = text.replace(END_TOKEN, "").strip()
         if done and not text:

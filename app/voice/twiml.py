@@ -25,15 +25,20 @@ def stream_twiml(ws_url: str, parameters: dict[str, str]) -> str:
 
 
 def gather_twiml(
-    prompt: str, *, voice: str, language: str, action_url: str, no_input_url: str, keypad: bool = False
+    prompt: str, *, voice: str, language: str, action_url: str, no_input_url: str, keypad: bool = False,
+    speech_timeout: str = "auto", hints: str = "",
 ) -> str:
-    """Speak `prompt`, then listen for speech (and keypad digits if `keypad`) and POST to `action_url`."""
+    """Speak `prompt`, then listen for speech (and keypad digits if `keypad`) and POST to `action_url`.
+
+    speech_timeout: "auto" answers fastest but can cut a long reply at a pause; a number of seconds
+    (e.g. "2") waits for that much silence. hints: names/words Twilio should expect ("Nithin, Hemanth")."""
     gather_attrs = {
         "input": "dtmf speech" if keypad else "speech",
         "language": language,
         "action": action_url,
         "method": "POST",
-        "speechTimeout": "auto",
+        "speechTimeout": speech_timeout or "auto",
+        "hints": hints or None,
     }
     if keypad:
         gather_attrs["finishOnKey"] = "#"

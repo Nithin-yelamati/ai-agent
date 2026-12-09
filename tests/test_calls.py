@@ -266,3 +266,18 @@ def test_call_uses_twilios_voice_when_elevenlabs_has_no_credits():
 
     assert asyncio.run(scenario("quota_exceeded: You have 0 credits remaining")) == "simple"
     assert asyncio.run(scenario("")) == "realtime"
+
+
+def test_gather_waits_longer_when_asked_and_expects_the_owners_name(monkeypatch):
+    async def scenario():
+        c, *_ = make()
+        rec = await c.outbound.place_call(OutboundRequest(
+            to="+919000000000", task="ఫ్రీగా ఉన్నారా?", language="te-IN", mode="simple"))
+        twiml = await c.answer(rec.call_id)
+        assert 'speechTimeout="auto"' in twiml and 'hints="Nithin"' in twiml
+        monkeypatch.setenv("CALL_SPEECH_TIMEOUT", "2")
+        assert 'speechTimeout="2"' in await c.simple.turn(rec.call_id, None, silent=1)
+        monkeypatch.setenv("CALL_SPEECH_TIMEOUT", "soon")  # nonsense -> auto
+        assert 'speechTimeout="auto"' in await c.simple.turn(rec.call_id, None, silent=1)
+
+    asyncio.run(scenario())
