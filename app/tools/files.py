@@ -24,7 +24,8 @@ SEARCH_SECONDS = 8.0
 SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "AppData", "$RECYCLE.BIN"}
 # Opening these would run a program: apps go through open_app instead.
 RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi",
-            ".scr", ".pif", ".reg", ".hta", ".cpl"}
+            ".scr", ".pif", ".reg", ".hta", ".cpl",
+            ".lnk", ".url", ".appref-ms", ".jar", ".msc", ".psm1", ".application"}  # these start programs too
 
 
 def search_roots(folder: str = "") -> list[Path]:

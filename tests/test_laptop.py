@@ -231,6 +231,8 @@ def test_open_file_refuses_programs(profile, monkeypatch):
     assert run(files.open_file(doc)) == {"opened": "plan.pdf"}
     assert "program or script" in run(files.open_file(profile("Downloads/setup.exe")))["error"]
     assert "no file" in run(files.open_file(doc + ".missing"))["error"]
+    for runs_something in ("Desktop/Game.lnk", "Downloads/tool.jar", "Desktop/site.url"):
+        assert "program or script" in run(files.open_file(profile(runs_something)))["error"]
     assert len(opened) == 1
 
 
