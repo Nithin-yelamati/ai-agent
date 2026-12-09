@@ -157,6 +157,10 @@ async def open_app(name: str) -> dict:
             return await browser.open_website(m["site"], browser=m["browser"])
         return {"error": f"I couldn't find an app called {name!r} on this laptop."}
     await asyncio.to_thread(_launch, target)
+    from app.tools import browser
+
+    if key := browser.browser_key(normalize(name)):  # "open Brave": websites and videos go there next
+        browser._last_browser["name"] = key
     return {"opened": name}
 
 

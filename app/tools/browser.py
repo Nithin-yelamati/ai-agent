@@ -91,6 +91,41 @@ def _open_in(url: str, browser: str | None = None) -> str:
     return "default"
 
 
+def _address_bar_keys(url: str) -> list[tuple[int, int, int]]:
+    """Ctrl+L (the address bar in Chrome, Brave, Edge and Firefox), the address, then Enter."""
+    from app.tools.keyboard import VK_RETURN, chord, key_events
+
+    return chord((VK_CONTROL, ord("L"))) + key_events(url) + chord((VK_RETURN,))
+
+
+def _type_into_tab(url: str, browser: str) -> bool:
+    """Go to url in the tab that's open now, if `browser` is still the window in front."""
+    import time
+
+    from app.tools.keyboard import _send
+
+    if _foreground_browser() != browser:  # checked right before typing: never type into another app
+        return False
+    keys = _address_bar_keys(url)
+    _send(keys[:4])  # Ctrl+L
+    time.sleep(0.15)  # let the address bar take focus
+    _send(keys[4:])
+    return True
+
+
+async def _go(url: str, browser: str | None = None, new_tab: bool = False) -> str:
+    """Open url in the browser the owner named, else the one in front, else the one used last.
+    When that browser is the window in front, use the tab that's open ("open Brave", then "open
+    YouTube" stays in that tab); otherwise it opens a new tab. Returns the browser used."""
+    from app.tools._shell import is_windows
+
+    front = await asyncio.to_thread(_foreground_browser) if is_windows() else None
+    chosen = browser_key(browser) or front or _last_browser["name"]
+    if chosen and chosen == front and not new_tab and await asyncio.to_thread(_type_into_tab, url, chosen):
+        return chosen
+    return await asyncio.to_thread(_open_in, url, chosen or browser)
+
+
 def _remember_browser(used: str) -> None:
     if used != "default":
         _last_browser["name"] = used
@@ -119,15 +154,15 @@ def site_url(site: str) -> str | None:
 
 
 async def web_search(query: str, browser: str | None = None) -> dict:
-    used = await asyncio.to_thread(_open_in, "https://www.google.com/search?q=" + quote_plus(query), browser)
+    used = await _go("https://www.google.com/search?q=" + quote_plus(query), browser)
     return _result({"searched": query}, browser, used)
 
 
-async def open_website(site: str, browser: str | None = None) -> dict:
+async def open_website(site: str, browser: str | None = None, new_tab: bool = False) -> dict:
     url = site_url(site)
     if url is None:
         return {"error": f"{site!r} isn't a web address; use web_search for words."}
-    used = await asyncio.to_thread(_open_in, url, browser)
+    used = await _go(url, browser, new_tab=bool(new_tab))
     return _result({"opened": url}, browser, used)
 
 
@@ -165,9 +200,9 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
         video = None
     _last_youtube.update(query=query, browser=browser)
     if video is None:  # couldn't pick one: show the results instead
-        used = await asyncio.to_thread(_open_in, YOUTUBE_RESULTS + quote_plus(query), browser)
+        used = await _go(YOUTUBE_RESULTS + quote_plus(query), browser)
         return _result({"opened_results_for": query}, browser, used)
-    used = await asyncio.to_thread(_open_in, f"https://www.youtube.com/watch?v={video}", browser)
+    used = await _go(f"https://www.youtube.com/watch?v={video}", browser)
     out = {"playing": query} if result == 1 else {"playing": query, "result": result}
     return _result(out, browser, used)
 
@@ -280,8 +315,11 @@ def get_tools() -> list[Tool]:
         Tool("web_search", "Search Google in the browser, e.g. 'cheap flights to Delhi'.",
              params(["query"], query={"type": "string"}, browser=BROWSER_PARAM), web_search),
         Tool("open_website", "Open a website by its address ('github.com', 'irctc.co.in') or a well-known name "
-             "('Gmail', 'YouTube', 'Instagram', 'Google Drive').",
-             params(["site"], site={"type": "string"}, browser=BROWSER_PARAM), open_website),
+             "('Gmail', 'YouTube', 'Instagram', 'Google Drive'). Uses the tab open in front when the browser "
+             "is in front; new_tab=true only if the owner asks for a new tab.",
+             params(["site"], site={"type": "string"}, browser=BROWSER_PARAM,
+                    new_tab={"type": "boolean", "description": "only when the owner says 'in a new tab'"}),
+             open_website),
         Tool("play_youtube",
              "Play a song or video on YouTube in the browser, e.g. 'Naatu Naatu song'. Plays the top result; "
              "result=2 plays the second one, and so on. For 'play the second video' or 'play the next one' "

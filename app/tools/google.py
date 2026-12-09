@@ -268,7 +268,7 @@ async def open_email(email_id: str = "", browser: str = "") -> dict:
     if picked is None:
         return {"error": "I don't know which email you mean; list the emails first."}
     _recent["last"] = picked
-    used = web._open_in(gmail_link(picked[1]), browser or None)
+    used = await web._go(gmail_link(picked[1]), browser or None)  # the owner's browser, same tab if in front
     return {"opened_email": picked[0], "browser": used}
 
 

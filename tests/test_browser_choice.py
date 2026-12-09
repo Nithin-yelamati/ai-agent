@@ -95,7 +95,6 @@ def test_play_a_later_search_result(monkeypatch, opened):
 
 
 def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
-    monkeypatch.setattr(browser, "_last_youtube", {"query": "", "browser": None})
     assert "What should I play" in run(browser.play_youtube(""))["error"]
 
     async def ids(q):
@@ -106,6 +105,53 @@ def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
     run(browser.play_youtube("telugu songs"))
     assert run(browser.play_youtube(result=2)) == {"playing": "telugu songs", "result": 2}
     assert opened["default"][-1].endswith("bbbbbbbbbbb")
+
+
+@pytest.fixture
+def typed(monkeypatch):
+    from app.tools import _shell, keyboard
+
+    sent = []
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    return sent
+
+
+def test_open_brave_then_youtube_stays_in_brave_and_that_tab(monkeypatch, opened, typed):
+    from app.tools import apps
+
+    monkeypatch.setattr(apps, "is_windows", lambda: True)
+    monkeypatch.setattr(apps, "find_app", lambda name: rf"C:\\Apps\\{name}.exe")
+    monkeypatch.setattr(apps, "_launch", lambda target: None)
+    monkeypatch.setattr("app.tools.apps.find_app", lambda name: rf"C:\\Apps\\{name}.exe")
+    run(apps.open_app("Brave browser"))
+    assert browser._last_browser["name"] == "brave"
+
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "brave")  # Brave is the window in front
+    assert run(browser.open_website("YouTube")) == {"opened": "https://www.youtube.com", "browser": "brave"}
+    assert opened["named"] == [] and opened["default"] == []  # no new tab, no other browser
+    keys = [k for chunk in typed for k in chunk]
+    assert keys[:2] == [(0x11, 0, 0), (ord("L"), 0, 0)]  # Ctrl+L: the address bar of this tab
+    assert keys[-2:] == [(0x0D, 0, 0), (0x0D, 0, 2)]  # then Enter
+
+    out = run(browser.open_website("Gmail", new_tab=True))  # "open Gmail in a new tab"
+    assert out["browser"] == "brave" and opened["named"][-1][1] == "https://mail.google.com"
+
+
+def test_no_typing_when_another_app_comes_in_front(monkeypatch, opened, typed):
+    monkeypatch.setattr("app.tools.apps.find_app", lambda name: rf"C:\\Apps\\{name}.exe")
+    fronts = iter(["brave", None])  # Brave in front, then the owner clicks into another app
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: next(fronts))
+    assert run(browser.open_website("youtube.com"))["browser"] == "brave"
+    assert typed == [] and opened["named"] == [(r"C:\\Apps\\brave.exe", "https://youtube.com")]
+
+
+def test_browser_used_last_wins_over_the_default(monkeypatch, opened):
+    monkeypatch.setattr("app.tools.apps.find_app", lambda name: rf"C:\\Apps\\{name}.exe")
+    browser._last_browser["name"] = "brave"  # Brave was opened earlier, VS Code is in front now
+    assert run(browser.open_website("youtube.com"))["browser"] == "brave"
+    assert opened["named"] == [(r"C:\\Apps\\brave.exe", "https://youtube.com")] and opened["default"] == []
 
 
 @pytest.fixture
