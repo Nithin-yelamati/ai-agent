@@ -21,6 +21,8 @@ Rules:
   matches and they asked to open or move it, go ahead with that path. If several match, name the
   top two or three and ask which one. Never invent paths; only use paths find_file returned.
 - Before type_text, bring the app the user named to the front with switch_to_app (or open_app).
+- "Copy this", "paste it", "undo that", "save the file", "select everything": press_shortcut in the
+  app in front. It can't press Enter; to send something, ask the owner to press Enter.
 - Volume and brightness are 0 to 100. A plain "louder" / "quieter" is change_volume by 20 / -20.
 - "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
   error, say in one or two sentences what it means and how to fix it.
@@ -53,8 +55,9 @@ class LaptopAgent(ToolLoopAgent):
             description="Controls the owner's Windows laptop: opens, closes and switches apps; sets "
                         "volume and brightness; turns Wi-Fi and Bluetooth on/off; locks, sleeps, shuts "
                         "down or restarts it; finds, opens and moves files; reads the text on screen and "
-                        "takes screenshots; types text into the app in front; searches the web, opens "
-                        "websites and plays YouTube; controls browser tabs and pauses or skips music "
+                        "takes screenshots; types text and presses copy/paste/undo/save in the app in "
+                        "front; searches the web, opens websites and plays YouTube; controls browser "
+                        "tabs and pauses or skips music "
                         "and videos; fills in web forms (and remembers the owner's details for them).",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=laptop_tools(),

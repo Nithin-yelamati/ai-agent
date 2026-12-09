@@ -339,6 +339,11 @@ def test_laptop_agent_knows_about_browser_control():
     assert "browser_control" in {t.name for t in laptop_tools()}
 
 
+def test_laptop_agent_knows_about_shortcuts():
+    agent = LaptopAgent(ScriptedLLM([]))
+    assert "press_shortcut" in agent.instructions and "copy/paste/undo/save" in agent.description
+
+
 # ---- small JSON stores --------------------------------------------------------
 
 
