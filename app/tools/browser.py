@@ -33,6 +33,14 @@ KNOWN_SITES = {
     "github": "https://github.com", "twitter": "https://x.com", "x": "https://x.com",
     "amazon": "https://www.amazon.in", "flipkart": "https://www.flipkart.com",
     "netflix": "https://www.netflix.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai",
+    # ordering, booking and streaming
+    "swiggy": "https://www.swiggy.com", "zomato": "https://www.zomato.com", "blinkit": "https://blinkit.com",
+    "zepto": "https://www.zeptonow.com", "bigbasket": "https://www.bigbasket.com",
+    "myntra": "https://www.myntra.com", "meesho": "https://www.meesho.com",
+    "irctc": "https://www.irctc.co.in", "makemytrip": "https://www.makemytrip.com",
+    "redbus": "https://www.redbus.in", "bookmyshow": "https://in.bookmyshow.com",
+    "uber": "https://m.uber.com", "ola": "https://book.olacabs.com", "rapido": "https://www.rapido.bike",
+    "hotstar": "https://www.hotstar.com", "prime video": "https://www.primevideo.com",
 }
 
 

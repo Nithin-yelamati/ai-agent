@@ -71,3 +71,11 @@ def test_well_known_sites_by_name(opened):
     assert browser.site_url("github.com") == "https://github.com"  # addresses work as before
     assert browser.site_url("cheap flights") is None  # still not a site
     assert run(browser.open_website("Gmail")) == {"opened": "https://mail.google.com"}
+
+
+def test_ordering_and_booking_sites_by_name():
+    assert browser.site_url("Swiggy") == "https://www.swiggy.com"
+    assert browser.site_url("open my Zomato app") == "https://www.zomato.com"
+    assert browser.site_url("IRCTC website") == "https://www.irctc.co.in"
+    assert browser.site_url("BookMyShow") == "https://in.bookmyshow.com"
+    assert browser.site_url("prime video") == "https://www.primevideo.com"
