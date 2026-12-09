@@ -280,4 +280,5 @@ def test_app_watch_is_windows_only(monkeypatch):
     from app.tools import _shell
 
     monkeypatch.setattr(_shell, "is_windows", lambda: False)
-    assert "Windows" in run(when_done.call_me_when_app_closes("Blender"))["error"]
+    assert "Windows" in run(when_done.call_me_when_program_done("Blender"))["error"]
+

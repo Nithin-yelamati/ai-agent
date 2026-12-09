@@ -255,7 +255,7 @@ async def call_me_when_download_done(call: bool = True) -> dict:
             "still_downloading": [p.name for p in partial_files(folder)][:3]}
 
 
-async def call_me_when_app_closes(app: str, call: bool = True) -> dict:
+async def call_me_when_program_done(app: str, call: bool = True) -> dict:
     from app.tools._shell import NOT_WINDOWS, is_windows
 
     if not is_windows():
@@ -303,11 +303,11 @@ def get_tools():
              "Watch the Downloads folder and tell the owner (phone call + Telegram) when the download that's "
              "running finishes, e.g. 'call me when the download is done'.",
              params([], call=call), call_me_when_download_done),
-        Tool("call_me_when_app_closes",
+        Tool("call_me_when_program_done",
              "Tell the owner (phone call + Telegram) when a running program finishes and closes: a render, an "
              "installer, a game, a long export, e.g. 'call me when Blender is done'.",
              params(["app"], app={"type": "string", "description": "the program, e.g. 'Blender', 'VLC'"}, call=call),
-             call_me_when_app_closes),
+             call_me_when_program_done),
         Tool("run_and_call_me",
              "Run a command or script on the laptop and tell the owner (phone call + Telegram) when it finishes, "
              "with success or the error, e.g. 'run python train.py in my project folder and call me when done'.",

@@ -61,12 +61,14 @@ _NATIVE = {
     "స్క్రీన్": "screen", "నోట్": "note", "టుడూ": "todo", "టు-డూ": "todo", "న్యూస్": "news",
     "వార్తలు": "news", "ఫోన్": "phone", "క్యాలెండర్": "calendar", "మీటింగ్": "calendar",
     "రొటీన్": "routine", "రిమైండర్": "reminder", "మెయిల్": "email", "ఫైల్": "file",
+    "డౌన్‌లోడ్": "download", "డౌన్లోడ్": "download",
     "ब्लूटूथ": "bluetooth", "वाईफाई": "wifi", "वाई-फाई": "wifi", "वाईफ़ाई": "wifi",
     "स्क्रीनशॉट": "screenshot", "स्क्रीन शॉट": "screenshot", "ब्राइटनेस": "brightness",
     "रोशनी": "brightness", "म्यूट": "mute", "लॉक": "lock", "स्क्रीन": "screen", "नोट": "note",
     "टूडू": "todo", "टू-डू": "todo", "न्यूज़": "news", "न्यूज": "news", "खबर": "news",
     "समाचार": "news", "फ़ोन": "phone", "फोन": "phone", "कैलेंडर": "calendar", "मीटिंग": "calendar",
     "रूटीन": "routine", "रिमाइंडर": "reminder", "मेल": "email", "फ़ाइल": "file", "फाइल": "file",
+    "डाउनलोड": "download",
 }
 # Extra words for tools whose description is mostly short words ("Is Wi-Fi on?"): counted 2x.
 EXTRA_WORDS = {"radio_status": "wifi bluetooth status connected"}
