@@ -32,6 +32,7 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Files: find, open, move ("find my resume PDF")
 - [x] Screen reading: "what's on my screen?", "read this error and fix it" (offline OCR)
 - [x] Typing / dictation into any app (any language)
+- [x] Safe shortcuts in any app: copy, paste, cut, undo, redo, select all, save, find
 - [x] Browser tasks: search, open sites, play on YouTube
 - [x] Fill in web forms (in the assistant's own browser window; asks before submitting)
 
@@ -41,7 +42,9 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Gmail: read out and reply by voice
 - [x] WhatsApp: send messages (reading them needs an API WhatsApp doesn't offer)
 - [x] Morning briefing: weather, calendar, email, reminders, to-dos, news
-- [x] Notes and to-dos
+- [x] Notes and to-dos (no duplicates, remove items, clear finished ones)
+- [x] Cancel a reminder by its words ("cancel the Amma reminder"); finished ones clean themselves up
+- [x] Weather for tomorrow ("will it rain tomorrow?")
 
 **Voice & calls** (Voice – Nithin)
 - [x] Make and take phone calls (realtime + simple modes, barge-in)
@@ -49,9 +52,19 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Laptop mic + speaker voice loop (follow-ups, interrupting, text mode)
 - [x] Wake word for hands-free use ("hey jarvis", offline)
 - [x] Answer calls when busy: ring you first, else take a message and SMS it to you
+- [x] Calls are in Telugu by default (`CALL_LANGUAGE`), with a real back-and-forth: answers "who is this?",
+      takes messages for you, asks "anything else?" before hanging up, and sends you the result on Telegram
+- [x] "Call me at 6 to ..." rings your own phone and reads the reminder out
+- [x] Scheduled calls to others: "call Hemanth at 6 pm and ask if he's free" (one-off routine)
+- [x] Keeps talking when ElevenLabs credits run out: free Microsoft voices on the laptop, Twilio's voice on calls
 - [ ] Book things by phone ("book a table for 4 at 8")
 - [ ] Live call translation (Telugu ⇄ English)
 - [ ] Voice recognition so only the owner can control it
+
+**Use it from your phone** (Voice – Nithin)
+- [x] Telegram bot inside Jarvis: text it or send a voice note, it does the job and answers by text + voice
+- [x] Works for anything the laptop assistant does, including "call Hemanth and tell him I'm busy"
+- [ ] Works with the laptop off (needs a small always-on server; see "Known limits")
 
 **Brain & memory** (Brain – Hemanth)
 - [x] Remembers preferences and people ("call Amma" knows the number)
@@ -62,7 +75,8 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 
 **App** (Jai Surya)
 - [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
-- [x] Offline fallback for basic commands (when the AI service is unreachable)
+- [x] Offline fallback for basic commands (when the AI service is unreachable), incl. pause / next song
+      and copy / paste / undo / save
 
 ## Next: GAIA-inspired upgrades (5-day plan)
 
@@ -158,7 +172,29 @@ python -m app.desktop                       # 4. hands-free: say "hey jarvis", t
   speak Telugu. Expect Telugu replies to start a little slower than English or Hindi.
 - Saved routines ("every night at 10 ...") run while the laptop app is open, as well as on the server.
 
-## Try a real phone call
+## Use Jarvis from your phone (Telegram)
+
+1. In Telegram, open **@BotFather** → `/newbot` → copy the token into `TELEGRAM_BOT_TOKEN` in `.env`.
+2. Open your new bot and press **Start**, then run `python -m app.tools.telegram` once (it saves your chat).
+3. Start Jarvis. Now text the bot or send it a voice note, in English, Telugu or Hindi:
+   - "remind me at 5 to call Amma", "what's on my calendar today?"
+   - "call Hemanth and tell him I'm busy, ask if he has a message for me" (it asks "Should I call...?" first)
+   - "call Hemanth at 6 pm and ask if he's free" (saved as a one-off routine; runs at 6)
+   - "call me in 10 minutes to check the oven" (your phone rings)
+4. Call results come back to the same chat.
+
+Jarvis has to be running on the laptop for this (see "Known limits"). Only your own chat is answered.
+
+## Phone calls from the laptop (Twilio)
+
+1. Get a Twilio account + phone number, put the SID / token / number and `OWNER_PHONE_NUMBER` in `.env`.
+2. Install cloudflared once: `winget install --id Cloudflare.cloudflared`. Leave `PUBLIC_BASE_URL=auto`:
+   when Jarvis starts it opens a free Cloudflare tunnel and points its calls at it. Nothing else to run.
+3. Calls to India need the India geo permission (Twilio console → Voice → Geo permissions).
+4. Without ElevenLabs credits, calls run in **simple mode** (Twilio's speech recognition + Google Telugu voice).
+   Each reply takes about 3–4 s today; the log shows `replied in N.Ns` for Jarvis's part of it.
+
+## Try a real phone call on a server
 
 1. Get a Twilio account + phone number, put the SID / token / number in `.env`.
 2. Expose your server: `ngrok http 8000`, put the https URL in `PUBLIC_BASE_URL`.
@@ -220,6 +256,21 @@ It calls the number, asks, waits for the answer, hangs up, and sends the result 
 Check a call: `GET /calls/{call_id}` (same API key header).
 
 > On a Twilio trial account you can only call numbers you have verified in the console.
+
+## Known limits (honest status)
+
+Built and tested on real use: laptop text mode, Telegram text + voice notes, Telugu calls to others and to
+yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, or not built:
+
+- **Laptop must be on.** Telegram, calls and scheduled calls run inside Jarvis on the laptop. Next step: a
+  small always-on server (free cloud VM) running the same code without the mic.
+- **Call delay** of about 3–4 s per reply in simple mode, and Twilio's Telugu recognition sometimes gets
+  words wrong. Faster option: Gemini Live API (speech in, speech out).
+- **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
+- **Real mic + speaker** testing of the hands-free loop is still pending.
+- **Telugu voice notes** are sometimes misheard by Deepgram (short clips); Jarvis should ask before acting.
+- **Not possible / not built:** reading personal WhatsApp messages (no API), custom-widget dropdowns and
+  file uploads in web forms, call recording, live call translation, offline speech recognition.
 
 ## Firebase
 
