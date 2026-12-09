@@ -117,6 +117,28 @@ def test_list_and_cancel(monkeypatch, windows):
     assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
 
 
+def test_next_time_of_repeating_reminders():
+    first = datetime(2026, 11, 2, 22, 0)  # a Monday, 22:00; NOW is Tuesday 1 Dec 21:00
+    assert reminders.next_time(first, "daily", NOW) == datetime(2026, 12, 1, 22, 0)  # still today
+    assert reminders.next_time(first.replace(hour=6), "daily", NOW) == datetime(2026, 12, 2, 6, 0)
+    assert reminders.next_time(first, "weekly", NOW) == datetime(2026, 12, 7, 22, 0)  # next Monday
+    friday_night = datetime(2026, 12, 4, 23, 0)
+    assert reminders.next_time(datetime(2026, 11, 1, 6, 0), "weekdays", friday_night) == datetime(2026, 12, 7, 6, 0)
+    later = datetime(2026, 12, 25, 9, 0)
+    assert reminders.next_time(later, "daily", NOW) == later  # hasn't started yet
+    assert reminders.next_time(later, "none", NOW) == later
+
+
+def test_daily_reminder_set_last_month_counts_for_today():
+    reminders.STORE.save({"items": {
+        "pill": {"kind": "reminder", "text": "take the pill", "at": "2026-11-02T22:00:00", "repeat": "daily"},
+        "amma": {"kind": "reminder", "text": "call Amma", "at": "2026-12-01T21:30:00", "repeat": "none"},
+    }})
+    items = reminders.upcoming(NOW)
+    assert [(i["id"], i["_at"]) for i in items] == [("amma", datetime(2026, 12, 1, 21, 30)),
+                                                   ("pill", datetime(2026, 12, 1, 22, 0))]
+
+
 def test_finished_reminders_are_cleaned_up(monkeypatch, windows):
     reminders.STORE.save({"items": {
         "old": {"kind": "reminder", "text": "gone", "at": "2026-12-01T08:00:00", "repeat": "none"},

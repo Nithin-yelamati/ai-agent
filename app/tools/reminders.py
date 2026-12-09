@@ -138,8 +138,25 @@ async def set_alarm(time: str = "", day: str = "", in_minutes: float = 0, repeat
     return await _schedule("alarm", label or "Alarm", time, day, in_minutes, repeat, call_me)
 
 
+def next_time(first: datetime, repeat: str, now: datetime) -> datetime:
+    """When a reminder goes off next: `first` for a one-off, else the next daily/weekday/weekly
+    time at or after now (a daily alarm set last month still rings today)."""
+    if repeat == "none" or first > now:
+        return first
+    when = datetime.combine(now.date(), first.time())
+    if when < now:
+        when += timedelta(days=1)
+    for _ in range(8):
+        if repeat == "daily" or (repeat == "weekdays" and when.weekday() < 5) or \
+                (repeat == "weekly" and when.weekday() == first.weekday()):
+            return when
+        when += timedelta(days=1)
+    return when
+
+
 def upcoming(now: datetime | None = None) -> list[dict]:
-    """Reminders and alarms still to come, soonest first. One-offs that already went off are dropped."""
+    """Reminders and alarms still to come, soonest first. One-offs that already went off are dropped.
+    `_at` is the next time each one goes off."""
     now = now or _now()
     data = STORE.load()
     items = []
@@ -147,7 +164,7 @@ def upcoming(now: datetime | None = None) -> list[dict]:
         when = datetime.fromisoformat(item["at"])
         if item["repeat"] == "none" and when <= now:
             continue
-        items.append({"id": item_id, **item, "_at": when})
+        items.append({"id": item_id, **item, "_at": next_time(when, item["repeat"], now)})
     items.sort(key=lambda i: i["_at"])
     return items
 
