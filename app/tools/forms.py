@@ -36,7 +36,8 @@ _SECRET_WORDS = re.compile(
     r"pass ?word|passcode|\botp\b|one[- ]?time|verification code|\bcvv|\bcvc|security code|card ?number|"
     r"credit card|debit card|\bpin\b|upi pin|\bmpin\b", re.I)
 _DONT_SAVE = re.compile(r"aadh?aar|\bpan\b|passport|account number|acct|ssn|social security", re.I)
-_YES = {"yes", "y", "true", "on", "1", "checked", "tick", "agree", "i agree"}
+_YES = {"yes", "y", "true", "on", "1", "checked", "check", "tick", "ticked", "agree", "i agree", "agreed", "sure",
+        "ok", "okay"}
 
 # Runs inside the page: finds the visible form fields, tags each with data-agent-field="fN"
 # (stable across scans), and describes them. Handles normal HTML inputs and ARIA widgets
@@ -198,6 +199,12 @@ def pick_option(options: list[dict], value: str) -> dict | None:
     return None
 
 
+def wants_ticked(value: str) -> bool:
+    """A spoken answer for a checkbox: "Yes.", "yes please", "sure", "tick it" tick it; anything else unticks."""
+    v = _norm(value)
+    return v in _YES or v.split(" ")[0] in _YES - {"1", "on", "y"} or v in {"tick it", "check it"}
+
+
 def find_field(fields: list[dict], ref: str) -> dict | None:
     """A field by id ('f3') or by its label ('Email address')."""
     for f in fields:
@@ -301,7 +308,7 @@ class FormBrowser:
                 return f"no option like {value!r} (options: {', '.join(o['text'] for o in field['options'][:8])})"
             await el.select_option(label=option["text"])
         elif kind == "checkbox":
-            want = value.strip().lower() in _YES
+            want = wants_ticked(value)
             if field.get("aria"):
                 if (await el.get_attribute("aria-checked") == "true") != want:
                     await el.click()

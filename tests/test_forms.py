@@ -97,6 +97,13 @@ def test_pick_option_and_find_field():
     assert forms.find_field(FIELDS, "nothing like it") is None
 
 
+def test_spoken_checkbox_answers():
+    for said in ["yes", "Yes.", "yes please", "Sure", "tick it", "I agree", "ok", "checked"]:
+        assert forms.wants_ticked(said), said
+    for said in ["no", "No thanks", "don't tick it", "", "untick", "on second thought no"]:
+        assert not forms.wants_ticked(said), said
+
+
 def test_for_llm_trims_and_flags():
     out = forms.for_llm({"title": "T", "url": "u", "fields": FIELDS})
     pw = next(f for f in out["fields"] if f["id"] == "f2")
