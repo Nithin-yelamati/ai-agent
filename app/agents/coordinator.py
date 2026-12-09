@@ -118,7 +118,8 @@ Confirmations:
 - If you can't do something, say so plainly. Never claim something was done unless a tool said so.
 - An agent's result has tools_used: what it really did. Trust that, not its summary. If none of
   them does what was asked (e.g. it says it clicked a button, but it only read the screen and typed),
-  tell {owner} it couldn't be done, and don't try the same thing again.
+  tell {owner} it couldn't be done, and don't try the same thing again. A result with not_done
+  was not done, whatever its summary says.
 - If {owner} asks what you can do, describe only what your tools and agents can do (from their
   descriptions), in a sentence or two. Never offer abilities you don't have a tool for.
 
@@ -274,6 +275,17 @@ class InboxLLM:
 # Coordinator also gets the tools it called and can tell when the words claim more than that.
 _TOOLS_USED: contextvars.ContextVar[list | None] = contextvars.ContextVar("tools_used", default=None)
 
+# type_text only types characters. Asked to "close the tab" or "click Enable Editing", models send
+# shortcut syntax ("^w", "{F6}", "%fe", "{Alt}e", "ctrl+w") that gets typed as plain text.
+_SHORTCUT = re.compile(r"\{[a-z0-9 +]+\}|^\s*[\^%][a-z{]|\b(ctrl|alt|win|shift)\s*\+|^\s*$", re.I)
+SHORTCUT_NOTE = ("type_text only types characters: it can't press shortcut keys or click. {text!r} was typed "
+                 "as plain text, so nothing was closed, clicked or changed. Tell the owner it couldn't be done.")
+
+
+def typed_shortcut(text) -> bool:
+    return isinstance(text, str) and bool(_SHORTCUT.search(text))
+
+
 class ToolsUsedLLM:
     """A specialist's LLM, unchanged: it only notes the tools each answer calls."""
 
@@ -292,7 +304,8 @@ class ToolsUsedLLM:
 
 
 def with_tools_used(tool: Tool) -> Tool:
-    """ask_<agent>_agent that adds "tools_used" (names, in order) to the agent's result."""
+    """ask_<agent>_agent that adds "tools_used" (names, in order) to the agent's result, and a note
+    when it tried to press a shortcut with type_text."""
     ask = tool.handler
 
     async def handler(**kwargs):
@@ -304,6 +317,22 @@ def with_tools_used(tool: Tool) -> Tool:
             _TOOLS_USED.reset(token)
         if isinstance(result, dict):
             result = {**result, "tools_used": [c.name for c in calls] or "none"}
+            typed = [c.args.get("text") for c in calls if c.name == "type_text"]
+            if typed and all(typed_shortcut(t) for t in typed):
+                result["not_done"] = SHORTCUT_NOTE.format(text=typed[-1])
+        return result
+
+    return replace(tool, handler=handler)
+
+
+def honest_typing(tool: Tool) -> Tool:
+    """The Coordinator's own type_text: same tool, but says so when a shortcut was typed as text."""
+    type_text = tool.handler
+
+    async def handler(**kwargs):
+        result = await type_text(**kwargs)
+        if isinstance(result, dict) and typed_shortcut(kwargs.get("text")):
+            result = {**result, "not_done": SHORTCUT_NOTE.format(text=kwargs.get("text"))}
         return result
 
     return replace(tool, handler=handler)
@@ -491,6 +520,8 @@ class CoordinatorBrain:
         for name, tool in list(coordinator.tools.items()):
             if name.startswith("ask_"):
                 coordinator.tools[name] = with_tools_used(tool)
+            elif name == "type_text":
+                coordinator.tools[name] = honest_typing(tool)
         llm: LLM = self.llm
         if search:
             index = ToolIndex(coordinator.tools)

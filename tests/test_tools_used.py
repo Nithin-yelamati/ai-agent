@@ -75,3 +75,50 @@ def test_specialist_llm_is_wrapped_once_and_answers_unchanged():
 
 def test_rule_trusts_tools_used_not_the_summary():
     assert "tools_used" in COORDINATOR_INSTRUCTIONS and "Trust that, not its summary" in COORDINATOR_INSTRUCTIONS
+
+
+def test_shortcut_typed_as_text_is_reported_as_not_done():
+    # from the log: "close this tab" -> type_text("^w") -> "Done, sir." but the tab stayed open
+    specialist = ScriptedLLM(call("type_text", text="^w"), say("Closed the tab, sir."))
+    coordinator = ScriptedLLM(call("ask_laptop_agent", instruction="Close the current browser tab"),
+                              say("I couldn't close it, sir."))
+    b = brain(coordinator, agents=[laptop(specialist)])
+    b.tool_search = False
+    asyncio.run(ask(b, "close this tab"))
+    result = tool_result(coordinator.requests[1], "ask_laptop_agent")
+    assert "can't press shortcut keys" in result["not_done"] and "'^w'" in result["not_done"]
+
+
+def test_real_typing_is_not_flagged():
+    specialist = ScriptedLLM(call("type_text", text="I'll be 10 minutes late, 100% sure"), say("Typed it, sir."))
+    coordinator = ScriptedLLM(call("ask_laptop_agent", instruction="Type that I'm late"), say("Typed it, sir."))
+    b = brain(coordinator, agents=[laptop(specialist)])
+    b.tool_search = False
+    asyncio.run(ask(b, "type that I'm late"))
+    assert "not_done" not in tool_result(coordinator.requests[1], "ask_laptop_agent")
+
+
+def test_shortcut_patterns():
+    from app.agents.coordinator import typed_shortcut
+
+    for keys in ["^w", "{F6}", "%fe", "%{f}e", "{Alt}e", "{F10}v{Enter}", " ", "ctrl+w", "Alt + F4"]:
+        assert typed_shortcut(keys), keys
+    for text in ["hello world", "100% sure", "a+b", "control the volume", "meeting at 5 {room 2"]:
+        assert not typed_shortcut(text), text
+
+
+def test_coordinators_own_type_text_also_says_not_done():
+    async def type_text(text: str) -> dict:
+        return {"typed_characters": len(text)}
+
+    coordinator = ScriptedLLM(call("type_text", text="{Ctrl}w"), say("I couldn't close it, sir."))
+    b = brain(coordinator, agents=[])
+    b.tool_search = False
+    tool = Tool("type_text", "Types text.", params(["text"], text={"type": "string"}), type_text)
+    b._coordinator = b._build([], [tool])
+    asyncio.run(ask(b, "close this tab"))
+    assert "not_done" in tool_result(coordinator.requests[1], "type_text")
+
+
+def test_rule_says_not_done_means_not_done():
+    assert "was not done, whatever its summary says" in COORDINATOR_INSTRUCTIONS
