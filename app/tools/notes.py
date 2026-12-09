@@ -50,6 +50,10 @@ async def add_todo(text: str) -> dict:
     if not text.strip():
         return {"error": "The to-do is empty."}
     data = STORE.load()
+    same = next((t for t in data["todos"] if not t["done"] and t["text"].lower() == text.strip().lower()), None)
+    if same:  # said twice, or the model retried: one entry is enough
+        return {"already_on_list": same["text"], "id": same["id"],
+                "open_todos": sum(not t["done"] for t in data["todos"])}
     todo = {"id": new_id(), "text": text.strip(), "done": False, "date": _today()}
     data["todos"].append(todo)
     STORE.save(data)

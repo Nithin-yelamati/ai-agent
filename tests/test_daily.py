@@ -141,6 +141,14 @@ def test_todos():
     assert run(notes.list_todos(include_done=True))["total"] == 3
 
 
+def test_same_todo_is_not_added_twice():
+    first = run(notes.add_todo("Call the bank"))
+    again = run(notes.add_todo("call the bank "))
+    assert again == {"already_on_list": "Call the bank", "id": first["id"], "open_todos": 1}
+    run(notes.complete_todo("bank"))
+    assert "added_todo" in run(notes.add_todo("call the bank"))  # done before: a new one is fine
+
+
 # ---- weather, news, briefing ---------------------------------------------------------
 
 RSS = """<rss><channel>
