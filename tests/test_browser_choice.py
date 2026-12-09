@@ -95,7 +95,7 @@ def test_play_a_later_search_result(monkeypatch, opened):
 
 
 def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
-    assert "What should I play" in run(browser.play_youtube(""))["error"]
+    assert "Nothing was searched on YouTube" in run(browser.play_youtube(""))["error"]  # only YouTube opened
 
     async def ids(q):
         assert q == "telugu songs"
@@ -105,6 +105,19 @@ def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
     run(browser.play_youtube("telugu songs"))
     assert run(browser.play_youtube(result=2)) == {"playing": "telugu songs", "result": 2}
     assert opened["default"][-1].endswith("bbbbbbbbbbb")
+
+
+def test_play_another_one_moves_on_instead_of_replaying(monkeypatch, opened):
+    async def ids(q):
+        return ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+
+    monkeypatch.setattr(browser, "video_ids", ids)  # first_video uses it too
+    run(browser.play_youtube("lofi"))
+    run(browser.play_youtube())  # "play another video"
+    run(browser.play_youtube())  # and another
+    assert [u[-11:] for u in opened["default"][-2:]] == ["bbbbbbbbbbb", "ccccccccccc"]
+    run(browser.play_youtube(result=1))  # "play the first one again"
+    assert opened["default"][-1].endswith("aaaaaaaaaaa")
 
 
 @pytest.fixture

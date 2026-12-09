@@ -179,16 +179,19 @@ async def first_video(query: str) -> str | None:
 
 
 # The last YouTube search, so "play the second one" / "play the next one" can follow it.
-_last_youtube: dict = {"query": "", "browser": None}
+_last_youtube: dict = {"query": "", "browser": None, "result": 0}
 
 
-async def play_youtube(query: str = "", browser: str | None = None, result: int = 1) -> dict:
+async def play_youtube(query: str = "", browser: str | None = None, result: int = 0) -> dict:
     follow_up = not (query or "").strip()  # "play the second one": same search, same browser
     query = (query or "").strip() or _last_youtube["query"]
     if not query:
-        return {"error": "What should I play? Say a song or video name."}
+        return {"error": "Nothing was searched on YouTube yet, so there's no list to pick from. "
+                         "Ask the owner what to play (a song or video name)."}
     if follow_up:
         browser = browser or _last_youtube["browser"]
+        if not result:  # "play another one" / "the next video": the one after the last played
+            result = _last_youtube.get("result", 0) + 1
     result = max(1, int(result or 1))
     try:
         if result == 1:
@@ -198,7 +201,7 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
             video = ids[result - 1] if len(ids) >= result else None
     except httpx.HTTPError:
         video = None
-    _last_youtube.update(query=query, browser=browser)
+    _last_youtube.update(query=query, browser=browser, result=result)
     if video is None:  # couldn't pick one: show the results instead
         used = await _go(YOUTUBE_RESULTS + quote_plus(query), browser)
         return _result({"opened_results_for": query}, browser, used)
@@ -322,10 +325,12 @@ def get_tools() -> list[Tool]:
              open_website),
         Tool("play_youtube",
              "Play a song or video on YouTube in the browser, e.g. 'Naatu Naatu song'. Plays the top result; "
-             "result=2 plays the second one, and so on. For 'play the second video' or 'play the next one' "
-             "after an earlier YouTube request, leave query empty to reuse the last search.",
+             "result=2 plays the second one, and so on. After an earlier YouTube search, leave query empty: "
+             "'play the second video' = result 2; 'play another one' / 'the next video' = no result (the one "
+             "after the last played).",
              params([], query={"type": "string"}, browser=BROWSER_PARAM,
-                    result={"type": "integer", "description": "which search result, 1 = top (default)"}),
+                    result={"type": "integer", "description": "which search result, 1 = top; leave out for "
+                                                              "'another one'"}),
              play_youtube),
         Tool("browser_control",
              "Control the owner's own browser and media: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
