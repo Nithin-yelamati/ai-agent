@@ -580,7 +580,7 @@ def test_call_me_reminder_keeps_what_the_call_says(monkeypatch, windows):
     out = run(reminders.set_reminder("call Amma", time="6 pm", day="tomorrow", call_me=True))
     assert out["calls_your_phone"] is True
     call = reminders.STORE.load()["items"][out["id"]]["call"]
-    assert call["language"] == "te-IN" and call["voice"] == "Google.te-IN-Standard-A"
+    assert call["language"] == "te-IN" and call["voice"] == "Google.te-IN-Chirp3-HD-Charon"
     assert call["lines"] == ["సార్, మీకు ఒక రిమైండర్.", "call Amma", "మళ్ళీ చెప్తున్నాను.", "call Amma"]
     plain = run(reminders.set_reminder("drink water", in_minutes=5))
     assert "call" not in reminders.STORE.load()["items"][plain["id"]]  # only when asked: calls cost money

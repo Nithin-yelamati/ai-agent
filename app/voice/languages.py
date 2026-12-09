@@ -78,7 +78,7 @@ LANGUAGES: dict[str, Language] = {
     ),
     "te-IN": Language(
         code="te-IN",
-        twilio_voice="Google.te-IN-Standard-A",
+        twilio_voice="Google.te-IN-Chirp3-HD-Charon",  # Google Chirp 3 HD: clearer, male (was Standard-A)
         stt_code="te",  # Deepgram nova-3 streams Telugu
         stt_model="nova-3",
         greeting="నమస్కారం! నేను మీ అసిస్టెంట్‌ని. మీకు ఎలా సహాయం చేయగలను?",
