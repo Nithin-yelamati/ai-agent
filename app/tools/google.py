@@ -74,8 +74,6 @@ def service(api: str):
     if api not in _services:
         if not token_path().exists():
             return None
-        from googleapiclient.discovery import build
-
         try:
             creds = _credentials()
         except Exception as exc:  # RefreshError: the login expired or was revoked (test apps: after 7 days)
@@ -84,6 +82,8 @@ def service(api: str):
             # A dead login: move it aside, so the owner is told to sign in again (NOT_CONNECTED).
             token_path().replace(token_path().with_name("google_token.expired.json"))
             return None
+        from googleapiclient.discovery import build  # only once the login is known to work
+
         version = "v3" if api == "calendar" else "v1"
         _services[api] = build(api, version, credentials=creds, cache_discovery=False)
     return _services[api]
