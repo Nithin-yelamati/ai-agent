@@ -172,12 +172,13 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
     return _result(out, browser, used)
 
 
-# ---- the owner's own browser: tabs and pages ------------------------------------
+# ---- the owner's own browser: tabs, pages, and media keys ------------------------
 
 VK_CONTROL, VK_SHIFT, VK_MENU = 0x11, 0x10, 0x12  # Ctrl, Shift, Alt
 VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT, VK_HOME, VK_END = 0x25, 0x27, 0x21, 0x22, 0x24, 0x23
 VK_TAB, VK_F5, VK_F11 = 0x09, 0x74, 0x7A
 VK_OEM_PLUS, VK_OEM_MINUS = 0xBB, 0xBD
+VK_MEDIA_NEXT, VK_MEDIA_PREV, VK_MEDIA_PLAY_PAUSE = 0xB0, 0xB1, 0xB3
 KEYUP = 0x2
 
 # action -> keys pressed together (modifiers first). Works in Chrome, Brave, Edge and Firefox.
@@ -198,7 +199,11 @@ BROWSER_KEYS: dict[str, tuple[int, ...]] = {
     "zoom_in": (VK_CONTROL, VK_OEM_PLUS),
     "zoom_out": (VK_CONTROL, VK_OEM_MINUS),
 }
-BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab"]
+# Media keys reach whatever is playing (YouTube in any browser, Spotify...): no window needed.
+MEDIA_KEYS: dict[str, int] = {
+    "play_pause": VK_MEDIA_PLAY_PAUSE, "next_track": VK_MEDIA_NEXT, "previous_track": VK_MEDIA_PREV,
+}
+BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab", *MEDIA_KEYS]
 _BROWSER_PROCESSES = {"chrome": "chrome", "brave": "brave", "msedge": "edge", "firefox": "firefox"}
 _last_browser: dict = {"name": None}
 
@@ -260,6 +265,9 @@ async def browser_control(action: str, browser: str | None = None, number: int |
     if not is_windows():
         return NOT_WINDOWS
     action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if action in MEDIA_KEYS:
+        await asyncio.to_thread(_send, chord((MEDIA_KEYS[action],)))
+        return {"done": action}
     if action == "go_to_tab":
         if not number:
             return {"error": "Which tab number?"}
@@ -294,9 +302,10 @@ def get_tools() -> list[Tool]:
                     result={"type": "integer", "description": "which search result, 1 = top (default)"}),
              play_youtube),
         Tool("browser_control",
-             "Control the owner's own open browser: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
+             "Control the owner's own browser and media: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
              "previous_tab, go_to_tab with number) and pages (go_back, go_forward, reload, scroll_down, scroll_up, "
-             "top_of_page, bottom_of_page, fullscreen, zoom_in, zoom_out).",
+             "top_of_page, bottom_of_page, fullscreen, zoom_in, zoom_out), and whatever is playing in any app "
+             "(play_pause to pause or resume music/videos, next_track, previous_track).",
              params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
                     number={"type": "integer", "description": "tab number, only for go_to_tab"}),
              browser_control),

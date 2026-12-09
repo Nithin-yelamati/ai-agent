@@ -147,3 +147,13 @@ def test_browser_control_switches_to_the_named_browser_only(monkeypatch, keys):
     assert run(browser.browser_control("go_back", browser="Brave"))["browser"] == "brave"
     out = run(browser.browser_control("reload", browser="Firefox"))
     assert out == {"error": "Firefox isn't open."} and switched[-1] == "firefox"  # never another browser
+
+
+def test_media_keys_need_no_browser_window(monkeypatch, keys):
+    def no_window():
+        raise AssertionError("media keys must not look for a window")
+
+    monkeypatch.setattr(browser, "_foreground_browser", no_window)
+    assert run(browser.browser_control("play pause")) == {"done": "play_pause"}
+    assert run(browser.browser_control("next_track")) == {"done": "next_track"}
+    assert keys == [browser.chord((0xB3,)), browser.chord((0xB0,))]
