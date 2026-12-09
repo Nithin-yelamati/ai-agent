@@ -122,3 +122,8 @@ def test_coordinators_own_type_text_also_says_not_done():
 
 def test_rule_says_not_done_means_not_done():
     assert "was not done, whatever its summary says" in COORDINATOR_INSTRUCTIONS
+
+
+def test_rule_opens_my_repository_directly_on_github():
+    assert "github.com/<username>/<repo>" in COORDINATOR_INSTRUCTIONS
+    assert "never guess one" in COORDINATOR_INSTRUCTIONS
