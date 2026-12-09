@@ -158,3 +158,56 @@ def test_command_needs_a_real_folder(tmp_path):
 def test_command_that_runs_too_long_is_stopped():
     out = run(when_done.run_command("sleep 5", max_wait=0.3))
     assert "stopped it" in out["error"]
+
+
+# ---- background jobs -----------------------------------------------------------------------------
+
+
+def test_report_sentences():
+    job = when_done.Job("j1", "python train.py", call=True)
+    assert when_done.report(job, {"file": "a.zip"}) == "Your download finished: a.zip."
+    assert "finished successfully after 3 min" in when_done.report(job, {"ok": True, "exit_code": 0, "minutes": 3})
+    failed = when_done.report(job, {"ok": False, "exit_code": 1, "minutes": 2,
+                                    "last_output": ["ModuleNotFoundError: x"]})
+    assert "failed (exit code 1)" in failed and "ModuleNotFoundError" in failed
+    assert "closed after 7 min" in when_done.report(when_done.Job("j2", "Blender", True), {"closed": "b", "minutes": 7})
+
+
+def test_a_job_runs_in_the_background_then_tells_the_owner_once():
+    told = []
+
+    async def notify(text, call):
+        told.append((text, call))
+
+    async def scenario():
+        release = asyncio.Event()
+
+        async def waiter():
+            await release.wait()
+            return {"file": "movie.mp4"}
+
+        job = when_done.start("the download", waiter(), call=False, notify=notify)
+        await asyncio.sleep(0)
+        assert job.id in when_done.JOBS and told == []  # still waiting
+        release.set()
+        await job.task
+        assert job.id not in when_done.JOBS
+
+    run(scenario())
+    assert told == [("Your download finished: movie.mp4.", False)]
+
+
+def test_a_crashing_watch_still_tells_the_owner():
+    told = []
+
+    async def notify(text, call):
+        told.append(text)
+
+    async def broken():
+        raise OSError("disk gone")
+
+    async def scenario():
+        await when_done.start("Blender", broken(), notify=notify).task
+
+    run(scenario())
+    assert told and "watching it failed" in told[0]

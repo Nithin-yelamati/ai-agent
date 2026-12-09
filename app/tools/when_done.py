@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
@@ -186,3 +187,54 @@ async def run_command(command: str, folder: str = "", *, max_wait: float = MAX_W
         return {"error": "It was still running after 12 hours, so I stopped it.", "last_output": tail}
     return {"ok": code == 0, "exit_code": code, "minutes": round((time.time() - started) / 60),
             "last_output": tail}
+
+
+# ---- jobs in the background ----------------------------------------------------------------------
+
+@dataclass
+class Job:
+    id: str
+    what: str  # "the download", "Blender", "python train.py"
+    call: bool
+    task: asyncio.Task | None = None
+    started: float = field(default_factory=time.time)
+
+
+JOBS: dict[str, Job] = {}
+
+
+def report(job: Job, result: dict) -> str:
+    """One sentence for the owner about how the job ended."""
+    if "error" in result:
+        return f"{job.what}: {result['error']}"
+    if "file" in result:
+        return f"Your download finished: {result['file']}."
+    if "closed" in result:
+        return f"{job.what} has finished (it closed after {result['minutes']} min)."
+    if result.get("ok"):
+        return f"{job.what} finished successfully after {result['minutes']} min."
+    last = (result.get("last_output") or [""])[-1][:150]
+    return f"{job.what} failed (exit code {result.get('exit_code')}) after {result['minutes']} min. " \
+           + (f"Last line: {last}" if last else "")
+
+
+def start(what: str, waiter, call: bool = True, notify=None) -> Job:
+    """Run `waiter` (a coroutine) in the background; when it ends, tell the owner."""
+    from app.tools._shell import new_id
+
+    notify = notify or notify_owner
+    job = Job(id=new_id(), what=what, call=call)
+
+    async def watch() -> None:
+        try:
+            result = await waiter
+        except Exception as exc:
+            log.exception("when_done: job %s failed", job.id)
+            result = {"error": f"watching it failed ({exc})"}
+        finally:
+            JOBS.pop(job.id, None)
+        await notify(report(job, result), call=job.call)
+
+    job.task = asyncio.get_running_loop().create_task(watch(), name=f"when-done-{job.id}")
+    JOBS[job.id] = job
+    return job
