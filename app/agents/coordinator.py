@@ -162,7 +162,7 @@ Have a short, natural, friendly conversation to get this done:
 
 SUMMARY_INSTRUCTIONS = """Summarise a phone call an assistant made for {owner}.
 Task: "{task}"
-Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with their answer and any message they left for {owner}>",
+Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with their answer and any message>",
 "answered": true/false, "data": {{<short snake_case keys with the answer, e.g. "took_tablets": true>}}}}"""
 
 END_TOKEN = "[END]"
