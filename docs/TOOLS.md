@@ -5,7 +5,7 @@ Two specialist agents use the tools in `app/tools/` (one module per area, Contra
 
 | Agent | Tools |
 |---|---|
-| **Laptop** (`app/agents/laptop.py`) | `apps` open/close/switch/list · `system` volume, brightness (set or brighter/dimmer), Wi-Fi, Bluetooth, lock, sleep, shutdown · `files` find/open/move · `screen` screenshot, read the screen (OCR) · `keyboard` type text · `browser` search, open site, play YouTube, browser tabs and media keys · `forms` fill in web forms |
+| **Laptop** (`app/agents/laptop.py`) | `apps` open/close/switch/list · `system` volume, brightness (set or brighter/dimmer), Wi-Fi, Bluetooth, lock, sleep, shutdown · `files` find/open/move · `screen` screenshot, read the screen (OCR) · `keyboard` type text, safe shortcuts (copy, paste, undo, save) · `browser` search, open site, play YouTube, browser tabs and media keys · `forms` fill in web forms |
 | **Daily** (`app/agents/daily.py`) | `reminders` reminders + alarms · `notes` notes + to-dos · `briefing` weather, news, morning briefing · `google` Calendar + Gmail · `whatsapp` send / open chat |
 
 They're split so that each LLM picks from a short list of tools. Anything that deletes, sends, shuts down or can
@@ -58,6 +58,11 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   reopen tab, next/previous tab, go to tab N, back, forward, reload, scroll, zoom, fullscreen. It never
   sends keys to a different browser than the one named. `play_pause`, `next_track` and
   `previous_track` are media keys, so they also pause or skip Spotify and videos without a window.
+- **Keyboard**: `type_text` never presses Enter (new lines are Shift+Enter). `press_shortcut` only knows
+  copy, paste, cut, undo, redo, select all, save, find and Escape: never Enter, Alt+F4 or Ctrl+W.
+- **Web agent**: `web_type` with `press_enter` refuses chat, comment and post boxes, because Enter would
+  send them; the Send / Post button goes through `web_click_final`, which asks first.
+- **Telegram**: texts longer than one Telegram message are sent in up to 5 parts, cut at line breaks.
 
 ## Filling in web forms
 
@@ -95,7 +100,10 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   drag it anywhere, and × hides it.
 - **Offline fallback** (`app/desktop/offline.py`, on by default): if Gemini can't be reached (no internet,
   outage, quota), basic commands still work without the AI. These are open/switch apps, open websites (also "YouTube in
-  Brave"), volume and brightness (numbers or words, "brighter", "full volume"), mute, lock, screenshot, Bluetooth, Wi-Fi on, the time and date, "remind me in/at ...", notes and to-dos.
+  Brave"), volume and brightness (numbers or words, "brighter", "full volume"), mute, pause / next / previous
+  song, copy / paste / undo / save, lock, screenshot, Bluetooth, Wi-Fi on, the time and date, "remind me
+  in/at ...", notes and to-dos. A command has to be the whole sentence, so "what's the time in London"
+  waits for the AI instead of getting the local time.
   Risky commands never run offline. Speech-to-text is a cloud service (Deepgram), so with no internet at
   all use `--mode text`. Offline speech recognition (e.g. Vosk) is a possible next step.
 
