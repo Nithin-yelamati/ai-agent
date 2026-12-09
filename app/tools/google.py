@@ -19,6 +19,7 @@ import threading
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from email.utils import parseaddr
+from html import unescape
 from pathlib import Path
 
 from app.agents.base import Tool, params
@@ -172,9 +173,17 @@ def _plain_text(part: dict) -> str:
             if p.get("mimeType") == "text/plain":
                 return text
             if p.get("mimeType") == "text/html" and not html:
-                html = re.sub(r"<[^>]+>", " ", text)
+                html = html_to_text(text)
         stack.extend(p.get("parts", []))
-    return re.sub(r"\s+", " ", html).strip()
+    return html
+
+
+def html_to_text(html: str) -> str:
+    """Readable text of an HTML mail: no tags, no CSS or scripts, entities decoded (&amp; -> &)."""
+    text = re.sub(r"(?is)<(style|script|head)\b.*?</\1\s*>", " ", html)
+    text = re.sub(r"(?s)<!--.*?-->", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", unescape(text)).strip()
 
 
 async def count_unread() -> dict:

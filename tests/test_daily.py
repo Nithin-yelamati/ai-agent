@@ -321,6 +321,15 @@ def b64(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
 
 
+def test_html_mail_reads_as_plain_text():
+    html = ("<html><head><title>Offer</title><style>.btn{color:red}</style></head><body>"
+            "<script>track()</script><!-- hidden --><p>Hi Jai,&nbsp;your bill is &#8377;499 &amp; due on "
+            "<b>5 Jan</b>.</p></body></html>")
+    assert google.html_to_text(html) == "Hi Jai, your bill is ₹499 & due on 5 Jan ."
+    data = base64.urlsafe_b64encode(html.encode()).decode().rstrip("=")
+    assert google._plain_text({"mimeType": "text/html", "body": {"data": data}}).startswith("Hi Jai,")
+
+
 def test_google_not_connected():
     assert run(google.list_events()) == google.NOT_CONNECTED
     assert run(google.list_emails()) == google.NOT_CONNECTED
