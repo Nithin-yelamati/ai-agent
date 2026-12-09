@@ -685,3 +685,7 @@ def test_offline_brightness(offline_tools, monkeypatch):
     assert run(offline.handle("dim the screen")) == "Brightness is 30."
     assert run(offline.handle("reduce brightness")) == "Brightness is 30."
     assert calls == [("set", 70), ("set", 40), ("change", 20), ("change", -20), ("change", -20)]
+
+
+def test_offline_help_lists_websites():
+    assert "website" in offline.OFFLINE_HELP and "volume or brightness" in offline.OFFLINE_HELP

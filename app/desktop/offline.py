@@ -2,8 +2,9 @@
 
 Wraps the real brain in the laptop app. When the AI service can't be reached (no internet,
 Gemini down, or out of quota) simple commands still work, matched by patterns and run
-straight on the laptop tools: open/switch apps, volume, brightness, mute, lock, screenshot,
-Wi-Fi/Bluetooth on, the time, quick reminders, notes and to-dos.
+straight on the laptop tools: open/switch apps, open websites (also in a named browser),
+volume, brightness (numbers or words), mute, lock, screenshot, Wi-Fi/Bluetooth on, the time,
+quick reminders, notes and to-dos.
 
 Risky commands (close, shut down, send) are never run offline: they need the AI's
 confirmation flow. Speaking offline also needs offline speech-to-text, which we don't have
@@ -28,8 +29,8 @@ from app.tools._shell import known_folder
 log = logging.getLogger(__name__)
 
 AI_HOST = ("generativelanguage.googleapis.com", 443)
-OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app, change the "
-                "volume or brightness, lock the laptop, take a screenshot, set a quick reminder, or "
+OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app or a website, change "
+                "the volume or brightness, lock the laptop, take a screenshot, set a quick reminder, or "
                 "add a note or to-do.")
 
 Handler = Callable[[re.Match], Awaitable[str]]
