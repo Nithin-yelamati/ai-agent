@@ -117,6 +117,19 @@ def test_list_and_cancel(monkeypatch, windows):
     assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
 
 
+def test_cancel_reminder_by_words(monkeypatch, windows):
+    reminders.STORE.save({"items": {
+        "a": {"kind": "reminder", "text": "call Amma", "at": "2026-12-02T17:00:00", "repeat": "none"},
+        "b": {"kind": "reminder", "text": "pay the rent", "at": "2026-12-03T09:00:00", "repeat": "none"},
+        "c": {"kind": "reminder", "text": "pay the phone bill", "at": "2026-12-04T09:00:00", "repeat": "none"},
+    }})
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    monkeypatch.setattr(reminders, "powershell", Recorder(done("ok")))
+    assert run(reminders.cancel_reminder("Amma")) == {"cancelled": "call Amma", "kind": "reminder"}
+    assert run(reminders.cancel_reminder("pay"))["matches"] == ["pay the rent", "pay the phone bill"]
+    assert set(reminders.STORE.load()["items"]) == {"b", "c"}
+
+
 # ---- notes and to-dos ----------------------------------------------------------------
 
 

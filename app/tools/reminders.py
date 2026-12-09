@@ -166,6 +166,14 @@ async def cancel_reminder(reminder_id: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     data = STORE.load()
+    if reminder_id not in data["items"]:  # words instead of an id: "gym", "call Amma"
+        words = reminder_id.lower().split()
+        hits = [i["id"] for i in upcoming() if words and all(w in i["text"].lower() for w in words)]
+        if len(hits) > 1:
+            return {"error": "Several reminders match; which one?",
+                    "matches": [data["items"][h]["text"] for h in hits[:5]]}
+        if hits:
+            reminder_id = hits[0]
     item = data["items"].pop(reminder_id, None)
     if item is None:
         return {"error": f"No reminder with id {reminder_id}; use list_reminders."}
@@ -196,6 +204,8 @@ def get_tools() -> list[Tool]:
              params([], label={"type": "string", "description": "optional name"}, **when), set_alarm),
         Tool("list_reminders", "List the upcoming reminders and alarms with their ids.", params(),
              list_reminders),
-        Tool("cancel_reminder", "Cancel a reminder or alarm by its id (from list_reminders).",
+        Tool("cancel_reminder",
+             "Cancel a reminder or alarm by its id (from list_reminders), or by words from its text "
+             "('call Amma').",
              params(["reminder_id"], reminder_id={"type": "string"}), cancel_reminder),
     ]
