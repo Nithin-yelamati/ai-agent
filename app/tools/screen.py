@@ -62,7 +62,7 @@ async def ocr(path: Path) -> list[str]:
     out = await powershell(OCR, timeout=30, path=str(path))
     if out.returncode != 0:
         raise RuntimeError((out.stderr or "OCR failed").strip()[:200])
-    lines = [line for line in out.stdout.splitlines() if line.strip()]
+    lines = [line.strip() for line in out.stdout.splitlines() if line.strip()]
     if lines == ["NO_OCR_LANGUAGE"]:
         raise RuntimeError(NO_OCR_LANGUAGE)
     return lines
