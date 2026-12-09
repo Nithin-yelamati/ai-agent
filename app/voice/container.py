@@ -109,6 +109,7 @@ def build_container(
     telephony: Telephony | None = None,
     stt: STTProvider | None = None,
     tts: TTSProvider | None = None,
+    voice_problem=None,
 ) -> VoiceContainer:
     if store is None:
         if settings.use_firestore:
@@ -141,11 +142,21 @@ def build_container(
         settings=settings, store=store, brain=brain, telephony=telephony, stt=stt, tts=tts,
         tokens=StreamTokens(), finalizer=finalizer,
         simple=SimpleFlow(settings, store, brain),
-        outbound=OutboundService(settings, store, telephony),
+        outbound=OutboundService(settings, store, telephony, voice_problem=voice_problem),
         availability=Availability(store),
     )
 
 
 @lru_cache
 def get_container() -> VoiceContainer:
-    return build_container(get_settings())
+    settings = get_settings()
+
+    async def voice_problem() -> str:  # ~1 ElevenLabs character per call placed
+        if not settings.elevenlabs_api_key:
+            return ""
+        from app.tools.telegram_voice import elevenlabs_reason
+
+        problem = await elevenlabs_reason(settings)
+        return "" if problem.startswith("couldn't ask") else problem  # no internet: don't guess
+
+    return build_container(settings, voice_problem=voice_problem)

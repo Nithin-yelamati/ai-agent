@@ -50,10 +50,24 @@ class OutboundRequest:
 
 
 class OutboundService:
-    def __init__(self, settings: Settings, store: CallStore, telephony: Telephony) -> None:
+    def __init__(self, settings: Settings, store: CallStore, telephony: Telephony, voice_problem=None) -> None:
         self.settings = settings
         self.store = store
         self.telephony = telephony
+        # async () -> "" if ElevenLabs can speak, else why not ("quota_exceeded: ..."). Set by the real
+        # container only: tests never call ElevenLabs.
+        self.voice_problem = voice_problem
+
+    async def _mode(self, requested: str, lang, s: Settings) -> str:
+        """Realtime speaks with ElevenLabs: with no credits left the caller would hear silence, so the
+        call uses Twilio's own voice (simple mode) instead."""
+        mode = resolve_mode(requested, lang, s)
+        if mode == "realtime" and self.voice_problem is not None:
+            problem = await self.voice_problem()
+            if problem and ("quota" in problem or problem.startswith(("401", "402"))):
+                log.warning("calls: ElevenLabs can't speak (%s); this call uses Twilio's voice", problem)
+                return "simple"
+        return mode
 
     async def place_call(self, req: OutboundRequest) -> CallRecord:
         s = self.settings
@@ -67,7 +81,7 @@ class OutboundService:
             to_number=req.to,
             from_number=s.twilio_phone_number,
             language=lang.code,
-            mode=resolve_mode(req.mode or s.voice_mode, lang, s),
+            mode=await self._mode(req.mode or s.voice_mode, lang, s),
             task=req.task,
             report_to=req.report_to or s.owner_phone_number or None,
             report_via=req.report_via,

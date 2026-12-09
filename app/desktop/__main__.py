@@ -188,6 +188,27 @@ def start_call_server(settings: Settings) -> bool:
     return True
 
 
+_telegram_task: asyncio.Task | None = None
+
+
+def start_telegram_bot(settings: Settings, brain) -> bool:
+    """Answer the owner's Telegram texts and voice notes from inside Jarvis (issue #44), so a Telegram
+    "call Hemanth..." uses Jarvis's call tunnel. Once, in the background; TELEGRAM_BOT=off turns it off."""
+    global _telegram_task
+    import os
+
+    from app.tools import telegram
+
+    if _telegram_task is not None or os.environ.get("TELEGRAM_BOT", "on").strip().lower() in {"off", "false", "0"}:
+        return False
+    if not (telegram.token() and telegram.chat_id()):
+        return False
+    from app.tools.telegram_voice import brain_handle_text, serve
+
+    _telegram_task = asyncio.ensure_future(serve(settings, brain_handle_text(brain)))
+    return True
+
+
 async def stop_call_server() -> None:
     from app.desktop import call_server
 
@@ -223,6 +244,7 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         from app.desktop.offline import OfflineFallbackBrain
 
         brain = OfflineFallbackBrain(brain)
+    start_telegram_bot(settings, brain)
     if voice_out:
         from app.desktop.audio import SpeakerOutput
         from app.voice.tts import ElevenLabsTTS, tts_models_by_language
@@ -232,6 +254,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         tts = ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id,
                             settings.elevenlabs_model, output_format=f"pcm_{rate}",
                             models_by_language=tts_models_by_language(settings))
+        from app.voice.free_voice import with_free_voice
+
+        tts = with_free_voice(tts, rate)  # keeps talking when ElevenLabs credits run out
     else:
         output, tts = NullOutput(), NullTTS()
 

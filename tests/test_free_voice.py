@@ -1,0 +1,68 @@
+"""The laptop keeps talking when ElevenLabs refuses (app/voice/free_voice.py)."""
+
+import asyncio
+
+import pytest
+
+from app.voice import free_voice as fv
+
+
+class Voice:
+    def __init__(self, *chunks, fail=None, fail_after=False):
+        self.chunks, self.fail, self.fail_after, self.calls = chunks, fail, fail_after, 0
+
+    async def stream(self, text, language):
+        self.calls += 1
+        if self.fail and not self.fail_after:
+            raise RuntimeError(self.fail)
+        for c in self.chunks:
+            yield c
+        if self.fail and self.fail_after:
+            raise RuntimeError(self.fail)
+
+
+def say(voice, text="hello", language="en-IN"):
+    async def go():
+        return b"".join([c async for c in voice.stream(text, language)])
+    return asyncio.run(go())
+
+
+def test_elevenlabs_first():
+    eleven, free = Voice(b"el"), Voice(b"free")
+    assert say(fv.LaptopVoice(eleven, free)) == b"el" and free.calls == 0
+
+
+def test_free_voice_when_elevenlabs_refuses_then_skips_it_for_a_while():
+    now = [100.0]
+    eleven, free = Voice(fail="401 Unauthorized"), Voice(b"free")
+    voice = fv.LaptopVoice(eleven, free, clock=lambda: now[0])
+    assert say(voice) == b"free"
+    assert say(voice) == b"free" and eleven.calls == 1  # not asked again right away
+    now[0] += fv.SKIP_SECONDS + 1
+    say(voice)
+    assert eleven.calls == 2  # tried again later (credits may be back)
+
+
+def test_half_a_sentence_out_is_not_repeated_by_the_other_voice():
+    voice = fv.LaptopVoice(Voice(b"half", fail="reset", fail_after=True), Voice(b"free"))
+    with pytest.raises(RuntimeError):
+        say(voice)
+
+
+def test_free_voice_as_pcm_chunks():
+    pcm = fv.FreeVoicePCM(16000, voice=Voice(b"mp3-a", b"mp3-b"), decode=lambda mp3, rate: b"x" * 10000)
+    chunks = []
+
+    async def go():
+        async for c in pcm.stream("hi", "te-IN"):
+            chunks.append(c)
+
+    asyncio.run(go())
+    assert [len(c) for c in chunks] == [fv.CHUNK, fv.CHUNK, 10000 - 2 * fv.CHUNK]
+
+
+def test_other_attributes_come_from_elevenlabs():
+    class Eleven(Voice):
+        languages = ["en-IN", "te-IN"]
+
+    assert fv.LaptopVoice(Eleven(b""), Voice(b"")).languages == ["en-IN", "te-IN"]

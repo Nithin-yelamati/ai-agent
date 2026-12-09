@@ -288,9 +288,8 @@ def make_tts(settings):
     return FallbackVoice(primary, backup, explain=(lambda: elevenlabs_reason(settings)) if primary else None)
 
 
-# ---- try it now: python -m app.tools.telegram_voice ---------------------------------------
-# Until the Telegram bot (issue #44, part 1) runs inside Jarvis, this answers voice notes on its
-# own. Stop Jarvis's tray app first if it polls Telegram too (two pollers steal each other's messages).
+# ---- the bot: inside Jarvis (app/desktop/__main__.py), or on its own: python -m app.tools.telegram_voice
+# Only one of them at a time: two pollers steal each other's messages.
 
 def brain_handle_text(brain) -> HandleText:
     """handle_text on top of a Brain: the owner's own chat, like the laptop (stand-in for part 1)."""
@@ -310,19 +309,70 @@ def brain_handle_text(brain) -> HandleText:
     return handle_text
 
 
-async def run(settings, brain, *, polls: int | None = None) -> None:  # pragma: no cover - network loop
+HELLO = "Hello sir, I'm Jarvis. Type or send a voice note: questions, reminders, emails, calls..."
+
+
+def owner_text(message: dict, owner_chat: str) -> str:
+    """The text of a message from the owner's chat ("" for anything else)."""
+    chat = str(((message or {}).get("chat") or {}).get("id") or "")
+    if not owner_chat or chat != str(owner_chat):
+        return ""
+    return (message.get("text") or "").strip()
+
+
+async def answer_text_message(message: dict, handle_text: HandleText, *, client=None) -> str | None:
+    """A typed message from the owner: answered in text. None if it isn't the owner's text."""
+    tok, owner = telegram.token(), telegram.chat_id()
+    text = owner_text(message, owner)
+    if not text or not tok:
+        return None
+    if text.startswith("/start") or text.startswith("/help"):
+        reply = HELLO
+    else:
+        language = detect_language(text, LANGUAGES)
+        log.info("telegram text: %r (%s)", text, language)
+        try:
+            reply = (await handle_text(text, language)).strip() or "Done, sir."
+        except Exception:
+            log.exception("telegram text: the brain failed")
+            reply = SOMETHING_WRONG.get(language, SOMETHING_WRONG["en-IN"])
+    own = client is None
+    client = client or _client()
+    try:
+        await client.post(telegram.API.format(token=tok, method="sendMessage"),
+                          json={"chat_id": owner, "text": reply[:telegram.MAX_TEXT]})
+    finally:
+        if own:
+            await client.aclose()
+    return reply
+
+
+async def handle_update(update: dict, handle_text: HandleText, *, settings, tts=None):
+    """One Telegram update: a voice note gets a voice reply, typed text a text reply."""
+    message = update.get("message") or {}
+    if message.get("voice") or message.get("audio"):
+        return await answer_voice_message(message, handle_text, settings=settings, tts=tts)
+    if message.get("text"):
+        return await answer_text_message(message, handle_text)
+    return None
+
+
+async def serve(settings, handle_text: HandleText, *, polls: int | None = None) -> None:
+    """Answer the owner's Telegram messages until cancelled (inside Jarvis, or on its own)."""
     tok = telegram.token()
     if not tok or not telegram.chat_id():
-        print(telegram.NOT_SET_UP["error"])
+        log.warning("telegram bot: not set up (python -m app.tools.telegram)")
         return
-    handle_text, tts, offset = brain_handle_text(brain), make_tts(settings), 0
-    print("Send Jarvis a voice note in Telegram (Ctrl+C to stop).")
+    tts, offset = make_tts(settings), 0
+    log.info("telegram bot: answering your messages")
     while polls is None or polls > 0:
         polls = None if polls is None else polls - 1
         try:
             # long poll shorter than the HTTP client's 15 s timeout, or every quiet poll "fails"
             updates = await telegram._call("getUpdates", tok, offset=offset, timeout=10,
                                            allowed_updates=["message"])
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             log.warning("telegram poll failed: %s", telegram.hide_token(exc) or type(exc).__name__)
             await asyncio.sleep(5)
@@ -330,13 +380,19 @@ async def run(settings, brain, *, polls: int | None = None) -> None:  # pragma: 
         for update in updates.get("result") or []:
             offset = max(offset, update["update_id"] + 1)
             try:
-                reply = await answer_voice_message(update.get("message") or {}, handle_text, settings=settings,
-                                                   tts=tts)
+                reply = await handle_update(update, handle_text, settings=settings, tts=tts)
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
-                log.warning("telegram voice: that message failed: %s", telegram.hide_token(exc))
+                log.warning("telegram: that message failed: %s", telegram.hide_token(exc))
                 continue
-            if reply is not None:
+            if isinstance(reply, VoiceReply):
                 print(f"You: {reply.heard}\nJarvis: {reply.text}")
+
+
+async def run(settings, brain, *, polls: int | None = None) -> None:  # pragma: no cover - network loop
+    print("Send Jarvis a message or a voice note in Telegram (Ctrl+C to stop).")
+    await serve(settings, brain_handle_text(brain), polls=polls)
 
 
 if __name__ == "__main__":  # pragma: no cover

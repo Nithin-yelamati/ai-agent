@@ -125,3 +125,29 @@ def test_jarvis_starts_it_once(monkeypatch):
     assert started == [SETTINGS]
     monkeypatch.setattr(desktop, "_call_server_task", None)
     assert desktop.start_call_server(replace(SETTINGS, twilio_account_sid="")) is False
+
+
+def test_jarvis_starts_the_telegram_bot_once(monkeypatch):
+    from app.desktop import __main__ as desktop
+    from app.tools import telegram, telegram_voice
+
+    served = []
+
+    async def fake_serve(settings, handle_text):
+        served.append(settings)
+
+    monkeypatch.setattr(telegram, "token", lambda: "T")
+    monkeypatch.setattr(telegram, "chat_id", lambda: "1")
+    monkeypatch.setattr(telegram_voice, "serve", fake_serve)
+    monkeypatch.setattr(desktop, "_telegram_task", None)
+
+    async def scenario():
+        assert desktop.start_telegram_bot(SETTINGS, object()) is True
+        assert desktop.start_telegram_bot(SETTINGS, object()) is False
+        await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    assert served == [SETTINGS]
+    monkeypatch.setattr(desktop, "_telegram_task", None)
+    monkeypatch.setenv("TELEGRAM_BOT", "off")
+    assert desktop.start_telegram_bot(SETTINGS, object()) is False

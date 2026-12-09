@@ -249,3 +249,39 @@ def test_free_voice_tries_the_second_voice(monkeypatch):
     monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=Communicate))
     assert collect(tv.EdgeVoice()) == b"shruti"
     assert used == ["te-IN-MohanNeural", "te-IN-ShrutiNeural"]
+
+
+def test_typed_message_gets_a_text_answer_owner_only():
+    asked = []
+    http = FakeHTTP()
+    reply = asyncio.run(tv.answer_text_message({"chat": {"id": 111}, "text": "Time ఎంత?"}, replies(asked),
+                                               client=http))
+    assert asked == [("Time ఎంత?", "te-IN")] and reply == "ఇప్పుడు సమయం 4:47 PM, sir."
+    assert http.sent("sendMessage") == [{"json": {"chat_id": "111", "text": reply}}]
+    assert asyncio.run(tv.answer_text_message({"chat": {"id": 999}, "text": "hi"}, replies(asked),
+                                              client=FakeHTTP())) is None
+    assert len(asked) == 1
+
+
+def test_start_command_says_hello_without_the_brain():
+    asked = []
+    assert asyncio.run(tv.answer_text_message({"chat": {"id": 111}, "text": "/start"}, replies(asked),
+                                              client=FakeHTTP())) == tv.HELLO
+    assert asked == []
+
+
+def test_updates_are_routed_by_kind(monkeypatch):
+    seen = []
+
+    async def voice(message, handle_text, **kw):
+        seen.append("voice")
+
+    async def text(message, handle_text, **kw):
+        seen.append("text")
+
+    monkeypatch.setattr(tv, "answer_voice_message", voice)
+    monkeypatch.setattr(tv, "answer_text_message", text)
+    for update in ({"message": voice_message()}, {"message": {"chat": {"id": 111}, "text": "hi"}},
+                   {"message": {"chat": {"id": 111}, "sticker": {}}}):
+        asyncio.run(tv.handle_update(update, replies([]), settings=SETTINGS))
+    assert seen == ["voice", "text"]

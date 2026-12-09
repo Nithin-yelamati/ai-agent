@@ -10,3 +10,4 @@ google-api-python-client>=2.100   # Google Calendar + Gmail (app/tools/google.py
 google-auth-oauthlib>=1.2          # one-time Google login: python -m app.tools.google
 playwright>=1.45     # fill in web forms (app/tools/forms.py); uses your installed Chrome
 edge-tts>=6.1         # free backup voice for Telegram voice notes when ElevenLabs refuses (app/tools/telegram_voice.py)
+miniaudio>=1.59         # decodes the free voice (MP3) for the laptop speaker (app/voice/free_voice.py)
