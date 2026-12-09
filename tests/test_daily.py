@@ -530,6 +530,18 @@ def test_read_screen_deletes_the_capture(monkeypatch, windows):
     assert not grabbed[0].exists()
 
 
+def test_read_screen_without_an_ocr_language(monkeypatch, windows):
+    import subprocess
+
+    monkeypatch.setattr(screen, "_grab", lambda path, all_screens=True: None)
+
+    async def powershell(script, timeout=15, **args):
+        return subprocess.CompletedProcess([], 0, stdout="NO_OCR_LANGUAGE ", stderr="")
+
+    monkeypatch.setattr(screen, "powershell", powershell)
+    assert "Optical character recognition" in run(screen.read_screen())["error"]
+
+
 # ---- offline fallback ----------------------------------------------------------------------
 
 

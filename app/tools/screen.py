@@ -16,6 +16,9 @@ from app.agents.base import Tool, params
 from app.tools._shell import NOT_WINDOWS, WINRT_AWAIT, home, is_windows, known_folder, powershell
 
 MAX_TEXT = 4000
+NO_OCR_LANGUAGE = ("Windows has no text-recognition (OCR) language installed. Add one in Settings > "
+                   "Time & language > Language & region > English > Language options > Optical "
+                   "character recognition.")
 
 OCR = WINRT_AWAIT + r"""
 [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
@@ -28,6 +31,7 @@ $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)
   ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if (-not $engine) { $stream.Dispose(); 'NO_OCR_LANGUAGE'; exit }
 $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 $stream.Dispose()
 $result.Lines | ForEach-Object { $_.Text }
@@ -58,7 +62,10 @@ async def ocr(path: Path) -> list[str]:
     out = await powershell(OCR, timeout=30, path=str(path))
     if out.returncode != 0:
         raise RuntimeError((out.stderr or "OCR failed").strip()[:200])
-    return [line for line in out.stdout.splitlines() if line.strip()]
+    lines = [line for line in out.stdout.splitlines() if line.strip()]
+    if lines == ["NO_OCR_LANGUAGE"]:
+        raise RuntimeError(NO_OCR_LANGUAGE)
+    return lines
 
 
 async def read_screen() -> dict:
@@ -72,7 +79,10 @@ async def read_screen() -> dict:
             await asyncio.to_thread(_grab, path, False)  # main screen: where the user is looking
         except ImportError:
             return {"error": "Reading the screen needs Pillow: pip install -r requirements-desktop.txt"}
-        lines = await ocr(path)
+        try:
+            lines = await ocr(path)
+        except RuntimeError as exc:
+            return {"error": str(exc)}
     finally:
         path.unlink(missing_ok=True)  # the screen may show private things: don't keep it
     text = "\n".join(line.strip() for line in lines if line.strip())
