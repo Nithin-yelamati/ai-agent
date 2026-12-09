@@ -176,8 +176,8 @@ async def cancel_reminder(reminder_id: str) -> dict:
 
 def get_tools() -> list[Tool]:
     when = dict(
-        time={"type": "string", "description": "clock time, e.g. '17:30' or '7 am'"},
-        day={"type": "string", "description": "optional: 'today', 'tomorrow', a weekday, or YYYY-MM-DD"},
+        time={"type": "string", "description": "clock time, e.g. '17:30', '7 am' or '9 at night'"},
+        day={"type": "string", "description": "optional: 'today', 'tomorrow', a weekday, '24 December', or YYYY-MM-DD"},
         in_minutes={"type": "number", "description": "instead of time: minutes from now"},
         repeat={"type": "string", "enum": list(REPEATS)},
         call_me={"type": "boolean", "description": "true only if the owner asks to be phoned/called for it "
