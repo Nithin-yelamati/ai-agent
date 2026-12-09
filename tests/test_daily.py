@@ -866,3 +866,20 @@ def test_offline_media_keys(offline_tools, monkeypatch):
     assert pressed == ["play_pause", "play_pause", "next_track", "next_track", "previous_track"]
     assert run(offline.handle("play Naatu Naatu")) is None  # a song name needs the AI (YouTube)
     assert run(offline.handle("stop")) is None  # "stop" means stop talking, never play/pause
+
+
+def test_offline_shortcuts(offline_tools, monkeypatch):
+    from app.tools import keyboard
+
+    pressed = []
+
+    async def press_shortcut(shortcut):
+        pressed.append(shortcut)
+        return {"pressed": shortcut}
+
+    monkeypatch.setattr(keyboard, "press_shortcut", press_shortcut)
+    for said in ["copy that", "Paste.", "undo", "redo that", "select all", "save the file", "cut it"]:
+        assert run(offline.handle(said)) == "Done."
+    assert pressed == ["copy", "paste", "undo", "redo", "select_all", "save", "cut"]
+    assert run(offline.handle("copy the file to my desktop")) is None  # needs the AI
+    assert run(offline.handle("save this as a note")) is None

@@ -79,6 +79,13 @@ async def _media(m: re.Match) -> str:
     return _done(await browser.browser_control(action), ok)
 
 
+async def _shortcut(m: re.Match) -> str:
+    from app.tools import keyboard
+
+    name = m["key"].lower().replace(" ", "_")
+    return _done(await keyboard.press_shortcut(name), "Done.")
+
+
 async def _site_in_browser(m: re.Match) -> str:
     from app.tools import browser
 
@@ -197,6 +204,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
         r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
+    (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
+     _shortcut),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
      _brightness),
     (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"
