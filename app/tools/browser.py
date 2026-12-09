@@ -16,6 +16,7 @@ from urllib.parse import quote_plus, urlparse
 import httpx
 
 from app.agents.base import Tool, params
+from app.tools import profiles
 
 YOUTUBE_RESULTS = "https://www.youtube.com/results?search_query="
 _VIDEO_ID = re.compile(r'"videoId":"([\w-]{11})"')
@@ -75,8 +76,15 @@ def _open(url: str) -> None:
     webbrowser.open(url, new=2)
 
 
-def _open_in(url: str, browser: str | None = None) -> str:
-    """Open url in the named browser if it's installed, else the default one. Returns which was used."""
+def launch_arguments(url: str, profile_folder: str | None) -> str:
+    """Command-line arguments for a browser: the profile to use (if any), then the address."""
+    parts = [f'--profile-directory="{profile_folder}"'] if profile_folder else []
+    return " ".join([*parts, url] if url else parts)
+
+
+def _open_in(url: str, browser: str | None = None, profile_folder: str | None = None) -> str:
+    """Open url in the named browser if it's installed (in the profile chosen for it, if any), else
+    the default one. Returns which was used."""
     key = browser_key(browser)
     if key:
         from app.tools.apps import find_app
@@ -84,7 +92,8 @@ def _open_in(url: str, browser: str | None = None) -> str:
         try:
             target = find_app(key)
             if target:
-                os.startfile(target, arguments=url)  # Windows: exe or Start Menu shortcut + the URL
+                folder = profile_folder or profiles.remembered(key)
+                os.startfile(target, arguments=launch_arguments(url, folder))  # exe or Start Menu shortcut
                 return key
         except Exception:
             log.warning("couldn't open %s in %s; using the default browser", url, key, exc_info=True)
@@ -196,6 +205,54 @@ async def video_results(query: str) -> list[dict]:
 async def video_ids(query: str) -> list[str]:
     """YouTube's results for query, in order (no repeats): the same order youtube_choices reads out."""
     return [v["id"] for v in await video_results(query)]
+
+
+def _profile_names(found: list[dict]) -> list[str]:
+    names = [p["name"].lower() for p in found]
+    return [profiles.describe(p, same_name=names.count(p["name"].lower()) > 1) for p in found]
+
+
+async def list_browser_profiles(browser: str = "chrome") -> dict:
+    key = browser_key(browser) or "chrome"
+    if key not in profiles.USER_DATA:
+        return {"error": f"I can only switch profiles in Chrome, Brave and Edge, not {browser}."}
+    found = profiles.profiles(key)
+    if not found:
+        return {"error": f"I couldn't find any {key.title()} profiles on this laptop."}
+    chosen = profiles.remembered(key)
+    out = {"browser": key, "profiles": _profile_names(found)}
+    if chosen:
+        out["using"] = next(p["name"] for p in found if p["folder"] == chosen)
+    return out
+
+
+async def open_browser_profile(profile: str, browser: str = "chrome", site: str = "") -> dict:
+    """Open the browser in one of its profiles ("Chrome, Work profile") and remember that choice."""
+    key = browser_key(browser) or "chrome"
+    if key not in profiles.USER_DATA:
+        return {"error": f"I can only switch profiles in Chrome, Brave and Edge, not {browser}."}
+    found = profiles.profiles(key)
+    if not found:
+        return {"error": f"I couldn't find any {key.title()} profiles on this laptop."}
+    hits = profiles.match(found, profile)
+    if not hits:
+        return {"error": f"There's no {key.title()} profile like {profile!r}.", "profiles": _profile_names(found)}
+    if len(hits) > 1:  # two profiles called "dash": ask, never guess
+        return {"error": "Several profiles match; ask the owner which one.",
+                "matches": [profiles.describe(p, same_name=True) for p in hits]}
+    url = site_url(site) if site.strip() else ""
+    if url is None:
+        return {"error": f"{site!r} isn't a web address."}
+    chosen = hits[0]
+    used = await asyncio.to_thread(_open_in, url, key, chosen["folder"])
+    if used == "default":
+        return {"error": f"{key.title()} isn't installed or wasn't found."}
+    profiles.remember(key, chosen["folder"])  # next time this browser opens, it's this profile
+    _last_browser["name"] = key
+    out = {"opened": key, "profile": chosen["name"], "remembered": True}
+    if url:
+        out["site"] = url
+    return out
 
 
 async def youtube_choices(query: str, count: int = 5) -> dict:
@@ -416,6 +473,17 @@ def get_tools() -> list[Tool]:
                     result={"type": "integer", "description": "which search result, 1 = top; leave out for "
                                                               "'another one'"}),
              play_youtube),
+        Tool("open_browser_profile",
+             "Open Chrome, Brave or Edge in one of its profiles ('open Chrome with my Work profile', 'use the "
+             "Surya profile'), optionally at a site. It is remembered: later pages in that browser open in the "
+             "same profile. If several profiles match, ask the owner which one.",
+             params(["profile"], profile={"type": "string", "description": "the profile name as the owner said it"},
+                    browser={"type": "string", "description": "chrome (default), brave or edge"},
+                    site={"type": "string", "description": "optional site to open, e.g. 'gmail'"}),
+             open_browser_profile),
+        Tool("list_browser_profiles", "List the profiles of Chrome, Brave or Edge, and the one in use.",
+             params([], browser={"type": "string", "description": "chrome (default), brave or edge"}),
+             list_browser_profiles),
         Tool("youtube_choices",
              "List the top YouTube results' titles without playing anything. Use it when the owner names "
              "actors, a movie or a singer but not one song ('NTR Janhvi Kapoor song', 'Devara songs'): read "

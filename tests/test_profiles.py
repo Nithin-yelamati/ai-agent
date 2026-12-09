@@ -49,3 +49,47 @@ def test_profiles_from_disk_and_remembered(tmp_path, monkeypatch):
     assert profiles.remembered("chrome") == "Profile 3"
     profiles.remember("chrome", "Profile 99")  # deleted since: forget it
     assert profiles.remembered("chrome") is None
+
+
+@pytest.fixture
+def chrome_profiles(tmp_path, monkeypatch):
+    from app.tools import browser
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    data = tmp_path / "Google/Chrome/User Data"
+    data.mkdir(parents=True)
+    (data / "Local State").write_text(json.dumps(STATE), encoding="utf-8")
+    started = []
+    monkeypatch.setattr("app.tools.apps.find_app", lambda name: rf"C:\Apps\{name}.exe")
+    monkeypatch.setattr(browser.os, "startfile", lambda target, arguments="": started.append((target, arguments)),
+                        raising=False)
+    return started
+
+
+def test_open_chrome_in_a_profile_and_remember_it(chrome_profiles):
+    import asyncio
+
+    from app.tools import browser
+
+    out = asyncio.run(browser.open_browser_profile("my work profile"))
+    assert out == {"opened": "chrome", "profile": "Work", "remembered": True}
+    assert chrome_profiles[-1] == (r"C:\Apps\chrome.exe", '--profile-directory="Profile 3"')
+    # later: "open YouTube in Chrome" uses the Work profile too
+    asyncio.run(browser.open_website("youtube", browser="chrome"))
+    assert chrome_profiles[-1][1] == '--profile-directory="Profile 3" https://www.youtube.com'
+    assert asyncio.run(browser.list_browser_profiles())["using"] == "Work"
+
+
+def test_two_profiles_with_one_name_ask_which(chrome_profiles):
+    import asyncio
+
+    from app.tools import browser
+
+    out = asyncio.run(browser.open_browser_profile("dash"))
+    assert out["matches"] == ["dash (Dash One)", "dash (Dash Two)"] and chrome_profiles == []
+    assert asyncio.run(browser.open_browser_profile("Dash Two", site="gmail"))["site"] == "https://mail.google.com"
+    assert chrome_profiles[-1][1] == '--profile-directory="Profile 16" https://mail.google.com'
+    names = asyncio.run(browser.list_browser_profiles())["profiles"]
+    assert "dash (Dash One)" in names and "Work" in names
+    assert "no Chrome profile like" in asyncio.run(browser.open_browser_profile("college"))["error"]
+    assert "Chrome, Brave and Edge" in asyncio.run(browser.open_browser_profile("x", browser="firefox"))["error"]
