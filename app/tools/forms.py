@@ -36,7 +36,8 @@ _SECRET_WORDS = re.compile(
     r"pass ?word|passcode|\botp\b|one[- ]?time|verification code|\bcvv|\bcvc|security code|card ?number|"
     r"credit card|debit card|\bpin\b|upi pin|\bmpin\b", re.I)
 _DONT_SAVE = re.compile(r"aadh?aar|\bpan\b|passport|account number|acct|ssn|social security", re.I)
-_YES = {"yes", "y", "true", "on", "1", "checked", "tick", "agree", "i agree"}
+_YES = {"yes", "y", "true", "on", "1", "checked", "check", "tick", "ticked", "agree", "i agree", "agreed", "sure",
+        "ok", "okay"}
 
 # Runs inside the page: finds the visible form fields, tags each with data-agent-field="fN"
 # (stable across scans), and describes them. Handles normal HTML inputs and ARIA widgets
@@ -179,17 +180,29 @@ def _norm(text: str) -> str:
     return re.sub(r"[^\w]+", " ", text.lower()).strip()
 
 
+def _has_words(text: str, words: str) -> bool:
+    """`words` appears in `text` as whole words: "no" is in "no thanks", not in "i don t know"."""
+    return bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text) is not None
+
+
 def pick_option(options: list[dict], value: str) -> dict | None:
-    """Best option for a spoken value: exact, then starts-with, then contains (either way)."""
+    """Best option for a spoken value: exact, then starts-with, then contains as whole words (either way)."""
     v = _norm(value)
     if not v:
         return None
     texts = [(o, _norm(o["text"])) for o in options]
-    for test in (lambda t: t == v, lambda t: t.startswith(v), lambda t: v in t, lambda t: t and t in v):
+    for test in (lambda t: t == v, lambda t: t.startswith(v), lambda t: _has_words(t, v),
+                 lambda t: _has_words(v, t)):
         hits = [o for o, t in texts if test(t)]
         if hits:
             return hits[0]
     return None
+
+
+def wants_ticked(value: str) -> bool:
+    """A spoken answer for a checkbox: "Yes.", "yes please", "sure", "tick it" tick it; anything else unticks."""
+    v = _norm(value)
+    return v in _YES or v.split(" ")[0] in _YES - {"1", "on", "y"} or v in {"tick it", "check it"}
 
 
 def find_field(fields: list[dict], ref: str) -> dict | None:
@@ -295,7 +308,7 @@ class FormBrowser:
                 return f"no option like {value!r} (options: {', '.join(o['text'] for o in field['options'][:8])})"
             await el.select_option(label=option["text"])
         elif kind == "checkbox":
-            want = value.strip().lower() in _YES
+            want = wants_ticked(value)
             if field.get("aria"):
                 if (await el.get_attribute("aria-checked") == "true") != want:
                     await el.click()
@@ -407,8 +420,13 @@ async def get_my_details() -> dict:
     return {"details": details} if details else {"details": {}, "note": "No details saved yet."}
 
 
+def _detail_key(name: str) -> str:
+    """'My email', 'the email', 'email' -> 'email'."""
+    return re.sub(r"^(?:my|the) ", "", _norm(name)).replace(" ", "_")
+
+
 async def save_my_details(name: str, value: str) -> dict:
-    key = _norm(name).replace(" ", "_")
+    key = _detail_key(name)
     if not key or not value.strip():
         return {"error": "Give a name and a value, e.g. name='email', value='me@example.com'."}
     if _SECRET_WORDS.search(name) or _DONT_SAVE.search(name):
@@ -420,7 +438,7 @@ async def save_my_details(name: str, value: str) -> dict:
 
 
 async def forget_my_detail(name: str) -> dict:
-    key = _norm(name).replace(" ", "_")
+    key = _detail_key(name)
     data = PROFILE.load()
     if data["details"].pop(key, None) is None:
         return {"error": f"Nothing saved as {name!r}."}

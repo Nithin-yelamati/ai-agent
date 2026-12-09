@@ -52,6 +52,13 @@ def test_find_app_tries_known_launch_targets_in_order(monkeypatch):
     assert apps.find_app("Settings") == "ms-settings:"
 
 
+def test_normalize_drops_browser_after_a_known_browser():
+    assert apps.normalize("Brave browser") == "brave"
+    assert apps.normalize("the Chrome web browser") == "chrome"
+    assert apps.normalize("Tor Browser") == "tor browser"  # not a known app without "browser"
+    assert apps.normalize("browser") == "browser"
+
+
 def test_find_app_unknown_name_uses_start_menu_then_path(monkeypatch):
     monkeypatch.setattr(apps, "_app_paths", lambda exe: None)
     monkeypatch.setattr(apps, "_start_menu", lambda n: None)
@@ -67,6 +74,23 @@ def test_open_app(monkeypatch, windows):
     assert run(apps.open_app("Chrome")) == {"opened": "Chrome"}
     assert launched == [r"C:\chrome.exe"]
     assert "couldn't find" in run(apps.open_app("Foo"))["error"]
+
+
+def test_open_app_site_in_a_browser_opens_the_website(monkeypatch, windows):
+    from app.tools import browser
+
+    monkeypatch.setattr(apps, "find_app", lambda n: None)
+    opened = []
+
+    async def open_website(site, browser=None):
+        opened.append((site, browser))
+        return {"opened": site, "browser": browser}
+
+    monkeypatch.setattr(browser, "open_website", open_website)
+    assert run(apps.open_app("YouTube in Chrome")) == {"opened": "YouTube", "browser": "Chrome"}
+    assert run(apps.open_app("Gmail on the Brave browser"))["browser"] == "Brave"
+    assert opened == [("YouTube", "Chrome"), ("Gmail", "Brave")]
+    assert "couldn't find" in run(apps.open_app("Notes in Safari"))["error"]  # not a browser we know
 
 
 def test_tools_say_so_when_not_on_windows(monkeypatch):
@@ -141,6 +165,17 @@ def test_brightness_on_a_screen_without_support(monkeypatch, windows):
     assert ps.calls[0][1] == {"level": "70"}
 
 
+def test_change_brightness_from_the_current_level(monkeypatch, windows):
+    ps = Recorder(done(" 60 "), done("ok"))
+    monkeypatch.setattr(system, "powershell", ps)
+    assert run(system.change_brightness(20)) == {"brightness": 80}
+    assert ps.calls[1][1] == {"level": "80"}
+    monkeypatch.setattr(system, "powershell", Recorder(done("90"), done("ok")))
+    assert run(system.change_brightness(30)) == {"brightness": 100}  # never above 100
+    monkeypatch.setattr(system, "powershell", Recorder(done("")))
+    assert "can't be changed" in run(system.change_brightness(-20))["error"]
+
+
 # ---- files --------------------------------------------------------------------
 
 
@@ -158,6 +193,13 @@ def profile(tmp_path, monkeypatch):
         return str(path)
 
     return make
+
+
+def test_find_file_ignores_filler_words(profile):
+    resume = profile("Documents/Resume_2025.pdf")
+    out = run(files.find_file("my resume file"))
+    assert [f["path"] for f in out["files"]] == [resume]
+    assert files._query_words("the file") == ["the", "file"]  # nothing else: keep them
 
 
 def test_find_file_matches_all_words_newest_first(profile):
@@ -189,6 +231,8 @@ def test_open_file_refuses_programs(profile, monkeypatch):
     assert run(files.open_file(doc)) == {"opened": "plan.pdf"}
     assert "program or script" in run(files.open_file(profile("Downloads/setup.exe")))["error"]
     assert "no file" in run(files.open_file(doc + ".missing"))["error"]
+    for runs_something in ("Desktop/Game.lnk", "Downloads/tool.jar", "Desktop/site.url"):
+        assert "program or script" in run(files.open_file(profile(runs_something)))["error"]
     assert len(opened) == 1
 
 
@@ -235,6 +279,19 @@ def test_type_text(monkeypatch, windows):
     assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
 
 
+def test_press_shortcut(monkeypatch, windows):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(keyboard.asyncio, "sleep", lambda s: real_sleep(0))
+    assert run(keyboard.press_shortcut("Select all")) == {"pressed": "select_all"}
+    assert sent == [keyboard.chord((keyboard.VK_CONTROL, ord("A")))]
+    for unsafe in ("enter", "alt f4", "close tab"):
+        assert "can_press" in run(keyboard.press_shortcut(unsafe))
+    assert len(sent) == 1
+    assert "enter" not in keyboard.SHORTCUTS
+
+
 # ---- the agent ------------------------------------------------------------------
 
 
@@ -274,3 +331,29 @@ def test_coordinator_can_delegate_to_laptop():
     registry.register(LaptopAgent(ScriptedLLM()))
     names = [t.name for t in registry.delegation_tools()]
     assert "ask_laptop_agent" in names
+
+
+def test_laptop_agent_knows_about_browser_control():
+    agent = LaptopAgent(ScriptedLLM([]))
+    assert "browser_control" in agent.instructions and "pauses or skips" in agent.description
+    assert "browser_control" in {t.name for t in laptop_tools()}
+
+
+def test_laptop_agent_knows_about_shortcuts():
+    agent = LaptopAgent(ScriptedLLM([]))
+    assert "press_shortcut" in agent.instructions and "copy/paste/undo/save" in agent.description
+
+
+# ---- small JSON stores --------------------------------------------------------
+
+
+def test_json_store_keeps_a_damaged_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    store = _shell.JsonStore("notes.json", {"notes": []})
+    assert store.load() == {"notes": []}  # no file yet: the default
+    store.path.write_text('{"notes": [{"text": "wifi password', encoding="utf-8")  # cut off
+    assert store.load() == {"notes": []}
+    broken = list(tmp_path.glob("notes.json.broken-*"))
+    assert len(broken) == 1 and "wifi password" in broken[0].read_text(encoding="utf-8")
+    store.save({"notes": [{"text": "new"}]})
+    assert store.load() == {"notes": [{"text": "new"}]} and broken[0].exists()

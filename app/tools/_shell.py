@@ -53,6 +53,27 @@ WINRT_AWAIT = (
 )
 
 
+def foreground_exe() -> str:
+    """Executable name of the window in front, e.g. 'WhatsApp.exe' ('' if unknown)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return ""
+        return os.path.basename(buf.value)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def home() -> Path:
     return Path.home()
 
@@ -105,8 +126,21 @@ class JsonStore:
     def load(self) -> dict:
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return json.loads(json.dumps(self.default))  # fresh copy
+        except ValueError:
+            self._keep_broken_copy()
+        except OSError:
+            pass
+        return json.loads(json.dumps(self.default))  # fresh copy
+
+    def _keep_broken_copy(self) -> None:
+        """A damaged file would be overwritten by the next save, losing everything in it: keep it
+        as <name>.broken-<time> so it can be fixed by hand."""
+        import time
+
+        try:
+            os.replace(self.path, self.path.with_name(f"{self.path.name}.broken-{int(time.time())}"))
+        except OSError:
+            pass
 
     def save(self, data: dict) -> None:
         with self._lock:

@@ -71,3 +71,89 @@ def test_well_known_sites_by_name(opened):
     assert browser.site_url("github.com") == "https://github.com"  # addresses work as before
     assert browser.site_url("cheap flights") is None  # still not a site
     assert run(browser.open_website("Gmail")) == {"opened": "https://mail.google.com"}
+
+
+def test_ordering_and_booking_sites_by_name():
+    assert browser.site_url("Swiggy") == "https://www.swiggy.com"
+    assert browser.site_url("open my Zomato app") == "https://www.zomato.com"
+    assert browser.site_url("IRCTC website") == "https://www.irctc.co.in"
+    assert browser.site_url("BookMyShow") == "https://in.bookmyshow.com"
+    assert browser.site_url("prime video") == "https://www.primevideo.com"
+
+
+def test_play_a_later_search_result(monkeypatch, opened):
+    async def ids(q):
+        return ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+
+    monkeypatch.setattr(browser, "video_ids", ids)
+    assert run(browser.play_youtube("naatu naatu", result=2)) == {"playing": "naatu naatu", "result": 2}
+    assert opened["default"][-1] == "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+    assert run(browser.play_youtube("naatu naatu"))["playing"] == "naatu naatu"  # top result as before
+    assert opened["default"][-1].endswith("aaaaaaaaaaa")
+    out = run(browser.play_youtube("naatu naatu", result=9))  # fewer results: show the list
+    assert out == {"opened_results_for": "naatu naatu"}
+
+
+def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
+    monkeypatch.setattr(browser, "_last_youtube", {"query": "", "browser": None})
+    assert "What should I play" in run(browser.play_youtube(""))["error"]
+
+    async def ids(q):
+        assert q == "telugu songs"
+        return ["aaaaaaaaaaa", "bbbbbbbbbbb"]
+
+    monkeypatch.setattr(browser, "video_ids", ids)
+    run(browser.play_youtube("telugu songs"))
+    assert run(browser.play_youtube(result=2)) == {"playing": "telugu songs", "result": 2}
+    assert opened["default"][-1].endswith("bbbbbbbbbbb")
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    from app.tools import _shell, keyboard
+
+    sent = []
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    monkeypatch.setattr(browser, "_last_browser", {"name": None})
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(browser.asyncio, "sleep", lambda s: real_sleep(0))
+    return sent
+
+
+def test_chord_and_tab_keys():
+    assert browser.chord((0x11, ord("T"))) == [(0x11, 0, 0), (84, 0, 0), (84, 0, 2), (0x11, 0, 2)]
+    assert browser.tab_keys(3) == (0x11, ord("3")) and browser.tab_keys(42) == (0x11, ord("9"))
+
+
+def test_browser_control_uses_the_browser_in_front(monkeypatch, keys):
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "chrome")
+    assert run(browser.browser_control("new tab")) == {"done": "new_tab", "browser": "chrome"}
+    assert keys == [browser.chord(browser.BROWSER_KEYS["new_tab"])]
+    assert run(browser.browser_control("go_to_tab", number=2))["tab"] == 2
+    assert "Which tab" in run(browser.browser_control("go_to_tab"))["error"]
+    assert "can_do" in run(browser.browser_control("print page"))
+
+
+def test_browser_control_switches_to_the_named_browser_only(monkeypatch, keys):
+    switched = []
+
+    async def switch_to_app(name):
+        switched.append(name)
+        return {"switched_to": "YouTube - Brave"} if name == "brave" else {"error": "no window"}
+
+    monkeypatch.setattr("app.tools.apps.switch_to_app", switch_to_app)
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: None)
+    assert run(browser.browser_control("go_back", browser="Brave"))["browser"] == "brave"
+    out = run(browser.browser_control("reload", browser="Firefox"))
+    assert out == {"error": "Firefox isn't open."} and switched[-1] == "firefox"  # never another browser
+
+
+def test_media_keys_need_no_browser_window(monkeypatch, keys):
+    def no_window():
+        raise AssertionError("media keys must not look for a window")
+
+    monkeypatch.setattr(browser, "_foreground_browser", no_window)
+    assert run(browser.browser_control("play pause")) == {"done": "play_pause"}
+    assert run(browser.browser_control("next_track")) == {"done": "next_track"}
+    assert keys == [browser.chord((0xB3,)), browser.chord((0xB0,))]

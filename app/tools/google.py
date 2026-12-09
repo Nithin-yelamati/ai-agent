@@ -303,7 +303,7 @@ EMAIL_WHICH = {"type": "string", "description": "id or number from list_emails (
 
 
 def get_tools() -> list[Tool]:
-    day = {"type": "string", "description": "'today', 'tomorrow', a weekday, or YYYY-MM-DD"}
+    day = {"type": "string", "description": "'today', 'tomorrow', a weekday, '24 December', or YYYY-MM-DD"}
     return [
         Tool("list_events", "Read the owner's Google Calendar for a day (default today).",
              params([], day=day), list_events),

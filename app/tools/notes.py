@@ -50,6 +50,10 @@ async def add_todo(text: str) -> dict:
     if not text.strip():
         return {"error": "The to-do is empty."}
     data = STORE.load()
+    same = next((t for t in data["todos"] if not t["done"] and t["text"].lower() == text.strip().lower()), None)
+    if same:  # said twice, or the model retried: one entry is enough
+        return {"already_on_list": same["text"], "id": same["id"],
+                "open_todos": sum(not t["done"] for t in data["todos"])}
     todo = {"id": new_id(), "text": text.strip(), "done": False, "date": _today()}
     data["todos"].append(todo)
     STORE.save(data)
@@ -76,6 +80,28 @@ async def complete_todo(item: str) -> dict:
     return {"completed": hits[0]["text"], "open_todos": len(open_todos) - 1}
 
 
+async def remove_todo(item: str) -> dict:
+    """Take a to-do off the list without doing it: by id or words, like complete_todo."""
+    data = STORE.load()
+    todos = data["todos"]
+    hits = [t for t in todos if t["id"] == item] or [t for t in todos if not t["done"] and _has_words(t["text"], item)]
+    if not hits:
+        return {"error": f"No to-do matches {item!r}."}
+    if len(hits) > 1:
+        return {"error": "Several to-dos match; which one?", "matches": [t["text"] for t in hits[:5]]}
+    data["todos"] = [t for t in todos if t is not hits[0]]
+    STORE.save(data)
+    return {"removed": hits[0]["text"], "open_todos": sum(not t["done"] for t in data["todos"])}
+
+
+async def clear_done_todos() -> dict:
+    data = STORE.load()
+    before = len(data["todos"])
+    data["todos"] = [t for t in data["todos"] if not t["done"]]
+    STORE.save(data)
+    return {"cleared": before - len(data["todos"]), "open_todos": len(data["todos"])}
+
+
 def get_tools() -> list[Tool]:
     return [
         Tool("add_note", "Save a note the owner dictates, e.g. 'note: the wifi password is on the router'.",
@@ -92,4 +118,10 @@ def get_tools() -> list[Tool]:
         Tool("complete_todo",
              "Tick off a to-do as done, by its id or by words from it, e.g. 'milk' for 'buy milk'.",
              params(["item"], item={"type": "string"}), complete_todo),
+        Tool("remove_todo",
+             "Take an item off the to-do list without doing it, by its id or words from it.",
+             params(["item"], item={"type": "string"}), remove_todo,
+             confirm="Remove {item} from your to-do list?"),
+        Tool("clear_done_todos", "Delete the finished (ticked-off) items from the to-do list.",
+             params(), clear_done_todos),
     ]

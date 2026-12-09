@@ -45,7 +45,8 @@ def _city(city: str) -> str:
     return city.strip() or get_settings().home_city
 
 
-async def get_weather(city: str = "") -> dict:
+async def get_weather(city: str = "", day: str = "today") -> dict:
+    tomorrow = (day or "").strip().lower() == "tomorrow"
     city = _city(city)
     if not city:
         return {"error": "Which city? (Set HOME_CITY in .env for a default.)"}
@@ -58,18 +59,23 @@ async def get_weather(city: str = "") -> dict:
             "latitude": place["latitude"], "longitude": place["longitude"], "timezone": "auto",
             "current": "temperature_2m,apparent_temperature,weather_code",
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
-            "forecast_days": 1,
+            "forecast_days": 2 if tomorrow else 1,
         })
         r.raise_for_status()
         w = r.json()
-    now, day = w["current"], w["daily"]
+    now, daily = w["current"], w["daily"]
+    i = 1 if tomorrow and len(daily["weather_code"]) > 1 else 0
+    forecast = (f"{WEATHER_CODES.get(daily['weather_code'][i], 'unknown')}, "
+                f"{round(daily['temperature_2m_min'][i])} to {round(daily['temperature_2m_max'][i])}°C")
+    rain = f"{daily['precipitation_probability_max'][i] or 0}%"
+    if i:
+        return {"place": place["name"], "tomorrow": forecast, "chance_of_rain": rain}
     return {
         "place": place["name"],
         "now": f"{round(now['temperature_2m'])}°C, {WEATHER_CODES.get(now['weather_code'], 'unknown')}",
         "feels_like": f"{round(now['apparent_temperature'])}°C",
-        "today": f"{WEATHER_CODES.get(day['weather_code'][0], 'unknown')}, "
-                 f"{round(day['temperature_2m_min'][0])} to {round(day['temperature_2m_max'][0])}°C",
-        "chance_of_rain": f"{day['precipitation_probability_max'][0] or 0}%",
+        "today": forecast,
+        "chance_of_rain": rain,
     }
 
 
@@ -148,8 +154,10 @@ def get_tools() -> list[Tool]:
     lang = {"type": "string", "enum": list(NEWS_LANGUAGES)}
     return [
         Tool("get_weather",
-             "Current weather and today's forecast for a city (default: the owner's home city).",
-             params([], city={"type": "string"}), get_weather),
+             "Current weather and today's forecast for a city (default: the owner's home city); "
+             "day='tomorrow' for tomorrow's forecast ('will it rain tomorrow?').",
+             params([], city={"type": "string"}, day={"type": "string", "enum": ["today", "tomorrow"]}),
+             get_weather),
         Tool("get_news",
              "Latest news headlines, optionally about a topic, e.g. 'cricket', 'Hyderabad', 'AI'.",
              params([], topic={"type": "string"}, language=lang), get_news),

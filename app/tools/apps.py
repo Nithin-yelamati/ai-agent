@@ -60,7 +60,14 @@ PROTECTED = {"explorer.exe", "python.exe", "pythonw.exe", "py.exe", "svchost.exe
 def normalize(name: str) -> str:
     n = re.sub(r"\s+", " ", name.strip().lower())
     n = re.sub(r"^(the|my) ", "", n)
-    return re.sub(r" (app|application)$", "", n)
+    n = re.sub(r" (app|application)$", "", n)
+    # "Brave browser", "Chrome web browser" -> "brave", "chrome" (but "Tor Browser" stays itself)
+    short = re.sub(r" (web )?browser$", "", n)
+    return short if short != n and short in KNOWN_APPS else n
+
+
+# "YouTube in Chrome", "Gmail on Brave browser": a website in a browser, not an app.
+_SITE_IN_BROWSER = re.compile(r"^(?P<site>.+?) (?:in|on) (?:the )?(?P<browser>[a-z ]+?)(?: (?:web )?browser)?$", re.I)
 
 
 # ---- finding an app ----------------------------------------------------------
@@ -143,6 +150,11 @@ async def open_app(name: str) -> dict:
         return NOT_WINDOWS
     target = await asyncio.to_thread(find_app, name)
     if target is None:
+        from app.tools import browser
+
+        m = _SITE_IN_BROWSER.match(name.strip())
+        if m and browser.browser_key(m["browser"]):  # "YouTube in Chrome": open the site in that browser
+            return await browser.open_website(m["site"], browser=m["browser"])
         return {"error": f"I couldn't find an app called {name!r} on this laptop."}
     await asyncio.to_thread(_launch, target)
     return {"opened": name}

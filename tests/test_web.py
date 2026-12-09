@@ -66,3 +66,16 @@ def test_web_agent():
     agent = WebAgent(llm=None, owner="Nithin")
     assert agent.name == "web" and agent.max_steps >= 10 and agent.ask_timeout <= 120
     assert "never type them" in agent.instructions and "web_click_final" in agent.instructions
+
+
+def test_enter_never_sends_a_message_without_asking():
+    chat = {"id": "e8", "kind": "textbox", "text": "Type a message", "view": True}
+    comment = {"id": "e9", "kind": "text", "text": "Add a comment...", "view": True}
+    web._last.clear()
+    web._last.update({e["id"]: e for e in [*LOOK["elements"], chat, comment]})
+    assert "web_click_final" in run(web.web_type("e8", "hi", press_enter=True))["error"]
+    assert "web_click_final" in run(web.web_type("e9", "nice", press_enter=True))["error"]
+    assert web.enter_sends(chat) and web.enter_sends(comment)
+    assert not web.enter_sends(LOOK["elements"][0])  # the search box: Enter searches
+    assert not web.enter_sends({"kind": "textbox", "text": "Search messages"})
+    assert not web.enter_sends({"kind": "text", "text": "City"})

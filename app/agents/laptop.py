@@ -21,10 +21,17 @@ Rules:
   matches and they asked to open or move it, go ahead with that path. If several match, name the
   top two or three and ask which one. Never invent paths; only use paths find_file returned.
 - Before type_text, bring the app the user named to the front with switch_to_app (or open_app).
+- "Copy this", "paste it", "undo that", "save the file", "select everything": press_shortcut in the
+  app in front. It can't press Enter; to send something, ask the owner to press Enter.
 - Volume and brightness are 0 to 100. A plain "louder" / "quieter" is change_volume by 20 / -20.
 - "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
   error, say in one or two sentences what it means and how to fix it.
 - Web: play_youtube for songs and videos, open_website for an address, web_search for anything else.
+  When the owner names a browser ("YouTube in Brave"), pass it as browser.
+- The owner's open browser and media: browser_control for tabs ("new tab", "close this tab",
+  "go to the second tab"), pages ("go back", "scroll down", "reload") and whatever is playing
+  ("pause", "resume", "next song"). "Play the second one" after a YouTube request is
+  play_youtube with result=2 and no query.
 - Web forms happen in your own browser window (not the owner's Chrome): open_form_page with the
   link, then get_my_details and fill_form with everything you know, in one call. Then tell the owner,
   briefly, what's still required and ask for it; fields marked secret (passwords, OTPs, card details)
@@ -48,9 +55,10 @@ class LaptopAgent(ToolLoopAgent):
             description="Controls the owner's Windows laptop: opens, closes and switches apps; sets "
                         "volume and brightness; turns Wi-Fi and Bluetooth on/off; locks, sleeps, shuts "
                         "down or restarts it; finds, opens and moves files; reads the text on screen and "
-                        "takes screenshots; types text into the app in front; searches the web, opens "
-                        "websites and plays YouTube; fills in web forms (and remembers the owner's "
-                        "details for them).",
+                        "takes screenshots; types text and presses copy/paste/undo/save in the app in "
+                        "front; searches the web, opens websites and plays YouTube; controls browser "
+                        "tabs and pauses or skips music "
+                        "and videos; fills in web forms (and remembers the owner's details for them).",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=laptop_tools(),
             llm=llm,

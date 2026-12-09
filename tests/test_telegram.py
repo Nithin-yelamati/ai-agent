@@ -71,6 +71,20 @@ def test_send_failure_is_reported(tg, monkeypatch):
     assert "blocked" in run(telegram.send_to_my_phone("hi"))["error"]
 
 
+def test_send_error_never_shows_the_token(tg, monkeypatch, caplog):
+    telegram.CONFIG.save({"token": "123:AAH-secret_X", "chat_id": "1"})
+
+    async def no_internet(method, tok, **data):
+        raise RuntimeError(f"ConnectError for url https://api.telegram.org/bot{tok}/{method}")
+
+    monkeypatch.setattr(telegram, "_call", no_internet)
+    error = run(telegram.send_to_my_phone("hi"))["error"]
+    assert "AAH-secret_X" not in error and "bot<token>" in error
+    assert "AAH-secret_X" not in caplog.text
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:AAH-secret_X")
+    assert "AAH-secret_X" not in run(telegram.setup())["error"]
+
+
 def test_tool_contract_and_reminder_script():
     assert check_tools(telegram.get_tools()) == []
     from pathlib import Path

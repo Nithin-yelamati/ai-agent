@@ -13,7 +13,7 @@ when the assistant isn't running. Each call costs a little Twilio credit, so onl
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.agents.base import Tool, params
@@ -138,8 +138,25 @@ async def set_alarm(time: str = "", day: str = "", in_minutes: float = 0, repeat
     return await _schedule("alarm", label or "Alarm", time, day, in_minutes, repeat, call_me)
 
 
+def next_time(first: datetime, repeat: str, now: datetime) -> datetime:
+    """When a reminder goes off next: `first` for a one-off, else the next daily/weekday/weekly
+    time at or after now (a daily alarm set last month still rings today)."""
+    if repeat == "none" or first > now:
+        return first
+    when = datetime.combine(now.date(), first.time())
+    if when < now:
+        when += timedelta(days=1)
+    for _ in range(8):
+        if repeat == "daily" or (repeat == "weekdays" and when.weekday() < 5) or \
+                (repeat == "weekly" and when.weekday() == first.weekday()):
+            return when
+        when += timedelta(days=1)
+    return when
+
+
 def upcoming(now: datetime | None = None) -> list[dict]:
-    """Reminders and alarms still to come, soonest first. One-offs that already went off are dropped."""
+    """Reminders and alarms still to come, soonest first. One-offs that already went off are dropped.
+    `_at` is the next time each one goes off."""
     now = now or _now()
     data = STORE.load()
     items = []
@@ -147,13 +164,34 @@ def upcoming(now: datetime | None = None) -> list[dict]:
         when = datetime.fromisoformat(item["at"])
         if item["repeat"] == "none" and when <= now:
             continue
-        items.append({"id": item_id, **item, "_at": when})
+        items.append({"id": item_id, **item, "_at": next_time(when, item["repeat"], now)})
     items.sort(key=lambda i: i["_at"])
     return items
 
 
+FINISHED_AFTER = timedelta(hours=1)  # notify.ps1 reads the text at the set time: leave it a while
+
+
+async def clean_up_finished(now: datetime | None = None) -> int:
+    """Forget one-off reminders that went off over an hour ago, and remove their Windows tasks.
+    Without this, every past reminder stayed in reminders.json and Task Scheduler forever."""
+    now = now or _now()
+    data = STORE.load()
+    gone = [item_id for item_id, item in data["items"].items()
+            if item["repeat"] == "none" and datetime.fromisoformat(item["at"]) < now - FINISHED_AFTER]
+    if not gone:
+        return 0
+    for item_id in gone:
+        await powershell(UNREGISTER, name=task_name(item_id), folder=TASK_FOLDER)
+        data["items"].pop(item_id, None)
+    STORE.save(data)
+    return len(gone)
+
+
 async def list_reminders() -> dict:
     now = _now()
+    if is_windows():
+        await clean_up_finished(now)
     items = upcoming(now)
     return {"reminders": [
         {"id": i["id"], "kind": i["kind"], "text": i["text"],
@@ -166,6 +204,14 @@ async def cancel_reminder(reminder_id: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     data = STORE.load()
+    if reminder_id not in data["items"]:  # words instead of an id: "gym", "call Amma"
+        words = reminder_id.lower().split()
+        hits = [i["id"] for i in upcoming() if words and all(w in i["text"].lower() for w in words)]
+        if len(hits) > 1:
+            return {"error": "Several reminders match; which one?",
+                    "matches": [data["items"][h]["text"] for h in hits[:5]]}
+        if hits:
+            reminder_id = hits[0]
     item = data["items"].pop(reminder_id, None)
     if item is None:
         return {"error": f"No reminder with id {reminder_id}; use list_reminders."}
@@ -176,8 +222,8 @@ async def cancel_reminder(reminder_id: str) -> dict:
 
 def get_tools() -> list[Tool]:
     when = dict(
-        time={"type": "string", "description": "clock time, e.g. '17:30' or '7 am'"},
-        day={"type": "string", "description": "optional: 'today', 'tomorrow', a weekday, or YYYY-MM-DD"},
+        time={"type": "string", "description": "clock time, e.g. '17:30', '7 am' or '9 at night'"},
+        day={"type": "string", "description": "optional: 'today', 'tomorrow', a weekday, '24 December', or YYYY-MM-DD"},
         in_minutes={"type": "number", "description": "instead of time: minutes from now"},
         repeat={"type": "string", "enum": list(REPEATS)},
         call_me={"type": "boolean", "description": "true only if the owner asks to be phoned/called for it "
@@ -196,6 +242,8 @@ def get_tools() -> list[Tool]:
              params([], label={"type": "string", "description": "optional name"}, **when), set_alarm),
         Tool("list_reminders", "List the upcoming reminders and alarms with their ids.", params(),
              list_reminders),
-        Tool("cancel_reminder", "Cancel a reminder or alarm by its id (from list_reminders).",
+        Tool("cancel_reminder",
+             "Cancel a reminder or alarm by its id (from list_reminders), or by words from its text "
+             "('call Amma').",
              params(["reminder_id"], reminder_id={"type": "string"}), cancel_reminder),
     ]

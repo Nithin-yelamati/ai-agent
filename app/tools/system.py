@@ -75,6 +75,24 @@ async def set_brightness(level: int) -> dict:
     return {"brightness": level}
 
 
+async def get_brightness() -> int | None:
+    """The laptop screen's brightness now (0-100), or None if it can't be read (external monitor)."""
+    script = ("$b = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness "
+              "-ErrorAction SilentlyContinue | Select-Object -First 1; if ($b) { $b.CurrentBrightness }")
+    out = await powershell(script)
+    text = out.stdout.strip()
+    return int(text) if text.isdigit() else None
+
+
+async def change_brightness(by: int) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    now = await get_brightness()
+    if now is None:
+        return {"error": "This screen's brightness can't be changed from here (external monitor?)."}
+    return await set_brightness(now + _clamp(by, -100, 100))
+
+
 async def lock_screen() -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -188,6 +206,10 @@ def get_tools() -> list[Tool]:
         Tool("toggle_mute", "Mute the speakers, or unmute them if they are muted.", params(), toggle_mute),
         Tool("set_brightness", "Set the laptop screen brightness from 0 to 100.",
              params(["level"], level=percent), set_brightness),
+        Tool("change_brightness",
+             "Make the screen brighter or dimmer by an amount: positive is brighter, negative is dimmer. "
+             "Use about 20 for a plain 'brighter' / 'dimmer'.",
+             params(["by"], by={"type": "integer", "description": "-100 to 100"}), change_brightness),
         Tool("lock_screen", "Lock the laptop (shows the sign-in screen). Nothing is closed.",
              params(), lock_screen),
         Tool("sleep_computer", "Put the laptop to sleep a few seconds from now.", params(), sleep_computer,

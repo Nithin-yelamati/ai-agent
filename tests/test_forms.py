@@ -85,9 +85,23 @@ def test_pick_option_and_find_field():
     assert forms.pick_option(options, "medium")["text"] == "Medium"
     assert forms.pick_option(options, "extra")["text"] == "Extra large"
     assert forms.pick_option(options, "XL size") is None
+    yes_no = [{"id": "", "text": "Yes"}, {"id": "", "text": "No"}]
+    assert forms.pick_option(yes_no, "I don't know") is None  # "know" contains "no", but it isn't a no
+    assert forms.pick_option(yes_no, "no thanks")["text"] == "No"
+    gender = [{"id": "", "text": "Female"}, {"id": "", "text": "Male"}]
+    assert forms.pick_option(gender, "emale") is None  # part of a word never picks an option
+    city = [{"id": "", "text": "Hyderabad, Telangana"}, {"id": "", "text": "Delhi"}]
+    assert forms.pick_option(city, "Telangana")["text"] == "Hyderabad, Telangana"
     assert forms.find_field(FIELDS, "f1")["label"] == "Email address"
     assert forms.find_field(FIELDS, "email")["id"] == "f1"
     assert forms.find_field(FIELDS, "nothing like it") is None
+
+
+def test_spoken_checkbox_answers():
+    for said in ["yes", "Yes.", "yes please", "Sure", "tick it", "I agree", "ok", "checked"]:
+        assert forms.wants_ticked(said), said
+    for said in ["no", "No thanks", "don't tick it", "", "untick", "on second thought no"]:
+        assert not forms.wants_ticked(said), said
 
 
 def test_for_llm_trims_and_flags():
@@ -130,6 +144,8 @@ def test_my_details_never_store_secrets_or_ids():
     assert run(forms.get_my_details())["details"] == {"email": "jai@example.com", "home_address": "Hyderabad"}
     assert run(forms.forget_my_detail("Home Address")) == {"forgot": "home_address"}
     assert "Nothing saved" in run(forms.forget_my_detail("home address"))["error"]
+    assert run(forms.save_my_details("my phone number", "98480 22338")) == {"saved": "phone_number"}
+    assert run(forms.forget_my_detail("My phone number")) == {"forgot": "phone_number"}
 
 
 def test_agent_submits_only_after_yes(browser):

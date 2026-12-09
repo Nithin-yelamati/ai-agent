@@ -5,7 +5,7 @@ import asyncio
 import base64
 import email
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 import pytest
@@ -45,6 +45,10 @@ def windows(monkeypatch):
 @pytest.mark.parametrize("text,expected", [
     ("17:30", (17, 30)), ("5 pm", (17, 0)), ("5:15pm", (17, 15)), ("12 am", (0, 0)), ("7", (7, 0)),
     ("noon", (12, 0)), ("6.30 a.m.", (6, 30)),
+    ("7 in the morning", (7, 0)), ("5:30 in the evening", (17, 30)), ("9 at night", (21, 0)),
+    ("7 o'clock", (7, 0)), ("3 in the afternoon", (15, 0)), ("8 tonight", (20, 0)),
+    ("1730", (17, 30)), ("730 pm", (19, 30)), ("half past 5", (5, 30)), ("half past 5 in the evening", (17, 30)),
+    ("quarter past 7 pm", (19, 15)), ("quarter to 6", (5, 45)), ("quarter to 1 pm", (12, 45)),
 ])
 def test_parse_time(text, expected):
     assert _when.parse_time(text) == expected
@@ -102,15 +106,65 @@ def test_list_and_cancel(monkeypatch, windows):
         "amma": {"kind": "reminder", "text": "call Amma", "at": "2026-12-02T17:00:00", "repeat": "none"},
     }})
     monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
     listed = run(reminders.list_reminders())["reminders"]
     assert [(r["id"], r["when"]) for r in listed] == [("gym", "daily at 06:00"), ("amma", "tomorrow at 17:00")]
 
-    ps = Recorder(done("ok"))
-    monkeypatch.setattr(reminders, "powershell", ps)
     assert run(reminders.cancel_reminder("amma")) == {"cancelled": "call Amma", "kind": "reminder"}
-    assert ps.calls[0][1]["name"] == "reminder-amma"
+    assert ps.calls[-1][1]["name"] == "reminder-amma"
     assert "amma" not in reminders.STORE.load()["items"]
     assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
+
+
+def test_next_time_of_repeating_reminders():
+    first = datetime(2026, 11, 2, 22, 0)  # a Monday, 22:00; NOW is Tuesday 1 Dec 21:00
+    assert reminders.next_time(first, "daily", NOW) == datetime(2026, 12, 1, 22, 0)  # still today
+    assert reminders.next_time(first.replace(hour=6), "daily", NOW) == datetime(2026, 12, 2, 6, 0)
+    assert reminders.next_time(first, "weekly", NOW) == datetime(2026, 12, 7, 22, 0)  # next Monday
+    friday_night = datetime(2026, 12, 4, 23, 0)
+    assert reminders.next_time(datetime(2026, 11, 1, 6, 0), "weekdays", friday_night) == datetime(2026, 12, 7, 6, 0)
+    later = datetime(2026, 12, 25, 9, 0)
+    assert reminders.next_time(later, "daily", NOW) == later  # hasn't started yet
+    assert reminders.next_time(later, "none", NOW) == later
+
+
+def test_daily_reminder_set_last_month_counts_for_today():
+    reminders.STORE.save({"items": {
+        "pill": {"kind": "reminder", "text": "take the pill", "at": "2026-11-02T22:00:00", "repeat": "daily"},
+        "amma": {"kind": "reminder", "text": "call Amma", "at": "2026-12-01T21:30:00", "repeat": "none"},
+    }})
+    items = reminders.upcoming(NOW)
+    assert [(i["id"], i["_at"]) for i in items] == [("amma", datetime(2026, 12, 1, 21, 30)),
+                                                   ("pill", datetime(2026, 12, 1, 22, 0))]
+
+
+def test_finished_reminders_are_cleaned_up(monkeypatch, windows):
+    reminders.STORE.save({"items": {
+        "old": {"kind": "reminder", "text": "gone", "at": "2026-12-01T08:00:00", "repeat": "none"},
+        "just": {"kind": "reminder", "text": "just now", "at": "2026-12-01T20:30:00", "repeat": "none"},
+        "gym": {"kind": "alarm", "text": "Alarm", "at": "2026-11-01T06:00:00", "repeat": "daily"},
+    }})
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    ps = Recorder(done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    run(reminders.list_reminders())
+    assert set(reminders.STORE.load()["items"]) == {"just", "gym"}  # 30 min ago may still be showing
+    assert [c[1]["name"] for c in ps.calls] == ["reminder-old"]
+    assert run(reminders.clean_up_finished(NOW)) == 0
+
+
+def test_cancel_reminder_by_words(monkeypatch, windows):
+    reminders.STORE.save({"items": {
+        "a": {"kind": "reminder", "text": "call Amma", "at": "2026-12-02T17:00:00", "repeat": "none"},
+        "b": {"kind": "reminder", "text": "pay the rent", "at": "2026-12-03T09:00:00", "repeat": "none"},
+        "c": {"kind": "reminder", "text": "pay the phone bill", "at": "2026-12-04T09:00:00", "repeat": "none"},
+    }})
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    monkeypatch.setattr(reminders, "powershell", Recorder(done("ok")))
+    assert run(reminders.cancel_reminder("Amma")) == {"cancelled": "call Amma", "kind": "reminder"}
+    assert run(reminders.cancel_reminder("pay"))["matches"] == ["pay the rent", "pay the phone bill"]
+    assert set(reminders.STORE.load()["items"]) == {"b", "c"}
 
 
 # ---- notes and to-dos ----------------------------------------------------------------
@@ -135,6 +189,26 @@ def test_todos():
     assert run(notes.complete_todo("milk"))["error"].startswith("No open to-do")
     assert [t["text"] for t in run(notes.list_todos())["todos"]] == ["pay electricity bill", "pay phone bill"]
     assert run(notes.list_todos(include_done=True))["total"] == 3
+
+
+def test_remove_todo_and_clear_done():
+    run(notes.add_todo("buy milk"))
+    run(notes.add_todo("pay phone bill"))
+    run(notes.add_todo("pay rent"))
+    assert run(notes.remove_todo("pay"))["matches"] == ["pay phone bill", "pay rent"]
+    assert run(notes.remove_todo("phone")) == {"removed": "pay phone bill", "open_todos": 2}
+    assert "No to-do" in run(notes.remove_todo("phone"))["error"]
+    run(notes.complete_todo("milk"))
+    assert run(notes.clear_done_todos()) == {"cleared": 1, "open_todos": 1}
+    assert [t["text"] for t in run(notes.list_todos(include_done=True))["todos"]] == ["pay rent"]
+
+
+def test_same_todo_is_not_added_twice():
+    first = run(notes.add_todo("Call the bank"))
+    again = run(notes.add_todo("call the bank "))
+    assert again == {"already_on_list": "Call the bank", "id": first["id"], "open_todos": 1}
+    run(notes.complete_todo("bank"))
+    assert "added_todo" in run(notes.add_todo("call the bank"))  # done before: a new one is fine
 
 
 # ---- weather, news, briefing ---------------------------------------------------------
@@ -169,6 +243,18 @@ def test_weather_and_news(monkeypatch):
                  "today": "light rain, 16 to 27°C", "chance_of_rain": "10%"}
     news = run(briefing.get_news("cricket"))
     assert news["headlines"][0] == {"title": "India win the series", "source": "The Hindu"}
+
+
+def test_weather_tomorrow(monkeypatch):
+    fake_http(monkeypatch, {
+        briefing.GEOCODE_URL: {"results": [{"name": "Hyderabad", "latitude": 17.4, "longitude": 78.5}]},
+        briefing.FORECAST_URL: {
+            "current": {"temperature_2m": 26.4, "apparent_temperature": 25.1, "weather_code": 3},
+            "daily": {"temperature_2m_max": [27.2, 24.6], "temperature_2m_min": [16.1, 18.0],
+                      "precipitation_probability_max": [10, 80], "weather_code": [61, 95]}},
+    })
+    assert run(briefing.get_weather("Hyderabad", day="tomorrow")) == {
+        "place": "Hyderabad", "tomorrow": "thunderstorm, 18 to 25°C", "chance_of_rain": "80%"}
 
 
 def test_briefing_survives_a_failing_source(monkeypatch):
@@ -359,7 +445,17 @@ def test_send_new_email(monkeypatch):
 def test_whatsapp_link():
     assert whatsapp.whatsapp_link("+91 98765-43210", "hi & bye") == \
         "whatsapp://send?phone=919876543210&text=hi+%26+bye"
-    assert whatsapp.whatsapp_link("98765 43210") is None
+    assert whatsapp.whatsapp_link("98765 43210") == "whatsapp://send?phone=919876543210"  # Indian mobile
+    assert whatsapp.whatsapp_link("12345 67890") is None  # not a mobile, no country code: don't guess
+
+
+@pytest.mark.parametrize("said,full", [
+    ("+91 98765-43210", "+919876543210"), ("098765 43210", "+919876543210"), ("919876543210", "+919876543210"),
+    ("0044 20 7946 0958", "+442079460958"), ("+1 (415) 555-0100", "+14155550100"),
+    ("5550100", None), ("", None),
+])
+def test_full_number(said, full):
+    assert whatsapp.full_number(said) == full
 
 
 def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
@@ -434,6 +530,18 @@ def test_read_screen_deletes_the_capture(monkeypatch, windows):
     assert not grabbed[0].exists()
 
 
+def test_read_screen_without_an_ocr_language(monkeypatch, windows):
+    import subprocess
+
+    monkeypatch.setattr(screen, "_grab", lambda path, all_screens=True: None)
+
+    async def powershell(script, timeout=15, **args):
+        return subprocess.CompletedProcess([], 0, stdout="NO_OCR_LANGUAGE ", stderr="")
+
+    monkeypatch.setattr(screen, "powershell", powershell)
+    assert "Optical character recognition" in run(screen.read_screen())["error"]
+
+
 # ---- offline fallback ----------------------------------------------------------------------
 
 
@@ -458,8 +566,12 @@ def offline_tools(monkeypatch):
 
 @pytest.mark.parametrize("said,tool,reply", [
     ("Hey Jarvis, open VS Code please.", "open_app", "Opening VS Code."),
+    ("open notepad in my laptop", "open_app", "Opening notepad."),
     ("set the volume to 40%", "set_volume", "Volume set to 40."),
     ("louder", "change_volume", "Turned it up."),
+    ("volume to fifty", "set_volume", "Volume set to 40."),
+    ("full volume", "set_volume", "Volume set to 40."),
+    ("put the volume on max", "set_volume", "Volume set to 40."),
     ("bluetooth off", "set_bluetooth", "Bluetooth is off."),
     ("Lock the laptop", "lock_screen", "Locking the laptop."),
     ("remind me in 10 minutes to check the oven", "set_reminder", "Okay, I'll remind you today at 21:10."),
@@ -476,6 +588,37 @@ def test_offline_notes_todos_and_unknown(offline_tools):
     for risky_or_unknown in ("close chrome", "shut down the laptop", "send a message to Ravi", "tell me a joke"):
         assert run(offline.handle(risky_or_unknown)) is None
     assert offline_tools == []
+
+
+def test_offline_open_a_known_site_opens_the_website(offline_tools, monkeypatch):
+    from app.tools import browser
+
+    opened = []
+
+    async def open_website(site, browser=None):
+        opened.append((site, browser))
+        return {"opened": "https://www.youtube.com"}
+
+    monkeypatch.setattr(browser, "open_website", open_website)
+    assert run(offline.handle("open YouTube")) == "Opening YouTube."
+    assert opened == [("YouTube", None)] and offline_tools == []  # not open_app
+    assert run(offline.handle("open VS Code")) == "Opening VS Code."
+    assert offline_tools[-1][0] == "open_app"
+
+
+def test_offline_site_in_a_named_browser(offline_tools, monkeypatch):
+    from app.tools import browser
+
+    opened = []
+
+    async def open_website(site, browser=None):
+        opened.append((site, browser))
+        return {"opened": site}
+
+    monkeypatch.setattr(browser, "open_website", open_website)
+    assert run(offline.handle("Open YouTube in Brave browser.")) == "Opening YouTube in Brave."
+    assert run(offline.handle("open chrome and go to gmail")) == "Opening gmail in Chrome."
+    assert opened == [("YouTube", "Brave"), ("gmail", "chrome")] and offline_tools == []
 
 
 class EchoBrain:
@@ -552,7 +695,8 @@ def test_tool_log_lines_reach_the_widget():
 def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
-    assert {t.name for t in tools if t.confirm} == {"delete_note", "reply_email", "send_email", "send_whatsapp"}
+    assert {t.name for t in tools if t.confirm} == {"delete_note", "remove_todo", "reply_email", "send_email",
+                                                  "send_whatsapp"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):
@@ -607,3 +751,135 @@ def test_notify_script_places_the_call_and_stays_ascii():
     script = raw.decode()
     assert "api.twilio.com/2010-04-01/Accounts/$sid/Calls.json" in script
     assert "OWNER_PHONE_NUMBER" in script and "SecurityElement]::Escape([string]$l)" in script
+
+
+def test_offline_volume_levels_in_words(offline_tools):
+    for said, level in (("volume to fifty", 50), ("set the volume to one hundred", 100),
+                        ("volume 30 percent", 30), ("full volume", 100), ("volume at maximum", 100),
+                        ("increase the volume to 80", 80), ("turn the sound down to 20", 20),
+                        ("reduce my volume to 10%", 10)):
+        run(offline.handle(said))
+        assert offline_tools[-1][1] == (level,), said
+
+
+def test_offline_louder_and_quieter_phrases(offline_tools):
+    for said, step in (("raise the sound", 20), ("turn my volume up", 20), ("reduce my volume", -20),
+                       ("turn the sound down", -20), ("lower the volume", -20)):
+        run(offline.handle(said))
+        assert offline_tools[-1] == ("change_volume", (step,), {}), said
+
+
+def test_offline_clean_strips_polite_starts():
+    assert offline.clean("Ok. Can you please open Notepad?") == "open Notepad"
+    assert offline.clean("Jarvis, will you lock the laptop, please.") == "lock the laptop"
+    assert offline.clean("Okay! Open settings") == "Open settings"
+
+
+def test_offline_brightness(offline_tools, monkeypatch):
+    calls = []
+
+    async def set_brightness(level):
+        calls.append(("set", level))
+        return {"brightness": level}
+
+    async def change_brightness(by):
+        calls.append(("change", by))
+        return {"brightness": 50 + by}
+
+    monkeypatch.setattr(offline.system, "set_brightness", set_brightness)
+    monkeypatch.setattr(offline.system, "change_brightness", change_brightness)
+    assert run(offline.handle("brightness to seventy")) == "Brightness set to 70."
+    assert run(offline.handle("set the screen brightness at 40%")) == "Brightness set to 40."
+    assert run(offline.handle("make the screen brighter")) == "Brightness is 70."
+    assert run(offline.handle("dim the screen")) == "Brightness is 30."
+    assert run(offline.handle("reduce brightness")) == "Brightness is 30."
+    assert calls == [("set", 70), ("set", 40), ("change", 20), ("change", -20), ("change", -20)]
+
+
+def test_offline_help_lists_websites():
+    assert "website" in offline.OFFLINE_HELP and "volume or brightness" in offline.OFFLINE_HELP
+    assert "pause or skip a song" in offline.OFFLINE_HELP
+
+
+def test_parse_day_spoken_dates():
+    today = NOW.date()  # Tuesday 1 December 2026
+    assert _when.parse_day("24 December", today) == date(2026, 12, 24)
+    assert _when.parse_day("Dec 24th", today) == date(2026, 12, 24)
+    assert _when.parse_day("the 15th", today) == date(2026, 12, 15)
+    assert _when.parse_day("5th of January", today) == date(2027, 1, 5)  # gone this year: next year
+    assert _when.parse_day("march 3, 2027", today) == date(2027, 3, 3)
+    with pytest.raises(_when.WhenError, match="real date"):
+        _when.parse_day("31 february", today)
+    with pytest.raises(_when.WhenError):
+        _when.parse_day("someday", today)
+
+
+def test_daily_agent_knows_spoken_dates_and_removing_todos():
+    from app.agents.daily import INSTRUCTIONS
+
+    assert "24 December" in INSTRUCTIONS and "remove_todo" in INSTRUCTIONS and "clear_done_todos" in INSTRUCTIONS
+
+
+def test_offline_announce_does_a_failed_background_request_itself(offline_tools):
+    async def online():
+        return True
+
+    brain = offline.OfflineFallbackBrain(EchoBrain("Opening it."), is_online=online)
+    heard = []
+    announce = brain.offline_announce(lambda text, language=None: heard.append(text))
+
+    async def scenario():
+        await collect(brain.respond(CTX, [], "open VS Code"))
+        announce("Done, VS Code is open.")  # a normal result goes straight through
+        down = next(iter(brain.ai_down))
+        await announce(down)  # the AI failed in the background: do it offline
+        brain._last_text = "write me a poem"
+        await announce(down)  # not an offline command: the real message
+
+    run(scenario())
+    assert heard == ["Done, VS Code is open.", "Opening VS Code.", next(iter(brain.ai_down))]
+    assert [d[0] for d in offline_tools] == ["open_app"]
+
+
+def test_offline_patterns_match_the_whole_sentence(offline_tools):
+    # each pattern with alternatives ("a|b") used to be anchored only at its first and last part
+    for not_a_command in ("what's the time in London", "screenshot of my bank page",
+                          "turn on bluetooth and call Ravi"):
+        assert run(offline.handle(not_a_command)) is None, not_a_command
+    assert run(offline.handle("note: parking on level 2")) == "Noted."
+
+def test_offline_media_keys(offline_tools, monkeypatch):
+    from app.tools import browser
+
+    pressed = []
+
+    async def browser_control(action, browser=None, number=None):
+        pressed.append(action)
+        return {"done": action}
+
+    monkeypatch.setattr(browser, "browser_control", browser_control)
+    assert run(offline.handle("pause the music")) == "Done."
+    assert run(offline.handle("resume")) == "Done."
+    assert run(offline.handle("next song")) == "Next one."
+    assert run(offline.handle("skip this song")) == "Next one."
+    assert run(offline.handle("play the previous track")) == "Previous one."
+    assert pressed == ["play_pause", "play_pause", "next_track", "next_track", "previous_track"]
+    assert run(offline.handle("play Naatu Naatu")) is None  # a song name needs the AI (YouTube)
+    assert run(offline.handle("stop")) is None  # "stop" means stop talking, never play/pause
+
+
+def test_offline_shortcuts(offline_tools, monkeypatch):
+    from app.tools import keyboard
+
+    pressed = []
+
+    async def press_shortcut(shortcut):
+        pressed.append(shortcut)
+        return {"pressed": shortcut}
+
+    monkeypatch.setattr(keyboard, "press_shortcut", press_shortcut)
+    for said in ["copy that", "Paste.", "undo", "redo that", "select all", "save the file", "cut it"]:
+        assert run(offline.handle(said)) == "Done."
+    assert pressed == ["copy", "paste", "undo", "redo", "select_all", "save", "cut"]
+    assert run(offline.handle("copy the file to my desktop")) is None  # needs the AI
+    assert run(offline.handle("save this as a note")) is None

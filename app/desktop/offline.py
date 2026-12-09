@@ -2,8 +2,9 @@
 
 Wraps the real brain in the laptop app. When the AI service can't be reached (no internet,
 Gemini down, or out of quota) simple commands still work, matched by patterns and run
-straight on the laptop tools: open/switch apps, volume, brightness, mute, lock, screenshot,
-Wi-Fi/Bluetooth on, the time, quick reminders, notes and to-dos.
+straight on the laptop tools: open/switch apps, open websites (also in a named browser),
+volume, brightness (numbers or words), mute, lock, screenshot, Wi-Fi/Bluetooth on, the time,
+quick reminders, notes and to-dos.
 
 Risky commands (close, shut down, send) are never run offline: they need the AI's
 confirmation flow. Speaking offline also needs offline speech-to-text, which we don't have
@@ -28,9 +29,9 @@ from app.tools._shell import known_folder
 log = logging.getLogger(__name__)
 
 AI_HOST = ("generativelanguage.googleapis.com", 443)
-OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app, change the "
-                "volume or brightness, lock the laptop, take a screenshot, set a quick reminder, or "
-                "add a note or to-do.")
+OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app or a website, change "
+                "the volume or brightness, pause or skip a song, lock the laptop, take a screenshot, set a "
+                "quick reminder, or add a note or to-do.")
 
 Handler = Callable[[re.Match], Awaitable[str]]
 
@@ -40,7 +41,11 @@ def _done(result: dict, ok: str) -> str:
 
 
 async def _open(m: re.Match) -> str:
-    name = m["name"]
+    from app.tools import browser
+
+    name = re.sub(r" (?:in|on) (?:my|this|the) (?:laptop|computer|pc)$", "", m["name"], flags=re.I)
+    if browser.known_site(name):  # "open YouTube": the website, not an app called YouTube
+        return _done(await browser.open_website(name), f"Opening {name}.")
     if known_folder(name):
         return _done(await files.open_file(name), f"Opening {name}.")
     return _done(await apps.open_app(name), f"Opening {name}.")
@@ -50,8 +55,51 @@ async def _switch(m: re.Match) -> str:
     return _done(await apps.switch_to_app(m["name"]), f"Switched to {m['name']}.")
 
 
+_NUMBER_WORDS = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+                 "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "one hundred": 100,
+                 "full": 100, "max": 100, "maximum": 100}
+_LEVEL = r"(?P<n>\d{1,3}|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + ")"
+
+
+def _level(m: re.Match) -> int:
+    n = m["n"].lower()
+    return _NUMBER_WORDS[n] if n in _NUMBER_WORDS else int(n)
+
+
+async def _media(m: re.Match) -> str:
+    from app.tools import browser
+
+    said = m.group(0).lower()
+    if "next" in said or "skip" in said:
+        action, ok = "next_track", "Next one."
+    elif "previous" in said or "last" in said or "back" in said:
+        action, ok = "previous_track", "Previous one."
+    else:
+        action, ok = "play_pause", "Done."
+    return _done(await browser.browser_control(action), ok)
+
+
+async def _shortcut(m: re.Match) -> str:
+    from app.tools import keyboard
+
+    name = m["key"].lower().replace(" ", "_")
+    return _done(await keyboard.press_shortcut(name), "Done.")
+
+
+async def _site_in_browser(m: re.Match) -> str:
+    from app.tools import browser
+
+    r = await browser.open_website(m["site"], browser=m["browser"])
+    return _done(r, f"Opening {m['site']} in {m['browser'].title()}.")
+
+
 async def _volume(m: re.Match) -> str:
-    r = await system.set_volume(int(m["n"]))
+    r = await system.set_volume(_level(m))
+    return _done(r, f"Volume set to {r.get('volume')}.")
+
+
+async def _volume_full(m: re.Match) -> str:
+    r = await system.set_volume(100)
     return _done(r, f"Volume set to {r.get('volume')}.")
 
 
@@ -68,8 +116,18 @@ async def _mute(m: re.Match) -> str:
 
 
 async def _brightness(m: re.Match) -> str:
-    r = await system.set_brightness(int(m["n"]))
+    r = await system.set_brightness(_level(m))
     return _done(r, f"Brightness set to {r.get('brightness')}.")
+
+
+async def _brighter(m: re.Match) -> str:
+    r = await system.change_brightness(20)
+    return _done(r, f"Brightness is {r.get('brightness')}.")
+
+
+async def _dimmer(m: re.Match) -> str:
+    r = await system.change_brightness(-20)
+    return _done(r, f"Brightness is {r.get('brightness')}.")
 
 
 async def _lock(m: re.Match) -> str:
@@ -122,7 +180,7 @@ async def _todo(m: re.Match) -> str:
 
 
 def _p(pattern: str) -> re.Pattern:
-    return re.compile(rf"^{pattern}$", re.IGNORECASE)
+    return re.compile(rf"^(?:{pattern})$", re.IGNORECASE)  # group it: "a|b" must match whole too
 
 
 # Order matters: the first match wins.
@@ -134,26 +192,45 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:(?:today|tomorrow) )?to (?P<text>.+)"), _remind_at),
     (_p(r"(?:add|take|make) (?:a )?note(?: that)?:? (?P<text>.+)|note:? (?P<text2>.+)"), _note),
     (_p(r"add (?P<text>.+?) to (?:my )?(?:to-?do|todo)(?: list)?"), _todo),
-    (_p(r"(?:set )?(?:the )?volume (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _volume),
-    (_p(r"(?:turn (?:the )?volume up|volume up|louder|increase (?:the )?volume)"), _louder),
-    (_p(r"(?:turn (?:the )?volume down|volume down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"),
-     _quieter),
+    (_p(r"(?:(?:set|increase|decrease|change|turn|put|make|raise|reduce|lower)(?: up| down)? )?"
+        r"(?:the |my )?(?:volume|sound)(?: up| down)? (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"), _volume),
+    (_p(r"(?:put |turn |set )?(?:the )?volume (?:on |at |to )?(?P<n>full|max|maximum)|"
+        r"(?P<n2>full|max|maximum) volume"), _volume_full),
+    (_p(r"(?:turn (?:the |my )?(?:volume|sound) up|volume up|louder|"
+        r"(?:increase|raise) (?:the |my )?(?:volume|sound))"), _louder),
+    (_p(r"(?:turn (?:the |my )?(?:volume|sound) down|volume down|quieter|"
+        r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
-    (_p(r"(?:set )?(?:the )?(?:screen )?brightness (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _brightness),
+    (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
+        r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
+        r"go back a (?:song|track)"), _media),
+    (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
+     _shortcut),
+    (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
+     _brightness),
+    (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"
+        r"(?:make )?(?:the )?screen brighter"), _brighter),
+    (_p(r"dimmer|dim (?:the )?screen|(?:decrease|lower|reduce|turn down) (?:the )?(?:screen )?brightness|"
+        r"(?:make )?(?:the )?screen dimmer"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
     (_p(r"(?:turn|switch) (?P<state>on|off) (?:the )?bluetooth|bluetooth (?P<state2>on|off)"), _bluetooth),
     (_p(r"(?:turn|switch) on (?:the )?wi-?fi|wi-?fi on"), _wifi_on),
     (_p(r"cancel (?:the )?(?:shutdown|shut down|restart)"), _cancel_shutdown),
     (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
+    (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
+        r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),
+    (_p(r"(?:open|launch|start) (?P<site>.+?) (?:in|on) (?:the )?"
+        r"(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"), _site_in_browser),
     (_p(r"(?:open|launch|start|run) (?:the )?(?P<name>.+?)(?: app)?"), _open),
 ]
 
 
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
-    t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you)[, ]+", "", t, flags=re.I)
-    t = re.sub(r"^(?:please)[, ]+", "", t, flags=re.I)
+    for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
+        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you|will you)[,.!? ]+", "", t,
+                   flags=re.I)
     return re.sub(r"[, ]+please$", "", t, flags=re.I).strip()
 
 
@@ -209,6 +286,7 @@ class OfflineFallbackBrain:
         self.primary = primary
         self.is_online = is_online or OnlineCheck()
         self.ai_down = _ai_down_messages()
+        self._last_text = ""  # the latest request, for offline_announce
 
     def __getattr__(self, name: str):  # memory, user_id, ... (used for speech key terms)
         return getattr(self.primary, name)
@@ -217,6 +295,7 @@ class OfflineFallbackBrain:
         return self.primary.opening(ctx)
 
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
+        self._last_text = user_text
         if not await self.is_online():
             yield await handle(user_text) or OFFLINE_HELP
             return
@@ -228,6 +307,26 @@ class OfflineFallbackBrain:
                 return
             first = False
             yield chunk
+
+    def offline_announce(self, announce: Callable):
+        """Wraps the real brain's announce. A slow request finishes in the background and its result
+        is announced later; if that result is "the AI is down", do the request with the offline
+        commands instead when it is one of them ("open settings", "volume to 100")."""
+
+        def wrapped(text: str, language: str | None = None):
+            request = self._last_text
+            if text.strip() not in self.ai_down or not request:
+                return announce(text, language)
+
+            async def fallback() -> None:
+                local = await handle(request)
+                out = announce(local or text, language)
+                if asyncio.iscoroutine(out):
+                    await out
+
+            return asyncio.ensure_future(fallback())
+
+        return wrapped
 
     async def summarize(self, ctx: CallContext, history: list[Turn]) -> CallResult:
         try:
