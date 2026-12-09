@@ -20,6 +20,11 @@ class WhenError(ValueError):
 def parse_time(text: str) -> tuple[int, int]:
     t = re.sub(r"\b([ap])\.?m\.?", r"\1m", text.strip().lower())  # "6.30 a.m." -> "6.30 am"
     t = t.replace(".", ":")
+    t = re.sub(r"\s*o'?\s?clock\b", "", t)  # "7 o'clock"
+    # "7 in the morning", "5 in the evening", "9 at night"
+    t = re.sub(r"\s*(?:in the morning|morning)$", " am", t)
+    t = re.sub(r"\s*(?:in the (?:afternoon|evening)|afternoon|evening|at night|tonight|night)$", " pm", t)
+    t = t.strip()
     if t in ("noon", "midday"):
         return 12, 0
     if t == "midnight":
