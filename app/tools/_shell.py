@@ -126,8 +126,21 @@ class JsonStore:
     def load(self) -> dict:
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return json.loads(json.dumps(self.default))  # fresh copy
+        except ValueError:
+            self._keep_broken_copy()
+        except OSError:
+            pass
+        return json.loads(json.dumps(self.default))  # fresh copy
+
+    def _keep_broken_copy(self) -> None:
+        """A damaged file would be overwritten by the next save, losing everything in it: keep it
+        as <name>.broken-<time> so it can be fixed by hand."""
+        import time
+
+        try:
+            os.replace(self.path, self.path.with_name(f"{self.path.name}.broken-{int(time.time())}"))
+        except OSError:
+            pass
 
     def save(self, data: dict) -> None:
         with self._lock:

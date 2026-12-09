@@ -324,3 +324,18 @@ def test_laptop_agent_knows_about_browser_control():
     agent = LaptopAgent(ScriptedLLM([]))
     assert "browser_control" in agent.instructions and "pauses or skips" in agent.description
     assert "browser_control" in {t.name for t in laptop_tools()}
+
+
+# ---- small JSON stores --------------------------------------------------------
+
+
+def test_json_store_keeps_a_damaged_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    store = _shell.JsonStore("notes.json", {"notes": []})
+    assert store.load() == {"notes": []}  # no file yet: the default
+    store.path.write_text('{"notes": [{"text": "wifi password', encoding="utf-8")  # cut off
+    assert store.load() == {"notes": []}
+    broken = list(tmp_path.glob("notes.json.broken-*"))
+    assert len(broken) == 1 and "wifi password" in broken[0].read_text(encoding="utf-8")
+    store.save({"notes": [{"text": "new"}]})
+    assert store.load() == {"notes": [{"text": "new"}]} and broken[0].exists()
