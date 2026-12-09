@@ -11,7 +11,10 @@ so they stop if Jarvis is closed.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 log = logging.getLogger(__name__)
@@ -56,3 +59,62 @@ async def notify_owner(text: str, call: bool = True) -> dict:
             log.warning("when_done: call failed: %s", exc)
             out["called"] = False
     return out
+
+
+# ---- watching a download -------------------------------------------------------------------------
+
+# Files browsers write while downloading: Chrome/Edge/Brave .crdownload, Firefox .part, Opera .opdownload
+PARTIAL = (".crdownload", ".part", ".partial", ".download", ".opdownload", ".tmp")
+POLL = 5.0  # seconds between checks
+QUIET = 10.0  # a finished file must not change for this long
+MAX_WAIT = 12 * 3600.0  # give up after 12 hours
+
+
+def downloads_folder() -> Path:
+    from app.tools._shell import home, known_folder
+
+    return known_folder("downloads") or home() / "Downloads"
+
+
+def partial_files(folder: Path) -> list[Path]:
+    try:
+        return [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in PARTIAL]
+    except OSError:
+        return []
+
+
+def newest_file(folder: Path, since: float) -> Path | None:
+    """The most recently changed finished file in `folder`, changed after `since` (epoch seconds)."""
+    try:
+        files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() not in PARTIAL]
+    except OSError:
+        return None
+    files = [p for p in files if p.stat().st_mtime >= since]
+    return max(files, key=lambda p: p.stat().st_mtime, default=None)
+
+
+async def wait_download(folder: Path | None = None, *, poll: float = POLL, quiet: float = QUIET,
+                        max_wait: float = MAX_WAIT, clock=time.time, sleep=asyncio.sleep) -> dict:
+    """Wait until nothing in Downloads is still downloading and the newest file has stopped
+    changing for `quiet` seconds. Returns {"file": name} or {"error": ...}."""
+    folder = folder or downloads_folder()
+    started = clock()
+    since = started - 120  # a download that finished just before the owner asked still counts
+    last: tuple[str, int] | None = None
+    still_since = started
+    while clock() - started < max_wait:
+        if partial_files(folder):
+            last = None
+        else:
+            newest = newest_file(folder, since)
+            if newest is not None:
+                try:
+                    now_state = (newest.name, newest.stat().st_size)
+                except OSError:
+                    now_state = None
+                if now_state != last:
+                    last, still_since = now_state, clock()
+                elif clock() - still_since >= quiet:
+                    return {"file": newest.name}
+        await sleep(poll)
+    return {"error": "No download finished in 12 hours."}

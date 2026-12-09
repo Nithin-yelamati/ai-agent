@@ -45,3 +45,67 @@ def test_notify_sends_telegram_and_skips_the_call_without_twilio(monkeypatch):
     monkeypatch.setattr(reminders, "calls_ready", lambda: False)
     out = run(when_done.notify_owner("Script finished"))
     assert sent == ["✅ Script finished"] and out["telegram"] and "called" not in out
+
+
+# ---- downloads -----------------------------------------------------------------------------------
+
+
+def test_partial_files_are_the_ones_still_downloading(tmp_path):
+    (tmp_path / "movie.mp4.crdownload").write_text("x")
+    (tmp_path / "song.mp3.part").write_text("x")
+    (tmp_path / "done.pdf").write_text("x")
+    assert sorted(p.name for p in when_done.partial_files(tmp_path)) == ["movie.mp4.crdownload", "song.mp3.part"]
+    assert when_done.partial_files(tmp_path / "missing") == []
+
+
+def test_newest_finished_file_ignores_partials_and_old_files(tmp_path):
+    import os
+
+    old, new = tmp_path / "old.zip", tmp_path / "new.zip"
+    old.write_text("x")
+    new.write_text("x")
+    (tmp_path / "next.zip.crdownload").write_text("x")
+    os.utime(old, (1000, 1000))
+    os.utime(new, (5000, 5000))
+    assert when_done.newest_file(tmp_path, since=0).name == "new.zip"
+    assert when_done.newest_file(tmp_path, since=6000) is None
+
+
+class FakeClock:
+    """time.time + asyncio.sleep that move together, so a 12-hour wait runs instantly."""
+
+    def __init__(self, on_tick=None):
+        self.now, self.on_tick, self.ticks = 10_000.0, on_tick, 0
+
+    def time(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        self.now += seconds
+        self.ticks += 1
+        if self.on_tick:
+            self.on_tick(self.ticks)
+
+
+def test_download_is_done_when_nothing_is_partial_and_the_file_stops_changing(tmp_path):
+    import os
+
+    partial = tmp_path / "movie.mp4.crdownload"
+    partial.write_text("x")
+
+    def browser(tick):  # the browser finishes the download on the 3rd check
+        if tick == 3:
+            partial.rename(tmp_path / "movie.mp4")
+            os.utime(tmp_path / "movie.mp4", (clock.now, clock.now))
+
+    clock = FakeClock(browser)
+    out = run(when_done.wait_download(tmp_path, clock=clock.time, sleep=clock.sleep))
+    assert out == {"file": "movie.mp4"}
+    assert clock.ticks >= 5  # waited for it to stay the same, not just for the rename
+
+
+def test_download_wait_gives_up_after_the_limit(tmp_path):
+    (tmp_path / "stuck.zip.part").write_text("x")
+    clock = FakeClock()
+    out = run(when_done.wait_download(tmp_path, clock=clock.time, sleep=clock.sleep, max_wait=60))
+    assert "error" in out
