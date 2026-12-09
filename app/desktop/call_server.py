@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 DEFAULT_PORT = 8765
+PORT_TRIES = 10  # 8765..8774
 TUNNEL_TIMEOUT = 40.0
 WINDOWS_PATHS = (r"C:\Program Files (x86)\cloudflared\cloudflared.exe", r"C:\Program Files\cloudflared\cloudflared.exe")
 INSTALL_HINT = "install it once with:  winget install --id Cloudflare.cloudflared  (then restart Jarvis)"
@@ -108,6 +109,14 @@ async def read_tunnel_url(lines, timeout: float = TUNNEL_TIMEOUT) -> str | None:
         return None
 
 
+async def _quietly(coro) -> None:
+    """uvicorn ends with SystemExit when it can't listen: keep that inside its own task."""
+    try:
+        await coro
+    except SystemExit:
+        pass
+
+
 class CallServer:
     """Start once when Jarvis starts; stop when it quits."""
 
@@ -117,6 +126,7 @@ class CallServer:
         self._server_task: asyncio.Task | None = None
         self._tunnel = None
         self._drain: asyncio.Task | None = None
+        self.port = port()
 
     async def start(self, settings) -> str | None:
         if not wanted(settings):
@@ -125,6 +135,8 @@ class CallServer:
             log.warning("calls: VALIDATE_TWILIO_SIGNATURE is off, so the call server stays off the internet")
             return None
         await self._serve()
+        if self._server is None:
+            return None
         url = own_address(settings) or await self._open_tunnel()
         if url:
             use_public_url(url)
@@ -133,17 +145,23 @@ class CallServer:
         return url
 
     async def _serve(self) -> None:
+        """Start the call routes on the first free port from CALL_SERVER_PORT (another Jarvis may
+        hold it). A port that can't be used never stops Jarvis: uvicorn exits with SystemExit."""
         import uvicorn
 
-        config = uvicorn.Config(call_app(), host="127.0.0.1", port=port(), log_level="warning")
-        self._server = uvicorn.Server(config)
-        self._server_task = asyncio.create_task(self._server.serve())
-        for _ in range(50):  # until it listens (or failed: port in use...)
-            if self._server.started or self._server_task.done():
-                break
-            await asyncio.sleep(0.1)
-        if self._server_task.done():
-            log.warning("calls: the call server didn't start (port %s in use? set CALL_SERVER_PORT)", port())
+        for candidate in range(port(), port() + PORT_TRIES):
+            config = uvicorn.Config(call_app(), host="127.0.0.1", port=candidate, log_level="warning")
+            server = uvicorn.Server(config)
+            task = asyncio.create_task(_quietly(server.serve()))
+            for _ in range(50):  # until it listens (or gave up)
+                if server.started or task.done():
+                    break
+                await asyncio.sleep(0.1)
+            if server.started:
+                self._server, self._server_task, self.port = server, task, candidate
+                return
+            log.warning("calls: port %s is busy (another Jarvis running?), trying the next one", candidate)
+        log.warning("calls: no free port for the call server; calls won't work in this Jarvis")
 
     async def _open_tunnel(self) -> str | None:
         exe = find_cloudflared()
@@ -153,7 +171,7 @@ class CallServer:
             return None
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW: no black window
         self._tunnel = await asyncio.create_subprocess_exec(
-            exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port()}",
+            exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, creationflags=flags)
         url = await read_tunnel_url(self._tunnel.stdout)
         if url is None:
