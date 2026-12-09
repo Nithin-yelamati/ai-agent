@@ -95,8 +95,8 @@ async def send_text(text: str) -> dict:
     try:
         await _call("sendMessage", tok, chat_id=chat, text=text[:MAX_TEXT], disable_web_page_preview=False)
     except Exception as exc:  # no internet, token revoked, bot blocked...
-        log.warning("telegram send failed: %s", exc)
-        return {"error": f"Telegram didn't take it: {exc}"}
+        log.warning("telegram send failed: %s", hide_token(exc))
+        return {"error": f"Telegram didn't take it: {hide_token(exc)}"}
     return {"sent_to_phone": True}
 
 
@@ -112,7 +112,7 @@ async def setup() -> dict:
         me = await _call("getMe", tok)
         updates = await _call("getUpdates", tok)
     except Exception as exc:
-        return {"error": f"Telegram didn't accept the token: {exc}"}
+        return {"error": f"Telegram didn't accept the token: {hide_token(exc)}"}
     chat = private_chat(updates)
     bot = (me.get("result") or {}).get("username", "your bot")
     if chat is None:
