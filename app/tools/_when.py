@@ -25,6 +25,15 @@ def parse_time(text: str) -> tuple[int, int]:
     t = re.sub(r"\s*(?:in the morning|morning)$", " am", t)
     t = re.sub(r"\s*(?:in the (?:afternoon|evening)|afternoon|evening|at night|tonight|night)$", " pm", t)
     t = t.strip()
+    t = re.sub(r"^(\d{1,2})(\d{2})(?=\s*(?:am|pm)?$)", r"\1:\2", t)  # "1730" -> "17:30"
+    # "half past 5", "quarter past 7 pm", "quarter to 6"
+    past = re.fullmatch(r"(half|quarter) past (\d{1,2})(\s*(?:am|pm))?", t)
+    if past:
+        t = f"{past.group(2)}:{30 if past.group(1) == 'half' else 15}{past.group(3) or ''}"
+    to = re.fullmatch(r"quarter to (\d{1,2})(\s*(?:am|pm))?", t)
+    if to:
+        hour = int(to.group(1)) - 1 or 12
+        t = f"{hour}:45{to.group(2) or ''}"
     if t in ("noon", "midday"):
         return 12, 0
     if t == "midnight":

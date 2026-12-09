@@ -47,6 +47,8 @@ def windows(monkeypatch):
     ("noon", (12, 0)), ("6.30 a.m.", (6, 30)),
     ("7 in the morning", (7, 0)), ("5:30 in the evening", (17, 30)), ("9 at night", (21, 0)),
     ("7 o'clock", (7, 0)), ("3 in the afternoon", (15, 0)), ("8 tonight", (20, 0)),
+    ("1730", (17, 30)), ("730 pm", (19, 30)), ("half past 5", (5, 30)), ("half past 5 in the evening", (17, 30)),
+    ("quarter past 7 pm", (19, 15)), ("quarter to 6", (5, 45)), ("quarter to 1 pm", (12, 45)),
 ])
 def test_parse_time(text, expected):
     assert _when.parse_time(text) == expected
