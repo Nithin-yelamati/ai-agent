@@ -175,11 +175,16 @@ They also fall back when ElevenLabs refuses (no credits / 401), so the caller ne
 - [x] Laptop voice loop (`app/desktop/`): wake word, push-to-talk, follow-ups, interrupting, text mode
 - [x] Answer calls when busy: forward to owner, else take a message + SMS (`app/voice/messages.py`)
 - [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time
-- [ ] Test on real calls; tune `endpointing` / latency
+- [x] Tested on real calls (Telugu, to others and to the owner): conversation, messages, report to Telegram
+- [ ] Cut call latency (simple mode ~3–4 s per reply): Gemini Live API or faster turn-taking
 - [x] Realtime Telugu: Deepgram Nova-3 `te` (calls + laptop), ElevenLabs `eleven_v3` for the Telugu voice
       (`ELEVENLABS_TELUGU_MODEL`); Hindi moved to Nova-3 too (key terms for names)
 - [x] Laptop app starts the routines check at startup (stops it on exit)
 - [x] Jarvis mode: starts with Windows (`install_jarvis.bat`), runs in the background with a tray icon
       (mute / log / quit), one copy at a time, retries until mic + internet are ready
 - [ ] Call recording consent message + optional recording
+- [x] Telegram bot inside Jarvis (`app/tools/telegram_voice.py`): text + voice notes, answers by text + voice
+- [x] Call server + free Cloudflare quick tunnel started by the laptop app (`app/desktop/call_server.py`)
+- [x] Reminder calls to the owner (`notify.ps1`) and scheduled calls to others (one-off routines)
 - [ ] Deploy (Cloud Run fits with Firebase), move `StreamTokens` to Firestore if >1 instance
+      (so Telegram and calls keep working with the laptop off)
