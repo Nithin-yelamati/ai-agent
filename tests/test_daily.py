@@ -664,3 +664,24 @@ def test_offline_clean_strips_polite_starts():
     assert offline.clean("Ok. Can you please open Notepad?") == "open Notepad"
     assert offline.clean("Jarvis, will you lock the laptop, please.") == "lock the laptop"
     assert offline.clean("Okay! Open settings") == "Open settings"
+
+
+def test_offline_brightness(offline_tools, monkeypatch):
+    calls = []
+
+    async def set_brightness(level):
+        calls.append(("set", level))
+        return {"brightness": level}
+
+    async def change_brightness(by):
+        calls.append(("change", by))
+        return {"brightness": 50 + by}
+
+    monkeypatch.setattr(offline.system, "set_brightness", set_brightness)
+    monkeypatch.setattr(offline.system, "change_brightness", change_brightness)
+    assert run(offline.handle("brightness to seventy")) == "Brightness set to 70."
+    assert run(offline.handle("set the screen brightness at 40%")) == "Brightness set to 40."
+    assert run(offline.handle("make the screen brighter")) == "Brightness is 70."
+    assert run(offline.handle("dim the screen")) == "Brightness is 30."
+    assert run(offline.handle("reduce brightness")) == "Brightness is 30."
+    assert calls == [("set", 70), ("set", 40), ("change", 20), ("change", -20), ("change", -20)]

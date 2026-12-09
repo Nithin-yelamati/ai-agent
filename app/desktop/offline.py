@@ -95,8 +95,18 @@ async def _mute(m: re.Match) -> str:
 
 
 async def _brightness(m: re.Match) -> str:
-    r = await system.set_brightness(int(m["n"]))
+    r = await system.set_brightness(_level(m))
     return _done(r, f"Brightness set to {r.get('brightness')}.")
+
+
+async def _brighter(m: re.Match) -> str:
+    r = await system.change_brightness(20)
+    return _done(r, f"Brightness is {r.get('brightness')}.")
+
+
+async def _dimmer(m: re.Match) -> str:
+    r = await system.change_brightness(-20)
+    return _done(r, f"Brightness is {r.get('brightness')}.")
 
 
 async def _lock(m: re.Match) -> str:
@@ -170,7 +180,12 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:turn (?:the |my )?(?:volume|sound) down|volume down|quieter|"
         r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
-    (_p(r"(?:set )?(?:the )?(?:screen )?brightness (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _brightness),
+    (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
+     _brightness),
+    (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"
+        r"(?:make )?(?:the )?screen brighter"), _brighter),
+    (_p(r"dimmer|dim (?:the )?screen|(?:decrease|lower|reduce|turn down) (?:the )?(?:screen )?brightness|"
+        r"(?:make )?(?:the )?screen dimmer"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
     (_p(r"(?:turn|switch) (?P<state>on|off) (?:the )?bluetooth|bluetooth (?P<state2>on|off)"), _bluetooth),
