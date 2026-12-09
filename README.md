@@ -257,6 +257,21 @@ Check a call: `GET /calls/{call_id}` (same API key header).
 
 > On a Twilio trial account you can only call numbers you have verified in the console.
 
+## Known limits (honest status)
+
+Built and tested on real use: laptop text mode, Telegram text + voice notes, Telugu calls to others and to
+yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, or not built:
+
+- **Laptop must be on.** Telegram, calls and scheduled calls run inside Jarvis on the laptop. Next step: a
+  small always-on server (free cloud VM) running the same code without the mic.
+- **Call delay** of about 3–4 s per reply in simple mode, and Twilio's Telugu recognition sometimes gets
+  words wrong. Faster option: Gemini Live API (speech in, speech out).
+- **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
+- **Real mic + speaker** testing of the hands-free loop is still pending.
+- **Telugu voice notes** are sometimes misheard by Deepgram (short clips); Jarvis should ask before acting.
+- **Not possible / not built:** reading personal WhatsApp messages (no API), custom-widget dropdowns and
+  file uploads in web forms, call recording, live call translation, offline speech recognition.
+
 ## Firebase
 
 Already set up: project **agent** (`gen-lang-client-0022262906`), Firestore `(default)` in
