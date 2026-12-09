@@ -458,6 +458,7 @@ def offline_tools(monkeypatch):
 
 @pytest.mark.parametrize("said,tool,reply", [
     ("Hey Jarvis, open VS Code please.", "open_app", "Opening VS Code."),
+    ("open notepad in my laptop", "open_app", "Opening notepad."),
     ("set the volume to 40%", "set_volume", "Volume set to 40."),
     ("louder", "change_volume", "Turned it up."),
     ("bluetooth off", "set_bluetooth", "Bluetooth is off."),
