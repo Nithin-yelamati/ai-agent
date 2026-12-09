@@ -33,6 +33,9 @@ FINAL_WORDS = re.compile(
     r"submit|send|post|publish|tweet|reply|delete|remove|cancel (my )?(order|booking|subscription)|"
     r"confirm|book( now)?|reserve|transfer|subscribe|unsubscribe|donate|apply now|sign and)\b", re.I)
 
+# Enter in these boxes sends or posts (chats, comments, replies), so it needs web_click_final instead.
+MESSAGE_BOX = re.compile(r"\b(message|comment|reply|post|tweet|chat|caption|what's on your mind|write)", re.I)
+
 # Runs inside the page: tags visible interactive elements with data-agent-el="eN" (stable across
 # looks) and describes them; elements in view come first.
 LOOK_JS = r"""
@@ -97,6 +100,14 @@ def is_final(element: dict) -> bool:
     """Would clicking this do something real (pay, send, delete, submit...)? Decided by its words:
     a submit-type "Search" button is harmless, a "Place your order" link is not."""
     return bool(FINAL_WORDS.search(f"{element.get('text', '')} {element.get('name', '')}"))
+
+
+def enter_sends(element: dict) -> bool:
+    """Would pressing Enter in this box send a message or post? Search boxes never do."""
+    words = f"{element.get('text', '')} {element.get('name', '')}"
+    if element.get("kind") == "search" or re.search(r"\bsearch\b", words, re.I):
+        return False
+    return element.get("kind") in {"textbox", "textarea"} or bool(MESSAGE_BOX.search(words))
 
 
 def is_secret_input(element: dict) -> bool:
@@ -238,6 +249,9 @@ async def web_type(element_id: str, text: str, press_enter: bool = False) -> dic
                 return err
             if is_secret_input(e):
                 return {"error": "That's a password / OTP / card field: the owner types it in the browser window."}
+            if press_enter and enter_sends(e):
+                return {"error": "Enter would send this. Type it without press_enter, then use web_click_final "
+                                 "on the Send / Post button so the owner is asked first."}
             page, el = await _locator(element_id)
             await el.scroll_into_view_if_needed(timeout=5000)
             if e["kind"] in {"textbox", "combobox"} and not await el.evaluate("x => 'value' in x"):
