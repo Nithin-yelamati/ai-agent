@@ -300,7 +300,7 @@ def test_laptop_tools_follow_the_contract():
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
-                     "set_wifi", "submit_form"}
+                     "set_wifi", "submit_form", "run_and_call_me"}  # running a command asks first
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
