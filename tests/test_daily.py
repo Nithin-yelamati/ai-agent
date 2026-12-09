@@ -838,3 +838,11 @@ def test_offline_announce_does_a_failed_background_request_itself(offline_tools)
     run(scenario())
     assert heard == ["Done, VS Code is open.", "Opening VS Code.", next(iter(brain.ai_down))]
     assert [d[0] for d in offline_tools] == ["open_app"]
+
+
+def test_offline_patterns_match_the_whole_sentence(offline_tools):
+    # each pattern with alternatives ("a|b") used to be anchored only at its first and last part
+    for not_a_command in ("what's the time in London", "screenshot of my bank page",
+                          "turn on bluetooth and call Ravi"):
+        assert run(offline.handle(not_a_command)) is None, not_a_command
+    assert run(offline.handle("note: parking on level 2")) == "Noted."

@@ -160,7 +160,7 @@ async def _todo(m: re.Match) -> str:
 
 
 def _p(pattern: str) -> re.Pattern:
-    return re.compile(rf"^{pattern}$", re.IGNORECASE)
+    return re.compile(rf"^(?:{pattern})$", re.IGNORECASE)  # group it: "a|b" must match whole too
 
 
 # Order matters: the first match wins.
