@@ -9,7 +9,7 @@ asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import apps, browser, files, forms, keyboard, screen, system
+from app.tools import apps, browser, files, forms, keyboard, screen, system, when_done
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
 Windows laptop: apps and windows, volume, brightness, Wi-Fi and Bluetooth, lock/sleep/shut down,
@@ -38,6 +38,9 @@ Rules:
   the owner types in that window themselves. Only submit_form when the owner asks you to submit.
   Offer to save new details they give you (save_my_details), never secrets or ID numbers.
   If a site needs a login, ask the owner to log in in that window once, then use read_form.
+- "Call me when it's done": call_me_when_download_done for downloads, call_me_when_app_closes for a
+  program that is working (render, install, export), run_and_call_me to run a command and report the
+  result. "Just message me" / "on Telegram" = call false. Say you'll call when it finishes.
 - Reply in one or two short sentences that can be read aloud. No lists, no markdown, and no
   full file paths unless asked; say the file name instead.
 - Say clearly what you did, or what went wrong."""
@@ -45,7 +48,7 @@ Rules:
 
 def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
-            + keyboard.get_tools() + browser.get_tools() + forms.get_tools())
+            + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + when_done.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):
@@ -58,7 +61,8 @@ class LaptopAgent(ToolLoopAgent):
                         "takes screenshots; types text and presses copy/paste/undo/save in the app in "
                         "front; searches the web, opens websites and plays YouTube; controls browser "
                         "tabs and pauses or skips music "
-                        "and videos; fills in web forms (and remembers the owner's details for them).",
+                        "and videos; fills in web forms (and remembers the owner's details for them); "
+                        "calls the owner when a download, program or command on the laptop finishes.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=laptop_tools(),
             llm=llm,
