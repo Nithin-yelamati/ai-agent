@@ -54,6 +54,13 @@ async def _switch(m: re.Match) -> str:
     return _done(await apps.switch_to_app(m["name"]), f"Switched to {m['name']}.")
 
 
+async def _site_in_browser(m: re.Match) -> str:
+    from app.tools import browser
+
+    r = await browser.open_website(m["site"], browser=m["browser"])
+    return _done(r, f"Opening {m['site']} in {m['browser'].title()}.")
+
+
 async def _volume(m: re.Match) -> str:
     r = await system.set_volume(int(m["n"]))
     return _done(r, f"Volume set to {r.get('volume')}.")
@@ -150,6 +157,10 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:turn|switch) on (?:the )?wi-?fi|wi-?fi on"), _wifi_on),
     (_p(r"cancel (?:the )?(?:shutdown|shut down|restart)"), _cancel_shutdown),
     (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
+    (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
+        r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),
+    (_p(r"(?:open|launch|start) (?P<site>.+?) (?:in|on) (?:the )?"
+        r"(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"), _site_in_browser),
     (_p(r"(?:open|launch|start|run) (?:the )?(?P<name>.+?)(?: app)?"), _open),
 ]
 

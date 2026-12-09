@@ -495,6 +495,21 @@ def test_offline_open_a_known_site_opens_the_website(offline_tools, monkeypatch)
     assert offline_tools[-1][0] == "open_app"
 
 
+def test_offline_site_in_a_named_browser(offline_tools, monkeypatch):
+    from app.tools import browser
+
+    opened = []
+
+    async def open_website(site, browser=None):
+        opened.append((site, browser))
+        return {"opened": site}
+
+    monkeypatch.setattr(browser, "open_website", open_website)
+    assert run(offline.handle("Open YouTube in Brave browser.")) == "Opening YouTube in Brave."
+    assert run(offline.handle("open chrome and go to gmail")) == "Opening gmail in Chrome."
+    assert opened == [("YouTube", "Brave"), ("gmail", "chrome")] and offline_tools == []
+
+
 class EchoBrain:
     memory = "the memory"
 
