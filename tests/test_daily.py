@@ -330,6 +330,22 @@ def test_html_mail_reads_as_plain_text():
     assert google._plain_text({"mimeType": "text/html", "body": {"data": data}}).startswith("Hi Jai,")
 
 
+def test_expired_google_login_asks_to_sign_in_again(monkeypatch, tmp_path):
+    from google.auth.exceptions import RefreshError
+
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(google, "_services", {})
+    google.token_path().write_text("{}", encoding="utf-8")
+
+    def expired():
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+
+    monkeypatch.setattr(google, "_credentials", expired)
+    assert run(google.list_events()) == google.NOT_CONNECTED
+    assert not google.token_path().exists() and (tmp_path / "google_token.expired.json").exists()
+    assert not google.is_connected()  # the briefing skips Google until the owner signs in again
+
+
 def test_google_not_connected():
     assert run(google.list_events()) == google.NOT_CONNECTED
     assert run(google.list_emails()) == google.NOT_CONNECTED
