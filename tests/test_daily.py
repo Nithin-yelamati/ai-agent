@@ -141,6 +141,18 @@ def test_todos():
     assert run(notes.list_todos(include_done=True))["total"] == 3
 
 
+def test_remove_todo_and_clear_done():
+    run(notes.add_todo("buy milk"))
+    run(notes.add_todo("pay phone bill"))
+    run(notes.add_todo("pay rent"))
+    assert run(notes.remove_todo("pay"))["matches"] == ["pay phone bill", "pay rent"]
+    assert run(notes.remove_todo("phone")) == {"removed": "pay phone bill", "open_todos": 2}
+    assert "No to-do" in run(notes.remove_todo("phone"))["error"]
+    run(notes.complete_todo("milk"))
+    assert run(notes.clear_done_todos()) == {"cleared": 1, "open_todos": 1}
+    assert [t["text"] for t in run(notes.list_todos(include_done=True))["todos"]] == ["pay rent"]
+
+
 def test_same_todo_is_not_added_twice():
     first = run(notes.add_todo("Call the bank"))
     again = run(notes.add_todo("call the bank "))
@@ -599,7 +611,8 @@ def test_tool_log_lines_reach_the_widget():
 def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
-    assert {t.name for t in tools if t.confirm} == {"delete_note", "reply_email", "send_email", "send_whatsapp"}
+    assert {t.name for t in tools if t.confirm} == {"delete_note", "remove_todo", "reply_email", "send_email",
+                                                  "send_whatsapp"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):
