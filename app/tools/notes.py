@@ -28,6 +28,11 @@ def _has_words(text: str, query: str) -> bool:
     return all(any(w.startswith(a) for w in words) for a in asked)
 
 
+def _same(a: str, b: str) -> bool:
+    """The same to-do said again: case, spaces and punctuation don't matter ("Buy milk." = "buy  milk")."""
+    return re.findall(r"\w+", a.lower()) == re.findall(r"\w+", b.lower())
+
+
 async def add_note(text: str) -> dict:
     if not text.strip():
         return {"error": "The note is empty."}
@@ -58,7 +63,7 @@ async def add_todo(text: str) -> dict:
     if not text.strip():
         return {"error": "The to-do is empty."}
     data = STORE.load()
-    same = next((t for t in data["todos"] if not t["done"] and t["text"].lower() == text.strip().lower()), None)
+    same = next((t for t in data["todos"] if not t["done"] and _same(t["text"], text)), None)
     if same:  # said twice, or the model retried: one entry is enough
         return {"already_on_list": same["text"], "id": same["id"],
                 "open_todos": sum(not t["done"] for t in data["todos"])}

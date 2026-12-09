@@ -221,6 +221,9 @@ def test_same_todo_is_not_added_twice():
     assert again == {"already_on_list": "Call the bank", "id": first["id"], "open_todos": 1}
     run(notes.complete_todo("bank"))
     assert "added_todo" in run(notes.add_todo("call the bank"))  # done before: a new one is fine
+    run(notes.add_todo("Buy milk."))
+    assert "already_on_list" in run(notes.add_todo("buy  milk"))
+    assert "added_todo" in run(notes.add_todo("buy milk powder"))
 
 
 # ---- weather, news, briefing ---------------------------------------------------------
