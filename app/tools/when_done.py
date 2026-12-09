@@ -154,3 +154,35 @@ async def wait_program(image: str, *, running=None, poll: float = 10.0, max_wait
         if not await running(image):
             return {"closed": image, "minutes": round((clock() - started) / 60)}
     return {"error": f"{image} was still running after 12 hours."}
+
+
+# ---- running a command ---------------------------------------------------------------------------
+
+TAIL_LINES = 5  # last lines of output kept for the report
+
+
+async def run_command(command: str, folder: str = "", *, max_wait: float = MAX_WAIT) -> dict:
+    """Run `command` in a shell (cmd on Windows) in `folder` and wait for it. Returns the exit code,
+    whether it worked, and the last few lines it printed (errors usually end up there)."""
+    import subprocess
+
+    cwd = Path(folder).expanduser() if folder else None
+    if cwd is not None and not cwd.is_dir():
+        return {"error": f"There's no folder {folder!r}."}
+    started = time.time()
+    proc = await asyncio.create_subprocess_shell(
+        command, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    tail: list[str] = []
+    try:
+        async with asyncio.timeout(max_wait):
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").rstrip()
+                if line:
+                    tail = (tail + [line])[-TAIL_LINES:]
+            code = await proc.wait()
+    except TimeoutError:
+        proc.kill()
+        return {"error": "It was still running after 12 hours, so I stopped it.", "last_output": tail}
+    return {"ok": code == 0, "exit_code": code, "minutes": round((time.time() - started) / 60),
+            "last_output": tail}

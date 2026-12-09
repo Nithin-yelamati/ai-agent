@@ -136,3 +136,25 @@ def test_program_wait_needs_the_program_running():
         return False
 
     assert "isn't running" in run(when_done.wait_program("x.exe", running=running))["error"]
+
+
+# ---- commands ------------------------------------------------------------------------------------
+
+
+def test_command_success_keeps_the_last_lines(tmp_path):
+    out = run(when_done.run_command("echo one && echo two", str(tmp_path)))
+    assert out["ok"] and out["exit_code"] == 0 and out["last_output"] == ["one", "two"]
+
+
+def test_command_failure_reports_the_exit_code_and_error():
+    out = run(when_done.run_command("echo boom && exit 3"))
+    assert not out["ok"] and out["exit_code"] == 3 and out["last_output"] == ["boom"]
+
+
+def test_command_needs_a_real_folder(tmp_path):
+    assert "no folder" in run(when_done.run_command("echo hi", str(tmp_path / "nope")))["error"]
+
+
+def test_command_that_runs_too_long_is_stopped():
+    out = run(when_done.run_command("sleep 5", max_wait=0.3))
+    assert "stopped it" in out["error"]
