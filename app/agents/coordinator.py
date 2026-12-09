@@ -142,7 +142,12 @@ Memory:
 Routines:
 - For things to *do* automatically at a set time on set days ("every night at 10, close everything and
   set an alarm"), use create_routine with all the steps in one complete instruction. A plain reminder
-  or alarm (just a notification) is not a routine: give that to the daily agent if you have it."""
+  or alarm (just a notification) is not a routine: give that to the daily agent if you have it.
+- A call to someone else at a later time ("call Hemanth at 6 pm and ask if he's free", "in 30 minutes
+  call Amma and tell her I'm coming") is a one-off routine: create_routine with days "today",
+  "tomorrow" or YYYY-MM-DD (work out the clock time from Context.now for "in N minutes"), and steps
+  with the person's name, number and exactly what to say, e.g. "Call Hemanth (+919812345678) and ask
+  if he is free to talk." Look the number up first; don't call now. "Call me at ..." is a reminder."""
 
 TASK_CALL_INSTRUCTIONS = """You are {owner}'s AI assistant, on a phone call you made for {owner}.
 You already introduced yourself and said or asked: "{task}"
@@ -549,7 +554,7 @@ class CoordinatorBrain:
         """Full coordinator, for the laptop only."""
         if self._coordinator is None:
             tools = memory_tools(self.memory, self.user_id) + routine_tools(
-                self.routines, self.user_id, run_now=self.scheduler.run_one)
+                self.routines, self.user_id, run_now=self.scheduler.run_one, clock=self.clock)
             tools += fast_tools(self._all_agents())  # laptop only: the phone coordinator never gets these
             self._coordinator = self._build(self._all_agents(), tools, search=self.tool_search)
         return self._coordinator

@@ -266,3 +266,59 @@ def test_routines_api_needs_the_coordinator():
         assert client.get("/brain/routines", headers=KEY).status_code == 501
     finally:
         app.dependency_overrides.clear()
+
+
+# ---- one-off scheduled tasks ("call Hemanth at 6 pm and ask ...") ------------------------------------
+
+
+def test_one_off_routine_runs_once_on_its_date_then_switches_off():
+    store, ran = InMemoryRoutineStore(), []
+    run(store.save(U, Routine(name="call Hemanth", time="22:00", days=[], date="2026-12-01",
+                              steps="Call Hemanth (+919812345678) and ask if he is free.")))
+
+    async def do(routine):
+        ran.append(routine.name)
+        return "Called Hemanth."
+
+    assert run(Scheduler(store, U, do, clock=lambda: TUE_2200 - dt.timedelta(days=1)).tick()) == []  # other day
+    assert run(Scheduler(store, U, do, clock=lambda: TUE_2200).tick()) == ["call Hemanth"]
+    (r,) = run(store.list(U))
+    assert not r.enabled and r.last_result == "Called Hemanth."
+    assert run(Scheduler(store, U, do, clock=lambda: TUE_2200 + dt.timedelta(days=7)).tick()) == []
+    assert ran == ["call Hemanth"]
+
+
+def test_create_routine_today_or_tomorrow_is_a_one_off():
+    store = InMemoryRoutineStore()
+    now = dt.datetime(2026, 12, 1, 17, 0)  # Tuesday 5 pm
+
+    async def run_now(r):
+        return "ran"
+
+    tools = {t.name: t for t in routine_tools(store, U, run_now, clock=lambda: now)}
+    create = tools["create_routine"].handler
+    out = run(create(name="call Hemanth", time="6 pm", days="today",
+                     steps="Call Hemanth (+919812345678) and ask if he is free."))
+    assert out["saved"]["days"] == "once, 2026-12-01"
+    (r,) = run(store.list(U))
+    assert (r.date, r.time, r.days) == ("2026-12-01", "18:00", [])
+    assert r.due(dt.datetime(2026, 12, 1, 18, 0, 10)) and not r.due(dt.datetime(2026, 12, 8, 18, 0, 10))
+
+    out = run(create(name="call Amma", time="9 am", days="tomorrow", steps="Call Amma (+919800000000)."))
+    assert out["saved"]["days"] == "once, 2026-12-02"
+    assert "already past" in run(create(name="x", time="4 pm", days="today", steps="Call x."))["error"]
+    assert run(create(name="weekly", time="4 pm", days="monday", steps="Call x."))["saved"]["days"] == "mon"
+
+
+def test_finished_one_offs_are_hidden_from_the_list():
+    store = InMemoryRoutineStore()
+    run(store.save(U, night()))
+    run(store.save(U, Routine(name="done call", time="10:00", days=[], date="2026-11-30", enabled=False,
+                              steps="Call x.")))
+
+    async def run_now(r):
+        return "ran"
+
+    tools = {t.name: t for t in routine_tools(store, U, run_now)}
+    names = [r["name"] for r in run(tools["list_routines"].handler())["routines"]]
+    assert names == ["night routine"]
