@@ -411,7 +411,17 @@ def test_send_new_email(monkeypatch):
 def test_whatsapp_link():
     assert whatsapp.whatsapp_link("+91 98765-43210", "hi & bye") == \
         "whatsapp://send?phone=919876543210&text=hi+%26+bye"
-    assert whatsapp.whatsapp_link("98765 43210") is None
+    assert whatsapp.whatsapp_link("98765 43210") == "whatsapp://send?phone=919876543210"  # Indian mobile
+    assert whatsapp.whatsapp_link("12345 67890") is None  # not a mobile, no country code: don't guess
+
+
+@pytest.mark.parametrize("said,full", [
+    ("+91 98765-43210", "+919876543210"), ("098765 43210", "+919876543210"), ("919876543210", "+919876543210"),
+    ("0044 20 7946 0958", "+442079460958"), ("+1 (415) 555-0100", "+14155550100"),
+    ("5550100", None), ("", None),
+])
+def test_full_number(said, full):
+    assert whatsapp.full_number(said) == full
 
 
 def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):

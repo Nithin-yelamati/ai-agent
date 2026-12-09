@@ -20,9 +20,22 @@ KEYEVENTF_KEYUP = 0x2
 LOAD_SECONDS = 4.0  # WhatsApp needs a moment to open the chat
 
 
+def full_number(phone: str) -> str | None:
+    """'+91 98765-43210', '0091...', '919876543210' or an Indian mobile '98765 43210' -> '+919876543210'.
+    Anything else without a country code is None (we don't guess other countries)."""
+    digits = re.sub(r"[\s\-().]", "", phone)
+    if digits.startswith("00"):
+        digits = "+" + digits[2:]
+    if re.fullmatch(r"0?[6-9]\d{9}", digits):  # Indian mobile, maybe with a leading 0
+        digits = "+91" + digits[-10:]
+    elif re.fullmatch(r"91[6-9]\d{9}", digits):
+        digits = "+" + digits
+    return digits if re.fullmatch(r"\+\d{8,15}", digits) else None
+
+
 def whatsapp_link(phone: str, text: str = "") -> str | None:
-    digits = re.sub(r"[\s\-()]", "", phone)
-    if not re.fullmatch(r"\+\d{8,15}", digits):
+    digits = full_number(phone)
+    if digits is None:
         return None
     query = {"phone": digits[1:]}
     if text:
