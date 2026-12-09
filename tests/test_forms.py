@@ -144,6 +144,8 @@ def test_my_details_never_store_secrets_or_ids():
     assert run(forms.get_my_details())["details"] == {"email": "jai@example.com", "home_address": "Hyderabad"}
     assert run(forms.forget_my_detail("Home Address")) == {"forgot": "home_address"}
     assert "Nothing saved" in run(forms.forget_my_detail("home address"))["error"]
+    assert run(forms.save_my_details("my phone number", "98480 22338")) == {"saved": "phone_number"}
+    assert run(forms.forget_my_detail("My phone number")) == {"forgot": "phone_number"}
 
 
 def test_agent_submits_only_after_yes(browser):

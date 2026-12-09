@@ -420,8 +420,13 @@ async def get_my_details() -> dict:
     return {"details": details} if details else {"details": {}, "note": "No details saved yet."}
 
 
+def _detail_key(name: str) -> str:
+    """'My email', 'the email', 'email' -> 'email'."""
+    return re.sub(r"^(?:my|the) ", "", _norm(name)).replace(" ", "_")
+
+
 async def save_my_details(name: str, value: str) -> dict:
-    key = _norm(name).replace(" ", "_")
+    key = _detail_key(name)
     if not key or not value.strip():
         return {"error": "Give a name and a value, e.g. name='email', value='me@example.com'."}
     if _SECRET_WORDS.search(name) or _DONT_SAVE.search(name):
@@ -433,7 +438,7 @@ async def save_my_details(name: str, value: str) -> dict:
 
 
 async def forget_my_detail(name: str) -> dict:
-    key = _norm(name).replace(" ", "_")
+    key = _detail_key(name)
     data = PROFILE.load()
     if data["details"].pop(key, None) is None:
         return {"error": f"Nothing saved as {name!r}."}
