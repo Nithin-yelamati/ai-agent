@@ -191,6 +191,18 @@ def test_todos():
     assert run(notes.list_todos(include_done=True))["total"] == 3
 
 
+def test_todo_words_match_whole_words_and_skip_filler():
+    run(notes.add_todo("open the bank account"))
+    run(notes.add_todo("buy a scarf"))
+    run(notes.add_todo("pay bills"))
+    assert "No open to-do" in run(notes.complete_todo("pen"))["error"]  # not "open"
+    assert "No open to-do" in run(notes.complete_todo("car"))["error"]  # not "scarf"
+    assert run(notes.complete_todo("the bill one"))["completed"] == "pay bills"  # "bill" starts "bills"
+    assert run(notes.complete_todo("the scarf item"))["completed"] == "buy a scarf"
+    run(notes.add_note("Parking: level 2, pillar B7"))
+    assert run(notes.find_notes("my parking note"))["total"] == 1
+
+
 def test_remove_todo_and_clear_done():
     run(notes.add_todo("buy milk"))
     run(notes.add_todo("pay phone bill"))

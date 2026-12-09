@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from app.agents.base import Tool, params
@@ -15,9 +16,16 @@ def _today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+FILLER = {"the", "a", "an", "my", "one", "item", "to", "do", "todo", "note", "notes", "that", "about", "on", "list"}
+
+
 def _has_words(text: str, query: str) -> bool:
-    low = text.lower()
-    return all(w in low for w in query.lower().split())
+    """Every word asked for starts a word of the text: "bill" finds "pay bills", "pen" doesn't find "open".
+    Filler ("the milk one") is ignored, unless it's all that was said."""
+    words = re.findall(r"\w+", text.lower())
+    asked = re.findall(r"\w+", query.lower())
+    asked = [w for w in asked if w not in FILLER] or asked
+    return all(any(w.startswith(a) for w in words) for a in asked)
 
 
 async def add_note(text: str) -> dict:
