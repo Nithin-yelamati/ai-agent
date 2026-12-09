@@ -195,6 +195,13 @@ def profile(tmp_path, monkeypatch):
     return make
 
 
+def test_find_file_ignores_filler_words(profile):
+    resume = profile("Documents/Resume_2025.pdf")
+    out = run(files.find_file("my resume file"))
+    assert [f["path"] for f in out["files"]] == [resume]
+    assert files._query_words("the file") == ["the", "file"]  # nothing else: keep them
+
+
 def test_find_file_matches_all_words_newest_first(profile):
     new = profile("Documents/Resume_2025.pdf", age_days=1)
     old = profile("Downloads/resume-old.pdf", age_days=30)

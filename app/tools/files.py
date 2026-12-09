@@ -45,8 +45,19 @@ def search_roots(folder: str = "") -> list[Path]:
     return seen
 
 
+# Words people say around a file name ("find my resume", "the file called budget"), never part of it.
+FILLER = {"my", "the", "a", "an", "called", "named", "file", "files"}
+
+
 def _words(text: str) -> list[str]:
     return re.sub(r"[_\-.]+", " ", text.lower()).split()
+
+
+def _query_words(query: str) -> list[str]:
+    """The words a file name must contain; filler words are dropped unless they're all there is."""
+    words = _words(query)
+    kept = [w for w in words if w not in FILLER]
+    return kept or words
 
 
 def _matches(name: str, words: list[str]) -> bool:
@@ -56,7 +67,7 @@ def _matches(name: str, words: list[str]) -> bool:
 
 def search(query: str, roots: list[Path], *, deadline: float) -> tuple[list[Path], bool]:
     """Files and folders whose name contains every word of `query`. Returns (hits, finished)."""
-    words = _words(query)
+    words = _query_words(query)
     hits: list[Path] = []
     stack = list(reversed(roots))
     seen: set[Path] = set()
