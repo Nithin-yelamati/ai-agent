@@ -102,3 +102,14 @@ def test_bot_token_never_reaches_the_log(caplog):
     assert "AAH-secret_X" not in caplog.text and "bot<token>/sendMessage" in caplog.text
     assert telegram.hide_token("Client error for url https://api.telegram.org/bot9:abc-DEF/getFile") == \
         "Client error for url https://api.telegram.org/bot<token>/getFile"
+
+
+def test_long_text_goes_in_parts_cut_at_lines(tg):
+    telegram.CONFIG.save({"token": "t", "chat_id": "1"})
+    lines = [f"{i}. item number {i}" for i in range(400)]  # about 8400 characters: 3 messages
+    assert run(telegram.send_to_my_phone("\n".join(lines))) == {"sent_to_phone": True}
+    sent = [data["text"] for method, tok, data in tg if method == "sendMessage"]
+    assert len(sent) == 3 and all(len(t) <= telegram.MAX_TEXT for t in sent)
+    assert "\n".join(sent).splitlines() == lines  # nothing lost, no line cut in half
+    assert len(telegram.split_text("x" * 100_000)) == telegram.MAX_PARTS
+    assert telegram.split_text("short") == ["short"]
