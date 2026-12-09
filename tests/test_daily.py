@@ -646,6 +646,8 @@ def test_notify_script_places_the_call_and_stays_ascii():
 
 def test_offline_volume_levels_in_words(offline_tools):
     for said, level in (("volume to fifty", 50), ("set the volume to one hundred", 100),
-                        ("volume 30 percent", 30), ("full volume", 100), ("volume at maximum", 100)):
+                        ("volume 30 percent", 30), ("full volume", 100), ("volume at maximum", 100),
+                        ("increase the volume to 80", 80), ("turn the sound down to 20", 20),
+                        ("reduce my volume to 10%", 10)):
         run(offline.handle(said))
         assert offline_tools[-1][1] == (level,), said

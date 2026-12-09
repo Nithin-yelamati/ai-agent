@@ -161,7 +161,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:(?:today|tomorrow) )?to (?P<text>.+)"), _remind_at),
     (_p(r"(?:add|take|make) (?:a )?note(?: that)?:? (?P<text>.+)|note:? (?P<text2>.+)"), _note),
     (_p(r"add (?P<text>.+?) to (?:my )?(?:to-?do|todo)(?: list)?"), _todo),
-    (_p(r"(?:set )?(?:the )?volume (?:to )?" + _LEVEL + r"(?: ?percent| ?%)?"), _volume),
+    (_p(r"(?:(?:set|increase|decrease|change|turn|put|make|raise|reduce|lower)(?: up| down)? )?"
+        r"(?:the |my )?(?:volume|sound)(?: up| down)? (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"), _volume),
     (_p(r"(?:put |turn |set )?(?:the )?volume (?:on |at |to )?(?P<n>full|max|maximum)|"
         r"(?P<n2>full|max|maximum) volume"), _volume_full),
     (_p(r"(?:turn (?:the )?volume up|volume up|louder|increase (?:the )?volume)"), _louder),
