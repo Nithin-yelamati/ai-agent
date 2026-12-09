@@ -57,6 +57,7 @@ def test_start_uses_the_tunnel_address_for_calls(monkeypatch):
 
     async def serve():
         used.append("served")
+        server._server = object()  # listening
 
     async def tunnel():
         return "https://a-b-c.trycloudflare.com"
@@ -151,3 +152,36 @@ def test_jarvis_starts_the_telegram_bot_once(monkeypatch):
     monkeypatch.setattr(desktop, "_telegram_task", None)
     monkeypatch.setenv("TELEGRAM_BOT", "off")
     assert desktop.start_telegram_bot(SETTINGS, object()) is False
+
+
+def test_busy_port_tries_the_next_and_never_stops_jarvis(monkeypatch):
+    import sys
+    import types
+
+    tried = []
+
+    class Server:
+        def __init__(self, config):
+            self.config, self.started, self.should_exit = config, False, False
+
+        async def serve(self):
+            tried.append(self.config.port)
+            if self.config.port == cs.DEFAULT_PORT:  # another Jarvis holds it: uvicorn gives up
+                raise SystemExit(3)
+            self.started = True
+            while not self.should_exit:
+                await asyncio.sleep(0.01)
+
+    fake = types.SimpleNamespace(Config=lambda app, host, port, log_level: types.SimpleNamespace(port=port),
+                                 Server=Server)
+    monkeypatch.setitem(sys.modules, "uvicorn", fake)
+    monkeypatch.setattr(cs, "call_app", lambda: None)
+
+    async def scenario():
+        server = cs.CallServer()
+        await server._serve()
+        assert server.port == cs.DEFAULT_PORT + 1 and server._server.started
+        await server.stop()
+
+    asyncio.run(scenario())
+    assert tried == [cs.DEFAULT_PORT, cs.DEFAULT_PORT + 1]
