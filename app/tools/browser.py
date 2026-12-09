@@ -241,7 +241,14 @@ BROWSER_KEYS: dict[str, tuple[int, ...]] = {
 MEDIA_KEYS: dict[str, int] = {
     "play_pause": VK_MEDIA_PLAY_PAUSE, "next_track": VK_MEDIA_NEXT, "previous_track": VK_MEDIA_PREV,
 }
-BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab", *MEDIA_KEYS]
+# "Scroll down" keeps scrolling, like reading, until "stop": arrow keys every SCROLL_TICK seconds, while
+# the browser stays in front (switching to another app stops it), for at most SCROLL_MAX_SECONDS.
+VK_UP, VK_DOWN = 0x26, 0x28
+AUTO_SCROLL = {"auto_scroll_down": VK_DOWN, "auto_scroll_up": VK_UP}
+SCROLL_TICK = 0.3
+SCROLL_MAX_SECONDS = 300
+_scrolling: dict = {"task": None}
+BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab", *AUTO_SCROLL, "stop_scrolling", *MEDIA_KEYS]
 _BROWSER_PROCESSES = {"chrome": "chrome", "brave": "brave", "msedge": "edge", "firefox": "firefox"}
 _last_browser: dict = {"name": None}
 
@@ -284,6 +291,32 @@ async def _bring_browser_to_front(browser: str | None) -> str | None:
     return None
 
 
+def is_scrolling() -> bool:
+    task = _scrolling["task"]
+    return task is not None and not task.done()
+
+
+def stop_scrolling() -> bool:
+    """Stop an auto-scroll ("stop"). True if one was running."""
+    if not is_scrolling():
+        return False
+    _scrolling["task"].cancel()
+    _scrolling["task"] = None
+    return True
+
+
+async def _scroll_loop(vk: int, browser: str) -> None:
+    from app.tools.keyboard import _send
+
+    loop = asyncio.get_running_loop()
+    end = loop.time() + SCROLL_MAX_SECONDS
+    while loop.time() < end:
+        if await asyncio.to_thread(_foreground_browser) != browser:
+            break  # the owner went to another app: never send arrow keys there
+        await asyncio.to_thread(_send, chord((vk,)))
+        await asyncio.sleep(SCROLL_TICK)
+
+
 async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
     from app.tools._shell import NOT_WINDOWS, is_windows
     from app.tools.keyboard import _send
@@ -291,6 +324,17 @@ async def browser_control(action: str, browser: str | None = None, number: int |
     if not is_windows():
         return NOT_WINDOWS
     action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if action == "stop_scrolling":
+        return {"stopped_scrolling": stop_scrolling()}
+    if action in AUTO_SCROLL:
+        stop_scrolling()  # one at a time: "scroll up" after "scroll down" turns around
+        used = await _bring_browser_to_front(browser)
+        if used is None:
+            return {"error": f"{browser or 'A browser'} isn't open."}
+        _last_browser["name"] = used
+        _scrolling["task"] = asyncio.ensure_future(_scroll_loop(AUTO_SCROLL[action], used))
+        return {"scrolling": action.removeprefix("auto_scroll_"), "browser": used,
+                "note": "It keeps scrolling until the owner says stop (stop_scrolling)."}
     if action in MEDIA_KEYS:
         await asyncio.to_thread(_send, chord((MEDIA_KEYS[action],)))
         return {"done": action}
@@ -336,7 +380,8 @@ def get_tools() -> list[Tool]:
              "Control the owner's own browser and media: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
              "previous_tab, go_to_tab with number) and pages (go_back, go_forward, reload, scroll_down, scroll_up, "
              "top_of_page, bottom_of_page, fullscreen, zoom_in, zoom_out), and whatever is playing in any app "
-             "(play_pause to pause or resume music/videos, next_track, previous_track).",
+             "(play_pause to pause or resume music/videos, next_track, previous_track). 'Scroll down' / 'keep "
+             "scrolling' is auto_scroll_down (it keeps going until stop_scrolling); scroll_down is one page.",
              params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
                     number={"type": "integer", "description": "tab number, only for go_to_tab"}),
              browser_control),

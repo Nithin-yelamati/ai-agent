@@ -216,3 +216,40 @@ def test_media_keys_need_no_browser_window(monkeypatch, keys):
     assert run(browser.browser_control("play pause")) == {"done": "play_pause"}
     assert run(browser.browser_control("next_track")) == {"done": "next_track"}
     assert keys == [browser.chord((0xB3,)), browser.chord((0xB0,))]
+
+
+async def let_it_run():
+    import time
+
+    for _ in range(30):
+        await asyncio.to_thread(time.sleep, 0.002)
+
+
+def test_scroll_keeps_going_until_stop(monkeypatch, keys):
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "chrome")
+
+    async def scenario():
+        out = await browser.browser_control("auto_scroll_down")
+        assert out["scrolling"] == "down" and out["browser"] == "chrome" and browser.is_scrolling()
+        await let_it_run()  # the fake sleep returns at once: it scrolls many times
+        steps = len(keys)
+        assert steps >= 3 and all(k == browser.chord((0x28,)) for k in keys)  # arrow down, again and again
+        assert await browser.browser_control("stop_scrolling") == {"stopped_scrolling": True}
+        await let_it_run()
+        assert len(keys) == steps and not browser.is_scrolling()  # stopped
+        assert await browser.browser_control("stop_scrolling") == {"stopped_scrolling": False}
+
+    run(scenario())
+
+
+def test_scroll_stops_when_another_app_comes_in_front(monkeypatch, keys):
+    fronts = iter(["chrome", "chrome", "chrome", None])
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: next(fronts, None))
+
+    async def scenario():
+        await browser.browser_control("auto_scroll_up")
+        await let_it_run()
+        assert not browser.is_scrolling()  # the owner switched apps: no arrow keys sent there
+
+    run(scenario())
+    assert keys == [browser.chord((0x26,))] * 2
