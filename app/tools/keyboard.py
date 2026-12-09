@@ -1,4 +1,5 @@
-"""Keyboard tool (Jai Surya): type text into whatever app is in front.
+"""Keyboard tools (Jai Surya): type text into whatever app is in front, and press safe shortcuts
+(copy, paste, undo, save...).
 
 Uses Windows SendInput with Unicode key events, so Telugu, Hindi and emoji type correctly
 in any app, with no extra packages.
@@ -19,6 +20,20 @@ KEYEVENTF_KEYUP = 0x2
 KEYEVENTF_UNICODE = 0x4
 
 KeyEvent = tuple[int, int, int]  # (virtual key, scan code / UTF-16 unit, flags)
+
+VK_CONTROL, VK_ESCAPE = 0x11, 0x1B
+# Shortcuts that work the same in almost every app. Deliberately no Enter (it could send a message)
+# and no Alt+F4 / Ctrl+W (closing goes through close_app, which asks first).
+SHORTCUTS: dict[str, tuple[int, ...]] = {
+    "copy": (VK_CONTROL, ord("C")), "paste": (VK_CONTROL, ord("V")), "cut": (VK_CONTROL, ord("X")),
+    "undo": (VK_CONTROL, ord("Z")), "redo": (VK_CONTROL, ord("Y")), "select_all": (VK_CONTROL, ord("A")),
+    "save": (VK_CONTROL, ord("S")), "find": (VK_CONTROL, ord("F")), "escape": (VK_ESCAPE,),
+}
+
+
+def chord(keys: tuple[int, ...]) -> list[KeyEvent]:
+    """Keys pressed in order, released in reverse: (vk, scan, flags) events for SendInput."""
+    return [(k, 0, 0) for k in keys] + [(k, 0, KEYEVENTF_KEYUP) for k in reversed(keys)]
 
 
 def key_events(text: str) -> list[KeyEvent]:
@@ -88,6 +103,17 @@ async def type_text(text: str) -> dict:
     return {"typed_characters": len(text)}
 
 
+async def press_shortcut(shortcut: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    name = (shortcut or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if name not in SHORTCUTS:
+        return {"error": f"I can't press {shortcut!r}.", "can_press": list(SHORTCUTS)}
+    await asyncio.sleep(0.2)  # let the target window settle after a switch_to_app
+    await asyncio.to_thread(_send, chord(SHORTCUTS[name]))
+    return {"pressed": name}
+
+
 def get_tools() -> list[Tool]:
     return [
         Tool("type_text",
@@ -95,4 +121,8 @@ def get_tools() -> list[Tool]:
              "It never presses Enter to send or submit; new lines become line breaks.",
              params(["text"], text={"type": "string", "description": "exactly what to type"}),
              type_text),
+        Tool("press_shortcut",
+             "Press a common shortcut in the app in front: copy, paste, cut, undo, redo, select_all, save, "
+             "find or escape (e.g. 'copy this', 'undo that', 'save the file').",
+             params(["shortcut"], shortcut={"type": "string", "enum": list(SHORTCUTS)}), press_shortcut),
     ]

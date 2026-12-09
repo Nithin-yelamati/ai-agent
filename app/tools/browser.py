@@ -209,8 +209,9 @@ _last_browser: dict = {"name": None}
 
 
 def chord(keys: tuple[int, ...]) -> list[tuple[int, int, int]]:
-    """Keys pressed in order, released in reverse: (vk, scan, flags) events for SendInput."""
-    return [(k, 0, 0) for k in keys] + [(k, 0, KEYUP) for k in reversed(keys)]
+    from app.tools.keyboard import chord as keyboard_chord
+
+    return keyboard_chord(keys)
 
 
 def tab_keys(number: int) -> tuple[int, ...]:

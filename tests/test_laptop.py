@@ -279,6 +279,19 @@ def test_type_text(monkeypatch, windows):
     assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
 
 
+def test_press_shortcut(monkeypatch, windows):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(keyboard.asyncio, "sleep", lambda s: real_sleep(0))
+    assert run(keyboard.press_shortcut("Select all")) == {"pressed": "select_all"}
+    assert sent == [keyboard.chord((keyboard.VK_CONTROL, ord("A")))]
+    for unsafe in ("enter", "alt f4", "close tab"):
+        assert "can_press" in run(keyboard.press_shortcut(unsafe))
+    assert len(sent) == 1
+    assert "enter" not in keyboard.SHORTCUTS
+
+
 # ---- the agent ------------------------------------------------------------------
 
 
