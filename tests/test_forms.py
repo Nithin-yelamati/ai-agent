@@ -85,6 +85,13 @@ def test_pick_option_and_find_field():
     assert forms.pick_option(options, "medium")["text"] == "Medium"
     assert forms.pick_option(options, "extra")["text"] == "Extra large"
     assert forms.pick_option(options, "XL size") is None
+    yes_no = [{"id": "", "text": "Yes"}, {"id": "", "text": "No"}]
+    assert forms.pick_option(yes_no, "I don't know") is None  # "know" contains "no", but it isn't a no
+    assert forms.pick_option(yes_no, "no thanks")["text"] == "No"
+    gender = [{"id": "", "text": "Female"}, {"id": "", "text": "Male"}]
+    assert forms.pick_option(gender, "emale") is None  # part of a word never picks an option
+    city = [{"id": "", "text": "Hyderabad, Telangana"}, {"id": "", "text": "Delhi"}]
+    assert forms.pick_option(city, "Telangana")["text"] == "Hyderabad, Telangana"
     assert forms.find_field(FIELDS, "f1")["label"] == "Email address"
     assert forms.find_field(FIELDS, "email")["id"] == "f1"
     assert forms.find_field(FIELDS, "nothing like it") is None

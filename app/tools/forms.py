@@ -179,13 +179,19 @@ def _norm(text: str) -> str:
     return re.sub(r"[^\w]+", " ", text.lower()).strip()
 
 
+def _has_words(text: str, words: str) -> bool:
+    """`words` appears in `text` as whole words: "no" is in "no thanks", not in "i don t know"."""
+    return bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text) is not None
+
+
 def pick_option(options: list[dict], value: str) -> dict | None:
-    """Best option for a spoken value: exact, then starts-with, then contains (either way)."""
+    """Best option for a spoken value: exact, then starts-with, then contains as whole words (either way)."""
     v = _norm(value)
     if not v:
         return None
     texts = [(o, _norm(o["text"])) for o in options]
-    for test in (lambda t: t == v, lambda t: t.startswith(v), lambda t: v in t, lambda t: t and t in v):
+    for test in (lambda t: t == v, lambda t: t.startswith(v), lambda t: _has_words(t, v),
+                 lambda t: _has_words(v, t)):
         hits = [o for o, t in texts if test(t)]
         if hits:
             return hits[0]
