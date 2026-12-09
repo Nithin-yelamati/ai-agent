@@ -1,6 +1,13 @@
-"""Shared test safety: no test may type into a real browser on the laptop running the tests."""
+"""Shared test safety: no test may type into a real browser, or touch the real data, on the laptop running them."""
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def own_data_folder(monkeypatch, tmp_path):
+    """Every test gets an empty data folder: none may read or change the owner's real notes, reminders,
+    or saved choices (a test can still set AGENT_DATA_DIR itself)."""
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path / "agent-data"))
 
 
 @pytest.fixture(autouse=True)
