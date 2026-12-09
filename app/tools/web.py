@@ -31,7 +31,10 @@ MAX_TEXT = 1800
 FINAL_WORDS = re.compile(
     r"\b(buy|pay|payment|place (your )?order|order now|checkout|check out|purchase|proceed to pay|"
     r"submit|send|post|publish|tweet|reply|delete|remove|cancel (my )?(order|booking|subscription)|"
-    r"confirm|book( now)?|reserve|transfer|subscribe|unsubscribe|donate|apply now|sign and)\b", re.I)
+    r"confirm|book( now)?|reserve|transfer|subscribe|unsubscribe|donate|apply now|sign and|"
+    # GitHub and similar: these change a repository for real (tabs like "Commits" stay clickable)
+    r"commit|merge|squash and merge|rebase and merge|(create|open) (draft )?pull request|"
+    r"close (issue|pull request|with comment)|reopen|approve|comment|push|fork|archive)\b", re.I)
 
 # Enter in these boxes sends or posts (chats, comments, replies), so it needs web_click_final instead.
 MESSAGE_BOX = re.compile(r"\b(message|comment|reply|post|tweet|chat|caption|what's on your mind|write)", re.I)
