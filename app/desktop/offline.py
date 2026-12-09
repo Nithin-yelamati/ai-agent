@@ -54,6 +54,17 @@ async def _switch(m: re.Match) -> str:
     return _done(await apps.switch_to_app(m["name"]), f"Switched to {m['name']}.")
 
 
+_NUMBER_WORDS = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+                 "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "one hundred": 100,
+                 "full": 100, "max": 100, "maximum": 100}
+_LEVEL = r"(?P<n>\d{1,3}|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + ")"
+
+
+def _level(m: re.Match) -> int:
+    n = m["n"].lower()
+    return _NUMBER_WORDS[n] if n in _NUMBER_WORDS else int(n)
+
+
 async def _site_in_browser(m: re.Match) -> str:
     from app.tools import browser
 
@@ -62,7 +73,12 @@ async def _site_in_browser(m: re.Match) -> str:
 
 
 async def _volume(m: re.Match) -> str:
-    r = await system.set_volume(int(m["n"]))
+    r = await system.set_volume(_level(m))
+    return _done(r, f"Volume set to {r.get('volume')}.")
+
+
+async def _volume_full(m: re.Match) -> str:
+    r = await system.set_volume(100)
     return _done(r, f"Volume set to {r.get('volume')}.")
 
 
@@ -145,7 +161,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:(?:today|tomorrow) )?to (?P<text>.+)"), _remind_at),
     (_p(r"(?:add|take|make) (?:a )?note(?: that)?:? (?P<text>.+)|note:? (?P<text2>.+)"), _note),
     (_p(r"add (?P<text>.+?) to (?:my )?(?:to-?do|todo)(?: list)?"), _todo),
-    (_p(r"(?:set )?(?:the )?volume (?:to )?(?P<n>\d{1,3})(?: ?percent| ?%)?"), _volume),
+    (_p(r"(?:set )?(?:the )?volume (?:to )?" + _LEVEL + r"(?: ?percent| ?%)?"), _volume),
+    (_p(r"(?:put |turn |set )?(?:the )?volume (?:on |at |to )?(?P<n>full|max|maximum)|"
+        r"(?P<n2>full|max|maximum) volume"), _volume_full),
     (_p(r"(?:turn (?:the )?volume up|volume up|louder|increase (?:the )?volume)"), _louder),
     (_p(r"(?:turn (?:the )?volume down|volume down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"),
      _quieter),

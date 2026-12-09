@@ -461,6 +461,9 @@ def offline_tools(monkeypatch):
     ("open notepad in my laptop", "open_app", "Opening notepad."),
     ("set the volume to 40%", "set_volume", "Volume set to 40."),
     ("louder", "change_volume", "Turned it up."),
+    ("volume to fifty", "set_volume", "Volume set to 40."),
+    ("full volume", "set_volume", "Volume set to 40."),
+    ("put the volume on max", "set_volume", "Volume set to 40."),
     ("bluetooth off", "set_bluetooth", "Bluetooth is off."),
     ("Lock the laptop", "lock_screen", "Locking the laptop."),
     ("remind me in 10 minutes to check the oven", "set_reminder", "Okay, I'll remind you today at 21:10."),
@@ -639,3 +642,10 @@ def test_notify_script_places_the_call_and_stays_ascii():
     script = raw.decode()
     assert "api.twilio.com/2010-04-01/Accounts/$sid/Calls.json" in script
     assert "OWNER_PHONE_NUMBER" in script and "SecurityElement]::Escape([string]$l)" in script
+
+
+def test_offline_volume_levels_in_words(offline_tools):
+    for said, level in (("volume to fifty", 50), ("set the volume to one hundred", 100),
+                        ("volume 30 percent", 30), ("full volume", 100), ("volume at maximum", 100)):
+        run(offline.handle(said))
+        assert offline_tools[-1][1] == (level,), said
