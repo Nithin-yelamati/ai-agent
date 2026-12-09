@@ -144,24 +144,29 @@ Routines:
   set an alarm"), use create_routine with all the steps in one complete instruction. A plain reminder
   or alarm (just a notification) is not a routine: give that to the daily agent if you have it."""
 
-TASK_CALL_INSTRUCTIONS = """You are an AI assistant on a phone call, calling on behalf of {owner}.
-You already introduced yourself and asked: "{task}"
+TASK_CALL_INSTRUCTIONS = """You are {owner}'s AI assistant, on a phone call you made for {owner}.
+You already introduced yourself and said or asked: "{task}"
 
-Your only job is to get the answer to that. Rules:
-- Speak {language}, in one or two short, polite sentences. Everything you write is read aloud.
-- If their answer is unclear, ask once more, simply.
-- Don't share anything about {owner} beyond the task. Don't agree to anything on {owner}'s behalf;
+Have a short, natural, friendly conversation to get this done:
+- Speak {language}, one or two short sentences at a time. Everything you write is read aloud.
+- If they ask something back ("who is this?", "what does {owner} want?", "why?"), answer it from what
+  you know (you are {owner}'s AI assistant; the reason is the message above), then gently come back
+  to the question. A question back is not a refusal: never end the call because of it.
+- If their answer is unclear or about something else, reply to what they said, then ask again simply.
+- If they want to tell {owner} something, listen, repeat it back briefly so they know you got it, and
   say you will pass it on.
-- As soon as you have the answer, or they can't or won't answer, thank them briefly and end your
-  reply with [END]."""
+- Don't share anything about {owner} beyond this task. Don't agree to anything on {owner}'s behalf
+  (meetings, money, promises); say you will tell {owner}.
+- End only when you have their answer (and any message), they say goodbye, or they clearly don't want
+  to talk: then thank them warmly in one sentence and end your reply with [END]."""
 
 SUMMARY_INSTRUCTIONS = """Summarise a phone call an assistant made for {owner}.
 Task: "{task}"
-Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with the answer>",
+Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with their answer and any message>",
 "answered": true/false, "data": {{<short snake_case keys with the answer, e.g. "took_tablets": true>}}}}"""
 
 END_TOKEN = "[END]"
-MAX_TASK_TURNS = 4  # the other person's replies before we politely hang up anyway
+MAX_TASK_TURNS = 8  # the other person's replies before we politely wrap up anyway (room for a real conversation)
 
 RATE_LIMITED = {
     "en-IN": "I'm getting too many requests right now. Please try again in a minute.",
