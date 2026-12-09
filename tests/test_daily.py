@@ -502,7 +502,8 @@ def test_wifi_off_waits_for_the_reply(monkeypatch, windows):
     switched = []
 
     async def switch(kind, label, on):
-        switched.append(on)
+        held = [t for t in system._background if not t.done()]
+        switched.append((on, len(held)))  # the task doing this is held, so it can't be garbage-collected
         return {}
 
     monkeypatch.setattr(system, "_switch", switch)
@@ -515,7 +516,8 @@ def test_wifi_off_waits_for_the_reply(monkeypatch, windows):
         return out
 
     assert "turning off" in run(scenario())["Wi-Fi"]
-    assert switched == [False]
+    assert switched == [(False, 1)]
+    assert not system._background  # let go once it finished
 
 
 def test_read_screen_deletes_the_capture(monkeypatch, windows):

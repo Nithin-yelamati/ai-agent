@@ -8,9 +8,12 @@ no extra packages. Wi-Fi and Bluetooth use the same radio switches as Windows' q
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from app.agents.base import Tool, params
 from app.tools._shell import NOT_WINDOWS, WINRT_AWAIT, is_windows, powershell, run
+
+log = logging.getLogger(__name__)
 
 VK_VOLUME_MUTE = 0xAD
 VK_VOLUME_DOWN = 0xAE
@@ -155,6 +158,21 @@ if ($env:ARG_STATE) {
 } else { "$($r.State)" }
 """
 WIFI_OFF_DELAY = 8  # seconds: the reply needs the internet before Wi-Fi goes off
+_background: set[asyncio.Task] = set()  # asyncio only keeps weak references to tasks: hold them until done
+
+
+def _keep(coro) -> asyncio.Task:
+    """Run `coro` in the background without it being garbage-collected half way; log if it fails."""
+    task = asyncio.ensure_future(coro)
+    _background.add(task)
+
+    def done(t: asyncio.Task) -> None:
+        _background.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            log.warning("background switch failed: %s", t.exception())
+
+    task.add_done_callback(done)
+    return task
 
 
 async def _radio(kind: str, state: str = "") -> str:
@@ -182,8 +200,7 @@ async def set_wifi(on: bool) -> dict:
     if on or not is_windows():
         return await _switch("WiFi", "Wi-Fi", on)
     # Turning Wi-Fi off cuts the assistant off too, so do it after the reply has been spoken.
-    asyncio.get_running_loop().call_later(
-        WIFI_OFF_DELAY, lambda: asyncio.ensure_future(_switch("WiFi", "Wi-Fi", False)))
+    asyncio.get_running_loop().call_later(WIFI_OFF_DELAY, lambda: _keep(_switch("WiFi", "Wi-Fi", False)))
     return {"Wi-Fi": f"turning off in {WIFI_OFF_DELAY} seconds"}
 
 
