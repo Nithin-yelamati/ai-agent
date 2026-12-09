@@ -127,3 +127,7 @@ def test_rule_says_not_done_means_not_done():
 def test_rule_opens_my_repository_directly_on_github():
     assert "github.com/<username>/<repo>" in COORDINATOR_INSTRUCTIONS
     assert "never guess one" in COORDINATOR_INSTRUCTIONS
+
+
+def test_rule_takes_the_next_words_as_the_answer_to_a_question():
+    assert "their next words are the answer to it" in COORDINATOR_INSTRUCTIONS

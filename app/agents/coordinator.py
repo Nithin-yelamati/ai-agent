@@ -94,6 +94,8 @@ How to work:
   recall; if not, ask for it (never guess one) and save it with remember when {owner} says it.
   A spoken username is every word joined, lowercase, numbers as digits: "Hemanth రెడ్డి టూ ఫోర్ త్రీ"
   -> hemanthreddy243. Never web_search for {owner}'s own things.
+- Right after you ask {owner} a question, their next words are the answer to it (a name, a username,
+  which one), not a new request, even if they sound like one.
 - A task that needs working through a website (find and compare prices or trains, look something
   up inside a site, check an account, add to a cart, go through a site's steps) goes to the web
   agent with every detail {owner} gave. Tell {owner} what it found; it asks before paying or sending.
