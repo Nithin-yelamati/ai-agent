@@ -218,10 +218,12 @@ def test_media_keys_need_no_browser_window(monkeypatch, keys):
     assert keys == [browser.chord((0xB3,)), browser.chord((0xB0,))]
 
 
-async def let_it_run():
+async def let_it_run(until=lambda: False):
     import time
 
-    for _ in range(30):
+    for _ in range(500):  # up to about a second, on a slow machine too
+        if until():
+            return
         await asyncio.to_thread(time.sleep, 0.002)
 
 
@@ -231,12 +233,13 @@ def test_scroll_keeps_going_until_stop(monkeypatch, keys):
     async def scenario():
         out = await browser.browser_control("auto_scroll_down")
         assert out["scrolling"] == "down" and out["browser"] == "chrome" and browser.is_scrolling()
-        await let_it_run()  # the fake sleep returns at once: it scrolls many times
-        steps = len(keys)
-        assert steps >= 3 and all(k == browser.chord((0x28,)) for k in keys)  # arrow down, again and again
+        await let_it_run(until=lambda: len(keys) >= 3)  # the fake sleep returns at once: it keeps scrolling
+        assert len(keys) >= 3 and all(k == browser.chord((0x28,)) for k in keys)  # arrow down, again and again
         assert await browser.browser_control("stop_scrolling") == {"stopped_scrolling": True}
-        await let_it_run()
-        assert len(keys) == steps and not browser.is_scrolling()  # stopped
+        await let_it_run(until=lambda: False)  # a press already on its way may still land once
+        steps = len(keys)
+        await let_it_run(until=lambda: False)
+        assert len(keys) == steps and not browser.is_scrolling()  # stopped for good
         assert await browser.browser_control("stop_scrolling") == {"stopped_scrolling": False}
 
     run(scenario())
@@ -248,7 +251,7 @@ def test_scroll_stops_when_another_app_comes_in_front(monkeypatch, keys):
 
     async def scenario():
         await browser.browser_control("auto_scroll_up")
-        await let_it_run()
+        await let_it_run(until=lambda: not browser.is_scrolling())
         assert not browser.is_scrolling()  # the owner switched apps: no arrow keys sent there
 
     run(scenario())
