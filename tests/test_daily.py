@@ -245,6 +245,18 @@ def test_weather_and_news(monkeypatch):
     assert news["headlines"][0] == {"title": "India win the series", "source": "The Hindu"}
 
 
+def test_weather_tomorrow(monkeypatch):
+    fake_http(monkeypatch, {
+        briefing.GEOCODE_URL: {"results": [{"name": "Hyderabad", "latitude": 17.4, "longitude": 78.5}]},
+        briefing.FORECAST_URL: {
+            "current": {"temperature_2m": 26.4, "apparent_temperature": 25.1, "weather_code": 3},
+            "daily": {"temperature_2m_max": [27.2, 24.6], "temperature_2m_min": [16.1, 18.0],
+                      "precipitation_probability_max": [10, 80], "weather_code": [61, 95]}},
+    })
+    assert run(briefing.get_weather("Hyderabad", day="tomorrow")) == {
+        "place": "Hyderabad", "tomorrow": "thunderstorm, 18 to 25°C", "chance_of_rain": "80%"}
+
+
 def test_briefing_survives_a_failing_source(monkeypatch):
     async def broken(city=""):
         raise httpx.ConnectError("no internet")
