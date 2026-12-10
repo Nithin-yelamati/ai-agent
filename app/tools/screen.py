@@ -2,12 +2,17 @@
 
 read_screen uses Windows' built-in OCR (Windows.Media.Ocr, offline, no key), so the agent can
 answer "what's on my screen?" or "read this error" from the text.
+
+click_on_screen finds words on the screen with the same OCR and clicks them ("click Add a comment",
+"click the Name box"), in any app or browser. Buttons that send or post (Send, Post, Comment, Pay...)
+are only pressed by send_now, which asks the owner first.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +42,16 @@ $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult]
 $stream.Dispose()
 $result.Lines | ForEach-Object { $_.Text }
 """
+# The same OCR, word by word with where each word is: "line<TAB>x<TAB>y<TAB>width<TAB>height<TAB>text".
+OCR_WORDS = OCR.replace("$result.Lines | ForEach-Object { $_.Text }", r"""$i = 0
+foreach ($line in $result.Lines) {
+  foreach ($w in $line.Words) { $r = $w.BoundingRect
+    "$i`t$([int]$r.X)`t$([int]$r.Y)`t$([int]$r.Width)`t$([int]$r.Height)`t$($w.Text)" }
+  $i++ }""")
+# Clicking one of these sends, posts, pays or deletes something: only send_now does it, after a yes.
+SEND_BUTTONS = {"send", "post", "comment", "reply", "submit", "publish", "tweet", "share", "upload", "pay",
+                "pay now", "buy", "buy now", "place order", "order", "delete", "confirm", "send message"}
+_TOKEN = re.compile(r"[^\W_]+")
 
 
 def screenshot_folder() -> Path:
@@ -96,6 +111,161 @@ async def read_screen() -> dict:
     return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT}
 
 
+def tokens(text: str) -> list[str]:
+    """'Add a comment...' -> ['add', 'a', 'comment'] (any language's letters and digits)."""
+    return _TOKEN.findall((text or "").lower())
+
+
+def parse_words(stdout: str) -> list[dict]:
+    words = []
+    for row in stdout.splitlines():
+        parts = row.split("\t", 5)
+        if len(parts) != 6 or not parts[5].strip():
+            continue
+        try:
+            line, x, y, w, h = (int(v) for v in parts[:5])
+        except ValueError:
+            continue
+        words.append({"line": line, "x": x, "y": y, "w": w, "h": h, "text": parts[5].strip()})
+    return words
+
+
+def find_text(words: list[dict], target: str) -> list[dict]:
+    """Places where the words of `target` appear in a row on one line: their centre, the line's text,
+    and whether that line is exactly the target (a button or a box label on its own)."""
+    want = tokens(target)
+    if not want:
+        return []
+    lines: dict[int, list[dict]] = {}
+    for word in words:
+        lines.setdefault(word["line"], []).append(word)
+    found = []
+    for line in lines.values():
+        flat = [(tok, i) for i, word in enumerate(line) for tok in tokens(word["text"])]
+        toks = [tok for tok, _ in flat]
+        for start in range(len(toks) - len(want) + 1):
+            if toks[start:start + len(want)] != want:
+                continue
+            hit = line[flat[start][1]:flat[start + len(want) - 1][1] + 1]
+            left, top = min(w["x"] for w in hit), min(w["y"] for w in hit)
+            right, bottom = max(w["x"] + w["w"] for w in hit), max(w["y"] + w["h"] for w in hit)
+            found.append({"x": (left + right) // 2, "y": (top + bottom) // 2,
+                          "line": " ".join(w["text"] for w in line)[:80],
+                          "words_on_line": len(toks), "whole_line": toks == want})
+    return found
+
+
+def best_match(found: list[dict], number: int = 0) -> dict | str:
+    """The match to click, or why it's unclear. number counts from 1, top of the screen first.
+    Without a number: the only match, or the only one that is a line on its own (a button)."""
+    found = sorted(found, key=lambda m: (m["y"], m["x"]))
+    if number:
+        return found[number - 1] if 0 < number <= len(found) else f"I only see it {len(found)} times."
+    if len(found) == 1:
+        return found[0]
+    alone = [m for m in found if m["whole_line"]]
+    if len(alone) == 1:
+        return alone[0]
+    return "several"
+
+
+async def _words() -> list[dict] | dict:
+    fd, name = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    path = Path(name)
+    try:
+        try:
+            await asyncio.to_thread(_grab, path, False)
+        except ImportError:
+            return {"error": "Clicking on screen needs Pillow: pip install -r requirements-desktop.txt"}
+        except OSError:
+            return {"error": NO_SCREEN}
+        out = await powershell(OCR_WORDS, timeout=30, path=str(path))
+    finally:
+        path.unlink(missing_ok=True)
+    if out.returncode != 0:
+        return {"error": (out.stderr or "Reading the screen failed").strip()[:200]}
+    if out.stdout.strip() == "NO_OCR_LANGUAGE":
+        return {"error": NO_OCR_LANGUAGE}
+    return parse_words(out.stdout)
+
+
+def _click(x: int, y: int) -> None:
+    """Left-click at screen pixels (the screenshot's pixels, whatever the display scaling is)."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    before = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor aware v2
+    try:
+        if not user32.SetCursorPos(int(x), int(y)):
+            raise OSError("Windows didn't let me move the mouse")
+        user32.mouse_event(0x0002, 0, 0, 0, 0)  # left down
+        user32.mouse_event(0x0004, 0, 0, 0, 0)  # left up
+    finally:
+        if before:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
+def _window() -> str:
+    from app.tools.keyboard import _window as window
+
+    return window()
+
+
+async def _click_text(text: str, number: int, prefer_button: bool = False) -> dict:
+    words = await _words()
+    if isinstance(words, dict):
+        return words
+    found = find_text(words, text)
+    if not found:
+        return {"error": f"I can't see {text!r} on the screen.",
+                "hint": "It may be further down (browser_control scroll_down) or worded differently: "
+                        "read_screen shows what's there."}
+    match = best_match(found, number)
+    if match == "several" and prefer_button:  # a Post button: the shortest line, lowest on the screen
+        match = min(found, key=lambda m: (m["words_on_line"], -m["y"]))
+    if isinstance(match, str):
+        if match != "several":
+            return {"error": match}
+        lines = [m["line"] for m in sorted(found, key=lambda m: (m["y"], m["x"]))][:5]
+        return {"error": f"I see {text!r} {len(found)} times. Which one? (number, from the top)",
+                "places": lines}
+    try:
+        await asyncio.to_thread(_click, match["x"], match["y"])
+    except OSError as exc:
+        return {"error": str(exc)}
+    await asyncio.sleep(0.4)  # let the click land (a box opens, a page changes)
+    out = {"clicked": text, "on_line": match["line"]}
+    if title := _window():
+        out["window"] = title
+    return out
+
+
+async def click_on_screen(text: str, number: int = 0) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    if " ".join(tokens(text)) in SEND_BUTTONS:
+        return {"error": f"{text!r} sends or posts something: use send_now, which asks the owner first."}
+    return await _click_text(text, int(number or 0))
+
+
+async def send_now(button: str) -> dict:
+    """Send or post what was typed: press Enter, or click the named button (Post, Comment, Send...)."""
+    if not is_windows():
+        return NOT_WINDOWS
+    if " ".join(tokens(button)) in {"", "enter", "press enter", "return"}:
+        from app.tools.keyboard import VK_RETURN, _send, chord
+
+        await asyncio.to_thread(_send, chord((VK_RETURN,)))
+        out = {"pressed": "Enter"}
+        if title := _window():
+            out["window"] = title
+        return out
+    return await _click_text(button, 0, prefer_button=True)
+
+
 def get_tools() -> list[Tool]:
     return [
         Tool("read_screen",
@@ -105,4 +275,17 @@ def get_tools() -> list[Tool]:
         Tool("take_screenshot",
              "Take a screenshot of the whole screen and save it in Pictures/Screenshots.",
              params(), take_screenshot),
+        Tool("click_on_screen",
+             "Click words you can see on the screen, in any app or web page: a box ('Add a comment', "
+             "'Search', 'First name'), a link or a button. Not for buttons that send or post (use send_now). "
+             "If the words appear several times, it asks which one: pass number (1 = top of the screen).",
+             params(["text"], text={"type": "string", "description": "the words as shown on screen"},
+                    number={"type": "integer", "description": "which match, counted from the top"}),
+             click_on_screen, timeout=40),
+        Tool("send_now",
+             "Send or post what was just typed: click its button ('Comment', 'Post', 'Send', 'Reply') or press "
+             "'Enter'. The owner is asked first.",
+             params(["button"], button={"type": "string",
+                                         "description": "the button's words as on screen, or 'Enter'"}),
+             send_now, confirm="Press {button} now to send or post it?", timeout=40),
     ]

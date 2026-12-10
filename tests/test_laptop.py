@@ -386,6 +386,106 @@ def test_screen_tools_say_so_when_the_screen_cant_be_captured(profile, monkeypat
     assert run(screen.read_screen()) == {"error": screen.NO_SCREEN}
 
 
+# A YouTube page as OCR sees it: line, x, y, width, height, word
+YOUTUBE_WORDS = "\n".join([
+    "0\t100\t50\t80\t20\t", "0\t100\t50\t80\t20\tComments",
+    "1\t100\t100\t40\t20\tAdd", "1\t145\t100\t10\t20\ta", "1\t160\t100\t90\t20\tcomment...",
+    "2\t600\t140\t60\t20\tCancel", "2\t700\t140\t80\t20\tComment",
+    "3\t100\t200\t60\t20\tGreat", "3\t165\t200\t60\t20\tsong!",
+    "garbage line", "4\tx\t1\t1\t1\tbad",
+])
+
+
+def test_parse_words_skips_bad_rows():
+    words = screen.parse_words(YOUTUBE_WORDS)
+    assert [w["text"] for w in words][:3] == ["Comments", "Add", "a"]  # the empty word is skipped
+    assert words[1] == {"line": 1, "x": 100, "y": 100, "w": 40, "h": 20, "text": "Add"}
+    assert len(words) == 8
+
+
+def test_find_text_on_one_line_any_case_and_punctuation():
+    words = screen.parse_words(YOUTUBE_WORDS)
+    [box] = screen.find_text(words, "add a COMMENT")
+    assert (box["x"], box["y"]) == ((100 + 250) // 2, 110) and box["whole_line"]
+    assert screen.find_text(words, "a comment great") == []  # not across lines
+    assert screen.find_text(words, "") == []
+    both = screen.find_text(words, "comment")  # in "Add a comment..." and the button
+    assert len(both) == 2
+    assert screen.best_match(both) == "several"
+    assert screen.best_match(both, 2)["line"] == "Cancel Comment"
+    assert "only see it 2" in screen.best_match(both, 3)
+    tel = [{"line": 0, "x": 0, "y": 0, "w": 10, "h": 10, "text": "పేరు"}]
+    assert screen.find_text(tel, "పేరు")
+
+
+def test_best_match_prefers_a_line_of_its_own():
+    found = [{"x": 1, "y": 1, "line": "Search the docs", "words_on_line": 3, "whole_line": False},
+             {"x": 1, "y": 9, "line": "Search", "words_on_line": 1, "whole_line": True}]
+    assert screen.best_match(found)["y"] == 9
+
+
+async def _async(value):
+    return value
+
+
+@pytest.fixture
+def ocr_screen(monkeypatch):
+    clicks = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_words", lambda: _async(screen.parse_words(YOUTUBE_WORDS)))
+    monkeypatch.setattr(screen, "_click", lambda x, y: clicks.append((x, y)))
+    monkeypatch.setattr(screen, "_window", lambda: "Song - YouTube")
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(screen.asyncio, "sleep", lambda s: real_sleep(0))
+    return clicks
+
+
+def test_click_on_screen(ocr_screen):
+    out = run(screen.click_on_screen("Add a comment"))
+    assert out == {"clicked": "Add a comment", "on_line": "Add a comment...", "window": "Song - YouTube"}
+    assert ocr_screen == [(175, 110)]
+    assert "can't see" in run(screen.click_on_screen("Subscribe"))["error"]
+    assert run(screen.click_on_screen("great song"))["clicked"] == "great song"
+    unclear = run(screen.click_on_screen("a"))  # only in "Add a comment..." once
+    assert unclear["clicked"] == "a"
+
+
+def test_click_on_screen_asks_which_when_unclear(monkeypatch, ocr_screen):
+    twice = YOUTUBE_WORDS + "\n5\t100\t300\t60\t20\tGreat\n5\t165\t300\t60\t20\tsong!\n5\t230\t300\t60\t20\tyes"
+    monkeypatch.setattr(screen, "_words", lambda: _async(screen.parse_words(twice)))
+    out = run(screen.click_on_screen("great song"))  # one line is exactly it: that one
+    assert out["on_line"] == "Great song!" and ocr_screen == [(162, 210)]
+    twice += "\n6\t100\t400\t60\t20\tGreat\n6\t165\t400\t60\t20\tsong"
+    monkeypatch.setattr(screen, "_words", lambda: _async(screen.parse_words(twice)))
+    out = run(screen.click_on_screen("great song"))
+    assert "3 times" in out["error"] and len(out["places"]) == 3
+    assert run(screen.click_on_screen("great song", number=2))["on_line"] == "Great song! yes"
+
+
+def test_click_on_screen_never_presses_send_buttons(ocr_screen):
+    for button in ("Comment", "send", "Post", "Pay now", "place order"):
+        assert "send_now" in run(screen.click_on_screen(button))["error"]
+    assert ocr_screen == []
+
+
+def test_send_now_clicks_the_button_not_the_comment_box(ocr_screen):
+    assert run(screen.send_now("Comment"))["on_line"] == "Cancel Comment"
+    assert ocr_screen == [(740, 150)]
+
+
+def test_send_now_enter(monkeypatch, ocr_screen):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    assert run(screen.send_now("Enter")) == {"pressed": "Enter", "window": "Song - YouTube"}
+    assert sent == [keyboard.chord((keyboard.VK_RETURN,))] and ocr_screen == []
+
+
+def test_send_now_asks_first():
+    tools = {t.name: t for t in laptop_tools()}
+    assert "{button}" in tools["send_now"].confirm
+    assert not tools["click_on_screen"].confirm
+
+
 def test_key_events_unicode_and_safe_new_lines():
     events = keyboard.key_events("a\nత😀")
     unicode = keyboard.KEYEVENTF_UNICODE
@@ -453,7 +553,7 @@ def test_laptop_tools_follow_the_contract():
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
-                     "set_wifi", "submit_form"}
+                     "set_wifi", "submit_form", "send_now"}
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
