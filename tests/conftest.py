@@ -24,6 +24,9 @@ def no_real_open_apps(monkeypatch):
     from app.tools import notes
 
     monkeypatch.setattr(notes, "_last_todo", {"id": None})
+    from app.tools import reminders
+
+    monkeypatch.setattr(reminders, "_last_set", {"id": None})
 
 
 @pytest.fixture(autouse=True)

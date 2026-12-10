@@ -173,6 +173,22 @@ def test_cancel_reminder_by_words(monkeypatch, windows):
     assert run(reminders.cancel_reminder("Amma")) == {"cancelled": "call Amma", "kind": "reminder"}
     assert run(reminders.cancel_reminder("pay"))["matches"] == ["pay the rent", "pay the phone bill"]
     assert set(reminders.STORE.load()["items"]) == {"b", "c"}
+    assert "No reminder" in run(reminders.cancel_reminder("am"))["error"]  # whole words: not "Amma"
+
+
+def test_cancel_the_second_one_it_and_the_alarm(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    monkeypatch.setattr(reminders, "powershell", Recorder(*[done("ok")] * 7))  # 3 set, 3 cancelled
+    assert "Which reminder" in run(reminders.cancel_reminder("it"))["error"]  # nothing set yet: ask
+    run(reminders.set_reminder("pay the rent", time="9 am", day="tomorrow"))
+    run(reminders.set_alarm(time="6:30", repeat="weekdays"))
+    run(reminders.set_reminder("call Amma", time="5 pm", day="tomorrow"))
+    # read out soonest first: alarm 06:30, rent 09:00, Amma 17:00
+    assert run(reminders.cancel_reminder("it"))["cancelled"] == "call Amma"  # the one just set
+    assert run(reminders.cancel_reminder("the second one"))["cancelled"] == "pay the rent"
+    assert "Which reminder" in run(reminders.cancel_reminder("the third one"))["error"]  # one is left
+    assert run(reminders.cancel_reminder("the alarm")) == {"cancelled": "Alarm", "kind": "alarm"}
+    assert reminders.STORE.load()["items"] == {}
 
 
 # ---- notes and to-dos ----------------------------------------------------------------
