@@ -14,7 +14,7 @@ def run(coro):
 @pytest.fixture
 def opened(monkeypatch):
     log = {"default": [], "named": []}
-    monkeypatch.setattr(browser, "_open", log["default"].append)
+    monkeypatch.setattr(browser, "_open", lambda url: log["default"].append(url) or True)
     monkeypatch.setattr(browser.os, "startfile",
                         lambda target, arguments="": log["named"].append((target, arguments)), raising=False)
     return log
@@ -293,3 +293,18 @@ def test_choices_first_then_play_the_one_picked(monkeypatch, opened):
     assert run(browser.play_youtube(result=2)) == {"playing": "ntr janhvi kapoor song", "result": 2}
     assert opened["default"][-1].endswith("bbbbbbbbbbb")  # "the second one" = Daavudi, as read out
     assert "What should I look for" in run(browser.youtube_choices(" "))["error"]
+
+
+def test_says_so_when_no_browser_could_start(monkeypatch):
+    monkeypatch.setattr(browser, "_open", lambda url: False)  # webbrowser found nothing to start
+    for out in (run(browser.open_website("github.com")), run(browser.web_search("weather"))):
+        assert out == {"error": "I couldn't start a web browser on this laptop."}
+    assert browser._last_browser["name"] is None
+
+
+def test_default_browser_errors_are_a_no_not_a_crash(monkeypatch):
+    def broken(url, new=0):
+        raise browser.webbrowser.Error("could not locate runnable browser")
+
+    monkeypatch.setattr(browser.webbrowser, "open", broken)
+    assert browser._open("https://github.com") is False

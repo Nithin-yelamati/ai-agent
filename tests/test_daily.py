@@ -556,7 +556,7 @@ def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
 
 def test_browser(monkeypatch):
     opened = []
-    monkeypatch.setattr(browser, "_open", opened.append)
+    monkeypatch.setattr(browser, "_open", lambda url: opened.append(url) or True)
     assert browser.site_url("github.com") == "https://github.com"
     assert browser.site_url("javascript:alert(1)") is None and browser.site_url("cheap flights") is None
     assert "isn't a web address" in run(browser.open_website("file:///C:/secret"))["error"]
@@ -1044,3 +1044,16 @@ def test_write_an_email_in_the_browser_then_send_it_after_yes(monkeypatch):
                                                                "subject": "Running late"}
     assert keys == [keyboard.chord((0x11, 0x0D))]  # Ctrl+Enter, once
     assert "no email written" in run(google.send_written_email("ravi@example.com"))["error"]  # never twice
+
+
+def test_write_email_says_so_when_no_browser_could_start(monkeypatch):
+    from app.tools import browser as web
+
+    async def go(url, browser=None, new_tab=False):
+        return web.NOT_OPENED
+
+    monkeypatch.setattr(web, "_go", go)
+    monkeypatch.setattr(google, "_draft", {})
+    out = run(google.write_email("ravi@example.com", "Hi", "Running late"))
+    assert "couldn't start a web browser" in out["error"]
+    assert google._draft == {}  # nothing was written, so nothing can be sent

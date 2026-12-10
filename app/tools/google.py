@@ -265,6 +265,8 @@ async def open_email(email_id: str = "", browser: str = "") -> dict:
         return {"error": "I don't know which email you mean; list the emails first."}
     _recent["last"] = picked
     used = await web._go(gmail_link(picked[1]), browser or None)  # the owner's browser, same tab if in front
+    if used == web.NOT_OPENED:
+        return {"error": "I couldn't start a web browser to show that email."}
     return {"opened_email": picked[0], "browser": used}
 
 
@@ -337,6 +339,8 @@ async def write_email(to: str, subject: str, text: str, browser: str = "") -> di
         return {"error": f"I need a full email address for {to or 'the recipient'}, like name@gmail.com."}
     subject = subject.strip() or "(no subject)"
     used = await web._go(compose_link(to, subject, text), browser or None)
+    if used == web.NOT_OPENED:
+        return {"error": "I couldn't start a web browser to write the email in."}
     _draft.clear()
     _draft.update(to=to.lower(), subject=subject)
     return {"written_to": to, "subject": subject, "browser": used,

@@ -72,8 +72,15 @@ def browser_key(name: str | None) -> str | None:
     return BROWSERS.get(n)
 
 
-def _open(url: str) -> None:
-    webbrowser.open(url, new=2)
+NOT_OPENED = "none"  # no browser could be started at all
+
+
+def _open(url: str) -> bool:
+    """The default browser; False if none could be started."""
+    try:
+        return bool(webbrowser.open(url, new=2))
+    except webbrowser.Error:
+        return False
 
 
 def launch_arguments(url: str, profile_folder: str | None) -> str:
@@ -97,8 +104,7 @@ def _open_in(url: str, browser: str | None = None, profile_folder: str | None = 
                 return key
         except Exception:
             log.warning("couldn't open %s in %s; using the default browser", url, key, exc_info=True)
-    _open(url)
-    return "default"
+    return "default" if _open(url) else NOT_OPENED
 
 
 def _address_bar_keys(url: str) -> list[tuple[int, int, int]]:
@@ -137,11 +143,13 @@ async def _go(url: str, browser: str | None = None, new_tab: bool = False) -> st
 
 
 def _remember_browser(used: str) -> None:
-    if used != "default":
+    if used not in ("default", NOT_OPENED):
         _last_browser["name"] = used
 
 
 def _result(out: dict, browser: str | None, used: str) -> dict:
+    if used == NOT_OPENED:  # never say "opened" when nothing opened
+        return {"error": "I couldn't start a web browser on this laptop."}
     _remember_browser(used)
     if browser and used == "default":
         out["note"] = f"{browser} isn't installed or wasn't found, so it opened in the default browser."
@@ -245,7 +253,7 @@ async def open_browser_profile(profile: str, browser: str = "chrome", site: str 
         return {"error": f"{site!r} isn't a web address."}
     chosen = hits[0]
     used = await asyncio.to_thread(_open_in, url, key, chosen["folder"])
-    if used == "default":
+    if used in ("default", NOT_OPENED):
         return {"error": f"{key.title()} isn't installed or wasn't found."}
     profiles.remember(key, chosen["folder"])  # next time this browser opens, it's this profile
     _last_browser["name"] = key
