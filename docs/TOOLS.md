@@ -123,6 +123,29 @@ Limits: dropdowns built from custom widgets (not a real `<select>`) and file upl
 and CAPTCHAs are for you to solve. For a multi-page form, say "next" and it submits the page (after a yes)
 and reads the next one.
 
+## Doing things on screen: comment, write, copy, ask an AI
+
+> "Comment 'awesome song' on this video." "Write in Notepad: buy milk." "Ask ChatGPT for a leave letter and
+> put it in Notepad." "Fill this form" (already open in your own browser).
+
+- **`click_on_screen`** (`app/tools/screen.py`) clicks words it can see, in any app or page: a box ("Add a
+  comment", "First name"), a link or a button. It reads the screen with Windows OCR, finds the words on one
+  line, and clicks their middle. Display scaling (125%, 150%) is handled. If the words show up several
+  times it asks which one (a line that is exactly those words, like a button, wins).
+- **`send_now`** is the only way to press **Send / Post / Comment / Reply / Pay** or **Enter**, and the owner
+  is asked first ("Press Comment now to send or post it?"). `click_on_screen` refuses those buttons.
+- **`read_clipboard`** / **`copy_to_clipboard`** (`app/tools/keyboard.py`) read and set copied text;
+  `press_shortcut` also has `next_field` / `previous_field` (Tab / Shift+Tab) to move between form boxes.
+- **`ask_ai_website`** (`app/tools/ai_sites.py`) types the question into ChatGPT, Gemini, Claude, Copilot,
+  Perplexity, DeepSeek or Grok in the assistant's own browser window, waits until the answer stops growing,
+  and returns it, so the assistant can say it, copy it or type it into another app. If a site wants a
+  login, log in once in that window.
+- The Laptop agent chains these (up to 10 steps), and when you ask it to write, comment or post without
+  saying the words, it asks "What should I write?" instead of making them up.
+
+Limits: it only sees the main screen, and only text (an icon with no words can't be clicked). Words in a
+small or unusual font may not be read; then say a nearby label, or scroll and try again.
+
 ## Desktop app extras
 
 ```bash

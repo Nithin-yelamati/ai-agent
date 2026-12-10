@@ -579,6 +579,31 @@ def test_laptop_agent_closes_only_after_yes(monkeypatch, windows):
     assert second.summary == "Closed Chrome." and second.data["close_app"] == {"closed": "Chrome"}
 
 
+def test_laptop_agent_comments_on_a_video_after_yes(monkeypatch, windows, ocr_screen):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(keyboard.asyncio, "sleep", lambda s: real_sleep(0))
+    llm = ScriptedLLM(call(("click_on_screen", {"text": "Add a comment"})),
+                      call(("type_text", {"text": "awesome song"})),
+                      call(("send_now", {"button": "Comment"})),
+                      say("Posted your comment."))
+    agent = LaptopAgent(llm)
+    first = run(agent.run(Task("comment awesome song on this video")))
+    assert first.needs_confirmation and "Press Comment now" in first.summary
+    assert ocr_screen == [(175, 110)] and len(sent) == 1  # clicked the box and typed, not posted yet
+    second = run(agent.confirm(first.needs_confirmation.id, approved=True))
+    assert second.summary == "Posted your comment." and ocr_screen[-1] == (740, 150)
+
+
+def test_laptop_agent_asks_what_to_write_and_has_room_for_steps():
+    agent = LaptopAgent(ScriptedLLM([]))
+    assert "What should I" in agent.instructions and "never make the words up" in agent.instructions
+    for tool in ("click_on_screen", "send_now", "read_clipboard", "copy_to_clipboard", "ask_ai_website"):
+        assert tool in agent.instructions and tool in agent.tools
+    assert agent.max_steps >= 8 and "ChatGPT" in agent.description
+
+
 def test_coordinator_can_delegate_to_laptop():
     registry = AgentRegistry()
     registry.register(LaptopAgent(ScriptedLLM()))

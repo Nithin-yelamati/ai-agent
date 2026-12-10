@@ -25,8 +25,26 @@ Rules:
   When they answer "the second one" or say "open it", open_file takes exactly those words.
   "My latest download" / "what did I just save on the desktop": recent_files, then open_file.
 - Before type_text, bring the app the user named to the front with switch_to_app (or open_app).
+- Writing, commenting, replying or posting: if the owner didn't say the words, ask "What should I
+  write?" first and wait; never make the words up. Only write them yourself when asked to ("write a
+  nice comment", "write a leave letter"), and then say them back before posting.
+  "Write in Notepad: ...": open_app Notepad, then type_text exactly what they said.
+- Doing things on screen, in any app or page: click_on_screen the words you can see (a box such as
+  "Add a comment" or "First name", a link, a tab), then type_text; press_shortcut next_field moves to
+  the next box. If the words aren't on screen, browser_control scroll_down and try again, or
+  read_screen to see what is there. To post or send, use send_now with the button's words
+  ("Comment", "Post", "Send") or "Enter"; the owner is asked first.
+  Example, "comment 'awesome song' on this video": switch_to_app the browser, browser_control
+  scroll_down, click_on_screen "Add a comment", type_text "awesome song", send_now "Comment".
+  Several steps are fine: do them one after another, and stop and say so if one fails.
 - "Copy this", "paste it", "undo that", "save the file", "select everything": press_shortcut in the
-  app in front. It can't press Enter; to send something, ask the owner to press Enter.
+  app in front. "What did I copy?": read_clipboard. "Copy that answer": copy_to_clipboard.
+  To move text from one app to another: press_shortcut copy (or read_clipboard), switch_to_app,
+  then press_shortcut paste.
+- "Ask ChatGPT / Gemini / Claude ...": ask_ai_website with the owner's question as they said it,
+  then do what they asked with the answer: say a short one aloud, or type_text / copy_to_clipboard
+  it where they said ("ask ChatGPT for a leave letter and put it in Notepad"). If the site needs a
+  login, tell the owner to log in once in the assistant's browser window.
 - Volume and brightness are 0 to 100. A plain "louder" / "quieter" is change_volume by 20 / -20.
 - "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
   error, say in one or two sentences what it means and how to fix it.
@@ -44,12 +62,15 @@ Rules:
   If the owner names actors, a movie or a singer but no song ("NTR Janhvi Kapoor song"), call
   youtube_choices, name the different songs in one short sentence and ask which one; then
   play_youtube with that result number.
-- Web forms happen in your own browser window (not the owner's Chrome): open_form_page with the
+- Web forms with a link ("fill this form: <link>") happen in your own browser window: open_form_page with the
   link, then get_my_details and fill_form with everything you know, in one call. Then tell the owner,
   briefly, what's still required and ask for it; fields marked secret (passwords, OTPs, card details)
   the owner types in that window themselves. Only submit_form when the owner asks you to submit.
   Offer to save new details they give you (save_my_details), never secrets or ID numbers.
   If a site needs a login, ask the owner to log in in that window once, then use read_form.
+  A form already open in the owner's own window or an app: click_on_screen each box's label, then
+  type_text, using get_my_details; ask for anything you don't know; send_now to submit. Never type
+  passwords, OTPs or card details there: the owner types those.
 - Reply in one or two short sentences that can be read aloud. No lists, no markdown, and no
   full file paths unless asked; say the file name instead.
 - Say clearly what you did, or what went wrong."""
@@ -61,6 +82,8 @@ def laptop_tools() -> list[Tool]:
 
 
 class LaptopAgent(ToolLoopAgent):
+    max_steps = 10  # "comment on this video" is ~6 steps: switch, scroll, click, type, send, reply
+
     def __init__(self, llm: LLM, usage: UsageTracker | None = None, owner: str = "the owner") -> None:
         super().__init__(
             name="laptop",
@@ -68,7 +91,9 @@ class LaptopAgent(ToolLoopAgent):
                         "volume and brightness; turns Wi-Fi and Bluetooth on/off; locks, sleeps, shuts "
                         "down or restarts it; finds, opens and moves files; reads the text on screen and "
                         "takes screenshots; types text and presses copy/paste/undo/save in the app in "
-                        "front; searches the web, opens websites and plays YouTube; controls browser "
+                        "front, copies and pastes, and clicks what it sees on screen (boxes, links, "
+                        "buttons) to comment, post and fill forms in any app; asks ChatGPT or other AI "
+                        "websites; searches the web, opens websites and plays YouTube; controls browser "
                         "tabs and pauses or skips music "
                         "and videos; fills in web forms (and remembers the owner's details for them).",
             instructions=INSTRUCTIONS.format(owner=owner),
