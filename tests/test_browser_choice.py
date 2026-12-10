@@ -118,6 +118,9 @@ def test_play_another_one_moves_on_instead_of_replaying(monkeypatch, opened):
     assert [u[-11:] for u in opened["default"][-2:]] == ["bbbbbbbbbbb", "ccccccccccc"]
     run(browser.play_youtube(result=1))  # "play the first one again"
     assert opened["default"][-1].endswith("aaaaaaaaaaa")
+    run(browser.play_youtube())  # the second
+    assert run(browser.play_youtube(again=True)) == {"playing": "lofi", "result": 2}  # "play that again"
+    assert opened["default"][-1].endswith("bbbbbbbbbbb")
 
 
 @pytest.fixture
