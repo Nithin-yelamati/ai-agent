@@ -419,6 +419,30 @@ def test_press_shortcut(monkeypatch, windows):
         assert "can_press" in run(keyboard.press_shortcut(unsafe))
     assert len(sent) == 1
     assert "enter" not in keyboard.SHORTCUTS
+    assert run(keyboard.press_shortcut("next field")) == {"pressed": "next_field"}
+    assert run(keyboard.press_shortcut("previous_field")) == {"pressed": "previous_field"}
+    assert sent[-1] == keyboard.chord((keyboard.VK_SHIFT, keyboard.VK_TAB))
+
+
+def test_read_clipboard(monkeypatch, windows):
+    ps = Recorder(done("Hello\r\nworld\r\n"), done("\r\n"), done("", 1))
+    monkeypatch.setattr(keyboard, "powershell", ps)
+    assert run(keyboard.read_clipboard()) == {"text": "Hello\r\nworld", "truncated": False}
+    assert run(keyboard.read_clipboard())["text"] == ""
+    assert "error" in run(keyboard.read_clipboard())
+
+
+def test_copy_to_clipboard_passes_text_safely(monkeypatch, windows):
+    ps = Recorder(done(), done("", 1))
+    monkeypatch.setattr(keyboard, "powershell", ps)
+    text = "నమస్తే'; Remove-Item C:\\ -Recurse"
+    assert run(keyboard.copy_to_clipboard(text))["copied_characters"] == len(text)
+    script = ps.calls[0][0][0]
+    assert text not in script and ps.calls[0][1] == {"text": text}  # an argument, never part of the script
+    assert "error" in run(keyboard.copy_to_clipboard("hi"))
+    assert "error" in run(keyboard.copy_to_clipboard(""))
+    assert "too long" in run(keyboard.copy_to_clipboard("x" * 30000))["error"]
+    assert len(ps.calls) == 2
 
 
 # ---- the agent ------------------------------------------------------------------
