@@ -360,6 +360,16 @@ def test_screenshot_saved_in_pictures(profile, tmp_path, monkeypatch):
     assert saved[0].name.startswith("assistant-") and saved[0].suffix == ".png"
 
 
+def test_screen_tools_say_so_when_the_screen_cant_be_captured(profile, monkeypatch):
+    def locked(path, all_screens=True):
+        raise OSError("screen grab failed")  # what Pillow says on the lock screen
+
+    monkeypatch.setattr(screen, "_grab", locked)
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    assert run(screen.take_screenshot()) == {"error": screen.NO_SCREEN}
+    assert run(screen.read_screen()) == {"error": screen.NO_SCREEN}
+
+
 def test_key_events_unicode_and_safe_new_lines():
     events = keyboard.key_events("a\nత😀")
     unicode = keyboard.KEYEVENTF_UNICODE

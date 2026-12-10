@@ -19,6 +19,7 @@ MAX_TEXT = 4000
 NO_OCR_LANGUAGE = ("Windows has no text-recognition (OCR) language installed. Add one in Settings > "
                    "Time & language > Language & region > English > Language options > Optical "
                    "character recognition.")
+NO_SCREEN = "I couldn't capture the screen. Is the laptop locked, or on the sign-in screen?"
 
 OCR = WINRT_AWAIT + r"""
 [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
@@ -55,6 +56,8 @@ async def take_screenshot() -> dict:
         await asyncio.to_thread(_grab, path)
     except ImportError:
         return {"error": "Screenshots need Pillow: pip install -r requirements-desktop.txt"}
+    except OSError:  # Pillow's "screen grab failed": locked, sign-in screen, or a secure desktop
+        return {"error": NO_SCREEN}
     return {"saved": path.name, "folder": str(path.parent), "path": str(path)}
 
 
@@ -79,6 +82,8 @@ async def read_screen() -> dict:
             await asyncio.to_thread(_grab, path, False)  # main screen: where the user is looking
         except ImportError:
             return {"error": "Reading the screen needs Pillow: pip install -r requirements-desktop.txt"}
+        except OSError:
+            return {"error": NO_SCREEN}
         try:
             lines = await ocr(path)
         except RuntimeError as exc:
