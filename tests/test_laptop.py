@@ -127,7 +127,7 @@ def test_close_app_finds_an_unknown_app_by_its_description(monkeypatch, windows)
 
 
 def test_close_it_means_the_app_just_opened(monkeypatch, windows):
-    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\\Windows\\notepad.exe")
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\Windows\notepad.exe")
     monkeypatch.setattr(apps, "_launch", lambda target: None)
     assert run(apps.close_app("it")) == apps.WHICH_APP  # nothing opened yet: ask, don't guess
     run(apps.open_app("Notepad"))
@@ -139,7 +139,7 @@ def test_close_it_means_the_app_just_opened(monkeypatch, windows):
 
 
 def test_switch_to_it_goes_back_to_the_app_just_opened(monkeypatch, windows):
-    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\\spotify.exe")
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\spotify.exe")
     monkeypatch.setattr(apps, "_launch", lambda target: None)
     run(apps.open_app("Spotify"))
     ps = Recorder(done("Spotify Premium\n"))
