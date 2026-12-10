@@ -9,7 +9,7 @@ asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import ai_sites, apps, browser, files, forms, keyboard, screen, system
+from app.tools import ai_sites, apps, browser, downloads, files, forms, keyboard, screen, system
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
 Windows laptop: apps and windows, volume, brightness, Wi-Fi and Bluetooth, lock/sleep/shut down,
@@ -87,7 +87,8 @@ Rules:
 
 def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
-            + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools())
+            + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
+            + downloads.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):
