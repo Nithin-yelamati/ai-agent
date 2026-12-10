@@ -149,9 +149,29 @@ def _launch_with(target: str, arguments: str) -> None:
 # ---- tools --------------------------------------------------------------------
 
 
-async def open_app(name: str) -> dict:
+# Apps people open more of on purpose ("open notepad" = a new page): these always start a new window.
+NEW_WINDOW_APPS = {"explorer.exe", "notepad.exe", "cmd.exe", "powershell.exe", "windowsterminal.exe",
+                   "mspaint.exe", "calculatorapp.exe"}
+
+
+async def _already_open(name: str) -> str | None:
+    """If this (known) app already has a window, bring it to the front and return its title."""
+    known = KNOWN_APPS.get(normalize(name))
+    if known is None or known.process.lower() in NEW_WINDOW_APPS or not await _running(known.process):
+        return None
+    out = await switch_to_app(name)
+    return out.get("switched_to")
+
+
+async def open_app(name: str, new_window: bool = False) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if not new_window and (title := await _already_open(name)):  # "open Chrome" when it's open: that one
+        from app.tools import browser
+
+        if key := browser.browser_key(normalize(name)):
+            browser._last_browser["name"] = key
+        return {"opened": name, "already_open": True, "window": title}
     target = await asyncio.to_thread(find_app, name)
     if target is None:
         from app.tools import browser
@@ -245,8 +265,10 @@ async def switch_to_app(name: str) -> dict:
 def get_tools() -> list[Tool]:
     return [
         Tool("open_app",
-             "Open (start) an application by name, e.g. 'VS Code', 'Chrome', 'Notepad', 'Spotify', 'Settings'.",
-             params(["name"], name={"type": "string", "description": "app name as the user said it"}),
+             "Open (start) an application by name, e.g. 'VS Code', 'Chrome', 'Notepad', 'Spotify', 'Settings'. "
+             "If it's already open, its window comes to the front instead of a second copy.",
+             params(["name"], name={"type": "string", "description": "app name as the user said it"},
+                    new_window={"type": "boolean", "description": "only if the owner asks for a new window"}),
              open_app),
         Tool("close_app",
              "Close a running application by name, e.g. 'Chrome'. The app may ask to save unsaved work.",

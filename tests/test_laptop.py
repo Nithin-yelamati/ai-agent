@@ -397,3 +397,30 @@ def test_json_store_keeps_a_damaged_file(tmp_path, monkeypatch):
     assert len(broken) == 1 and "wifi password" in broken[0].read_text(encoding="utf-8")
     store.save({"notes": [{"text": "new"}]})
     assert store.load() == {"notes": [{"text": "new"}]} and broken[0].exists()
+
+
+ALREADY_OPEN = apps._already_open  # the real one (tests/conftest.py replaces it during every other test)
+
+
+def test_open_an_app_that_is_already_open_brings_it_to_front(monkeypatch, windows):
+    launched, switched = [], []
+
+    async def running(image):
+        return image in {"Code.exe", "explorer.exe"}
+
+    async def switch_to_app(name):
+        switched.append(name)
+        return {"switched_to": "main.py - ai-agent - Visual Studio Code"}
+
+    monkeypatch.setattr(apps, "_already_open", ALREADY_OPEN)
+    monkeypatch.setattr(apps, "_running", running)
+    monkeypatch.setattr(apps, "switch_to_app", switch_to_app)
+    monkeypatch.setattr(apps, "find_app", lambda name: f"{name}.lnk")
+    monkeypatch.setattr(apps, "_launch", launched.append)
+    out = run(apps.open_app("VS Code"))
+    assert out == {"opened": "VS Code", "already_open": True, "window": "main.py - ai-agent - Visual Studio Code"}
+    assert launched == [] and switched == ["VS Code"]
+    run(apps.open_app("VS Code", new_window=True))  # "open a new VS Code window"
+    run(apps.open_app("File Explorer"))  # always a new window, even though explorer.exe runs
+    run(apps.open_app("Spotify"))  # not running: started as usual
+    assert launched == ["VS Code.lnk", "File Explorer.lnk", "Spotify.lnk"] and switched == ["VS Code"]

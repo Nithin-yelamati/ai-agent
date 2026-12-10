@@ -11,6 +11,18 @@ def own_data_folder(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def no_real_open_apps(monkeypatch):
+    """open_app brings an already-open app to the front: tests never look at (or switch) real windows.
+    A test can patch apps._already_open back to test it."""
+    from app.tools import apps
+
+    async def nothing_open(name):
+        return None
+
+    monkeypatch.setattr(apps, "_already_open", nothing_open)
+
+
+@pytest.fixture(autouse=True)
 def no_real_browser_in_front(monkeypatch):
     """Browser tools type into the tab in front when a browser is the window in front. Tests see no
     browser in front (a test can patch _foreground_browser itself) and start with nothing remembered."""
