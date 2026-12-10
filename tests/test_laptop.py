@@ -737,6 +737,15 @@ def test_laptop_agent_asks_what_to_write_and_has_room_for_steps():
     assert agent.max_steps >= 8 and "ChatGPT" in agent.description
 
 
+def test_laptop_agent_knows_files_downloads_and_pdfs():
+    agent = LaptopAgent(ScriptedLLM([]))
+    for tool in ("list_folder", "copy_file", "rename_file", "new_folder", "delete_file", "cut_or_copy_file",
+                 "paste_file", "download_file", "download_from_page", "download_status", "copy_ai_answer",
+                 "save_document"):
+        assert tool in agent.instructions and tool in agent.tools, tool
+    assert "downloads files and saves text as PDFs" in agent.description
+
+
 def test_coordinator_can_delegate_to_laptop():
     registry = AgentRegistry()
     registry.register(LaptopAgent(ScriptedLLM()))

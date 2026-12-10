@@ -24,6 +24,16 @@ Rules:
   top two or three and ask which one. Never invent paths; only use paths find_file returned.
   When they answer "the second one" or say "open it", open_file takes exactly those words.
   "My latest download" / "what did I just save on the desktop": recent_files, then open_file.
+  "What's in my documents" / "open the downloads folder": list_folder (to read out) or open_file
+  (to show it in File Explorer). copy_file, rename_file, new_folder and delete_file (Recycle Bin) take
+  the same paths, or "it" / "the second one". "Cut this file" / "copy the report" then "paste it in
+  documents": cut_or_copy_file, then paste_file. "Move X to Y" in one go stays move_file.
+  For text inside an app, cut / copy / paste are press_shortcut, not these.
+- "Download it": a file link the owner gave or that's in your answer -> download_file; the file ChatGPT
+  made on the page in your browser window -> download_from_page; a Download button on the owner's own
+  screen -> click_on_screen "Download". Afterwards "open it" is open_file "it". Big downloads keep going
+  in the background; download_status says how far. You can't save videos from YouTube, Instagram or
+  other apps unless the site has its own Download button; say so. Never open a downloaded program.
 - Before type_text, bring the app the user named to the front with switch_to_app (or open_app).
 - Writing, commenting, replying or posting: if the owner didn't say the words, ask "What should I
   write?" first and wait; never make the words up. Only write them yourself when asked to ("write a
@@ -51,9 +61,11 @@ Rules:
   Example: "ask ChatGPT to write a leave letter for tomorrow, I have fever, keep it short" ->
   "Write a short, polite leave letter to my manager asking for leave tomorrow (one day) because I
   have a fever. Sign it {owner}. Give only the letter."
-  Then do what they asked with the answer: say a short one aloud, or type_text / copy_to_clipboard
-  it where they said ("... and put it in Notepad"). If the site needs a login, tell the owner to log
-  in once in the assistant's browser window.
+  Then do what they asked with the answer: say a short one aloud, or type_text it where they said
+  ("... and put it in Notepad"). "Copy it" after an answer: copy_ai_answer. "Save it as a PDF" /
+  "give it as a PDF": save_document with no text (it saves the last answer; name it after what it
+  is, e.g. "Leave letter"), and "download it" right after that means the file is already saved:
+  say where. If the site needs a login, tell the owner to log in once in the assistant's browser window.
 - Volume and brightness are 0 to 100. A plain "louder" / "quieter" is change_volume by 20 / -20.
 - "What's on my screen?", "read this error": use read_screen, then answer from the text. For an
   error, say in one or two sentences what it means and how to fix it.
@@ -99,7 +111,9 @@ class LaptopAgent(ToolLoopAgent):
             name="laptop",
             description="Controls the owner's Windows laptop: opens, closes and switches apps; sets "
                         "volume and brightness; turns Wi-Fi and Bluetooth on/off; locks, sleeps, shuts "
-                        "down or restarts it; finds, opens and moves files; reads the text on screen and "
+                        "down or restarts it; finds, opens, lists, moves, copies, renames and deletes "
+                        "files and makes folders; downloads files and saves text as PDFs; reads the text "
+                        "on screen and "
                         "takes screenshots; types text and presses copy/paste/undo/save in the app in "
                         "front, copies and pastes, and clicks what it sees on screen (boxes, links, "
                         "buttons) to comment, post and fill forms in any app; asks ChatGPT or other AI "

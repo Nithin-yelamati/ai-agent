@@ -149,6 +149,26 @@ and reads the next one.
 Limits: it only sees the main screen, and only text (an icon with no words can't be clicked). Words in a
 small or unusual font may not be read; then say a nearby label, or scroll and try again.
 
+## Files, downloads and PDFs
+
+> "What's in my downloads?" "Rename it to budget 2025." "Cut this file... paste it in documents."
+> "Download it." "Ask ChatGPT for a leave letter, then save it as a PDF." "Copy it."
+
+- **Files** (`app/tools/files.py`): `list_folder`, `copy_file`, `rename_file` (keeps the extension; asks
+  first), `new_folder`, `delete_file` (to the Recycle Bin, so it can be restored; asks first, and never a
+  whole Documents/Downloads folder), and `cut_or_copy_file` then `paste_file` (a cut file moves once, a
+  copied one can be pasted again). Nothing ever overwrites a file: a second copy is "name (2).ext".
+- **Downloads** (`app/tools/downloads.py`): `download_file` saves any file link (PDF, ZIP, APK, installer,
+  video file...) into Downloads. Small files finish before the reply; big ones keep going in the background
+  and a Windows notification says when they're done (`download_status` for progress). Links to web pages
+  are refused instead of saving HTML; videos inside YouTube, Instagram and other apps can't be saved this way
+  (use the app's own Download button where there is one: `click_on_screen`). Downloaded programs are never
+  run. `download_from_page` clicks the download link on the page in the assistant's browser window, e.g. a
+  file ChatGPT made.
+- **AI answers** (`app/tools/ai_sites.py`, `app/tools/documents.py`): `copy_ai_answer` copies the last
+  answer; `save_document` saves it (or any text) as a PDF or .txt in Documents, named from its first line.
+  PDFs are printed by Chrome in the background, so Telugu and Hindi come out right.
+
 ## Desktop app extras
 
 ```bash
