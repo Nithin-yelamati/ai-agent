@@ -52,7 +52,10 @@ async def _open(m: re.Match) -> str:
 
 
 async def _switch(m: re.Match) -> str:
-    return _done(await apps.switch_to_app(m["name"]), f"Switched to {m['name']}.")
+    out = await apps.switch_to_app(m["name"])
+    if out == apps.WHICH_APP:  # spoken straight to the owner offline, so ask them
+        return "Which app? Say its name."
+    return _done(out, f"Switched to {apps._last_app['name'] or m['name']}.")  # "switch to it": say which
 
 
 _NUMBER_WORDS = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,

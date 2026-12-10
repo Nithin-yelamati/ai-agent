@@ -692,6 +692,25 @@ def test_offline_commands(offline_tools, said, tool, reply):
     assert offline_tools[-1][0] == tool
 
 
+def test_offline_switch_to_it_says_which_app(monkeypatch, windows):
+    from app.tools import _shell
+
+    monkeypatch.setattr(offline.apps, "is_windows", lambda: True)
+    monkeypatch.setattr(offline.apps, "find_app", lambda n: r"C:\Spotify.exe")
+    monkeypatch.setattr(offline.apps, "_launch", lambda target: None)
+    monkeypatch.setattr(offline.apps, "powershell", lambda script, **kw: _ps_answer("Spotify Premium\n"))
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "")
+    assert run(offline.handle("switch to it")) == "Which app? Say its name."
+    assert run(offline.handle("open Spotify")) == "Opening Spotify."
+    assert run(offline.handle("switch to it")) == "Switched to Spotify."
+
+
+async def _ps_answer(stdout):
+    import subprocess
+
+    return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+
 def test_offline_notes_todos_and_unknown(offline_tools):
     assert run(offline.handle("add a note: parking is on level 2")) == "Noted."
     assert run(offline.handle("add buy milk to my to-do list")) == "Added buy milk to your to-do list."
