@@ -38,6 +38,7 @@ class Recorder:
 def windows(monkeypatch):
     for module in (apps, system, keyboard):
         monkeypatch.setattr(module, "is_windows", lambda: True)
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "")  # not the real window running the tests
 
 
 # ---- apps ---------------------------------------------------------------------
@@ -387,6 +388,8 @@ def test_type_text(monkeypatch, windows):
     monkeypatch.setattr(keyboard, "_send", sent.append)
     assert run(keyboard.type_text("hi")) == {"typed_characters": 2}
     assert len(sent[0]) == 4
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "Untitled - Notepad")
+    assert run(keyboard.type_text("hi")) == {"typed_characters": 2, "window": "Untitled - Notepad"}
     assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
 
 
