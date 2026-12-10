@@ -8,7 +8,7 @@ conversation: the earlier replies ("Opening Edge.") are plain text in the histor
 import asyncio
 
 from app.agents.base import Tool, params
-from app.agents.coordinator import claims_action
+from app.agents.coordinator import COORDINATOR_INSTRUCTIONS, claims_action
 from app.contracts import Turn
 from tests.test_coordinator import ScriptedLLM, brain, local, say
 from tests.test_routines import use
@@ -82,3 +82,8 @@ def test_what_counts_as_claiming_an_action():
     for answer in ["Paris, sir.", "What would you like me to open, sir?", "I can manage apps and play music.",
                    "మైక్రోఫోన్‌తో సెర్చ్ చేయడం కుదరదు, సర్.", "నేను మీ వ్యక్తిగత సహాయకుడిని, సర్.", ""]:
         assert not claims_action(answer), answer
+
+
+def test_rule_says_do_it_again_when_asked_again():
+    assert "do it again with the tool" in COORDINATOR_INSTRUCTIONS
+    assert "already open" in COORDINATOR_INSTRUCTIONS
