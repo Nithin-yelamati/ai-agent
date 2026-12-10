@@ -400,6 +400,19 @@ def test_pick_email_the_way_people_say_it(monkeypatch):
     assert google._pick("18c2fA9b") == ("18c2fA9b", "18c2fA9b")  # an id is kept as it was
 
 
+def test_pick_email_by_sender_or_subject_words(monkeypatch):
+    listed = [("a1", "t1"), ("b2", "t2"), ("c3", "t3")]
+    about = {"a1": "Amazon.in <ship@amazon.in> Your order has shipped",
+             "b2": "Ravi Kumar <ravi@x.com> Lunch tomorrow?", "c3": "Amazon Pay Your bill is due"}
+    monkeypatch.setattr(google, "_recent", {"listed": listed, "last": None, "about": about})
+    assert google._pick("the mail from Ravi") == ("b2", "t2")
+    assert google._pick("the lunch one") == ("b2", "t2")
+    assert google._pick("amazon order") == ("a1", "t1")
+    assert google._pick("the Amazon one") is None  # two Amazon emails: ask, don't guess
+    assert google._pick("the netflix one") is None  # not a Gmail id either: no API call with words
+    assert google._pick("18c2fA9b44d0e1f2") == ("18c2fA9b44d0e1f2", "18c2fA9b44d0e1f2")
+
+
 def test_expired_google_login_asks_to_sign_in_again(monkeypatch, tmp_path):
     from google.auth.exceptions import RefreshError
 

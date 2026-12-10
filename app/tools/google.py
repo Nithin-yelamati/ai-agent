@@ -44,7 +44,7 @@ _services: dict[str, object] = {}  # built once per run; tests put fakes here
 _http_lock = threading.Lock()
 # What the owner last heard about, so "open the second one" / "open that mail" work in the next turn
 # (the coordinator's history keeps only the spoken text, not ids).
-_recent: dict[str, object] = {"listed": [], "last": None}  # listed: [(id, thread_id)], last: (id, thread_id)
+_recent: dict = {"listed": [], "last": None, "about": {}}  # listed: [(id, thread_id)], last: (id, thread_id)
 
 
 def token_path() -> Path:
@@ -289,6 +289,7 @@ async def list_emails(unread_only: bool = True, limit: int = 5, query: str = "")
     _recent["listed"] = [(m["id"], m.get("threadId", m["id"])) for m in found.get("messages", [])]
     msgs = [await _run(gmail.users().messages().get(userId="me", id=i, format="metadata",
                                                     metadataHeaders=["From", "Subject"])) for i in ids]
+    _recent["about"] = {m["id"]: f"{_headers(m).get('from', '')} {_headers(m).get('subject', '')}" for m in msgs}
     return {"emails": [
         {"number": n, "id": m["id"], "from": _sender(_headers(m).get("from", "")),
          "subject": _headers(m).get("subject", "(no subject)"), "snippet": m.get("snippet", "")[:150]}
@@ -308,7 +309,22 @@ def _pick(which: str) -> tuple[str, str] | None:
     for item in listed:
         if item[0] == said:
             return item
-    return (said, said)  # an id from earlier
+    if GMAIL_ID.fullmatch(said):
+        return (said, said)  # an id from earlier
+    hits = [item for item in listed if _about(item[0], said)]  # "the Amazon one", "the mail from Ravi"
+    return hits[0] if len(hits) == 1 else None
+
+
+GMAIL_ID = re.compile(r"[0-9a-fA-F]{8,24}")
+EMAIL_FILLER = {"the", "a", "an", "one", "email", "mail", "message", "from", "about", "my", "that", "open",
+                "read", "show"}
+
+
+def _about(email_id: str, said: str) -> bool:
+    """Every word said (besides filler) starts a word of that email's sender or subject."""
+    words = re.findall(r"\w+", _recent.get("about", {}).get(email_id, "").lower())
+    asked = [w for w in re.findall(r"\w+", said.lower()) if w not in EMAIL_FILLER]
+    return bool(asked) and all(any(w.startswith(a) for w in words) for a in asked)
 
 
 async def read_email(email_id: str = "") -> dict:
@@ -444,8 +460,9 @@ async def send_written_email(to: str) -> dict:
     return {"sent_email_to": sent["to"], "subject": sent["subject"]}
 
 
-EMAIL_WHICH = {"type": "string", "description": "id or number from list_emails ('2', 'second'); empty = the "
-                                      "email just read or listed first"}
+EMAIL_WHICH = {"type": "string", "description": "id or number from list_emails ('2', 'second'), or words from "
+                                      "its sender or subject ('the Amazon one'); empty = the email just read "
+                                      "or listed first"}
 
 
 def get_tools() -> list[Tool]:
