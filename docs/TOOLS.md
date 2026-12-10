@@ -17,6 +17,16 @@ lose work asks first (`confirm=`).
 pip install -r requirements-desktop.txt   # Pillow (screen), Google client libraries, Playwright (forms)
 ```
 
+Check like CI before pushing. CI installs only `requirements-dev.txt`, so a test that quietly needs
+Pillow or the Google libraries passes on your laptop and fails on the PR. A second venv with just
+those packages (`.venv-ci/`, git-ignored) catches that:
+
+```bash
+python -m venv .venv-ci                                   # Python 3.12, like CI
+.venv-ci/Scripts/python -m pip install -r requirements-dev.txt
+.venv-ci/Scripts/ruff check . && .venv-ci/Scripts/python -m pytest -q
+```
+
 `.env`:
 
 | Setting | What it does |
