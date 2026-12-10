@@ -73,7 +73,8 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   depend on the model remembering an id. `close_app` / `switch_to_app` with "it" = the app opened last;
   `open_file` takes "the second one" from the last `find_file`; `complete_todo` / `remove_todo` and
   `cancel_reminder` take "the second one" in the order the list was read out, and "it" = the one just
-  added or set. When it isn't clear (nothing opened yet, "the fifth one" of three) they return an error
+  added or set. Calendar events work the same way: `cancel_event` (asks first) and `move_event` ("move
+  it to 5 pm" keeps the event's day and length; all-day events can't be moved to a time). When it isn't clear (nothing opened yet, "the fifth one" of three) they return an error
   that tells the agent to ask, instead of guessing. Words match whole words: "am" doesn't match "Amma".
 - **Failures say so**: no browser could start, a file with no app to open it, a file in use when moving
   it, a screenshot on the lock screen, Windows refusing to lock: each comes back as a plain error the
