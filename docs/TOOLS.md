@@ -43,6 +43,7 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   they run `app/tools/notify.ps1`, which shows a notification. Reminders are also spoken; alarms ring until
   you dismiss them. They work after a restart and when the assistant isn't running. The text lives in
   `reminders.json`, and the task only gets an id, so nothing the user says ever becomes part of a command.
+  Repeats: every day, every weekday (Mon–Fri), every weekend (Sat and Sun), or every week.
   If you move the repo folder, set the reminders again.
 - **Wi-Fi / Bluetooth** use Windows' radio switches (the same as Quick Settings), so they don't need admin
   rights. Turning Wi-Fi *off* waits 8 s, so the assistant can still say that it did it.
@@ -63,6 +64,15 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
 - **Web agent**: `web_type` with `press_enter` refuses chat, comment and post boxes, because Enter would
   send them; the Send / Post button goes through `web_click_final`, which asks first.
 - **Telegram**: texts longer than one Telegram message are sent in up to 5 parts, cut at line breaks.
+- **Follow-ups** ("it", "the second one"): the tools remember what was just used, so a follow-up doesn't
+  depend on the model remembering an id. `close_app` / `switch_to_app` with "it" = the app opened last;
+  `open_file` takes "the second one" from the last `find_file`; `complete_todo` / `remove_todo` and
+  `cancel_reminder` take "the second one" in the order the list was read out, and "it" = the one just
+  added or set. When it isn't clear (nothing opened yet, "the fifth one" of three) they return an error
+  that tells the agent to ask, instead of guessing. Words match whole words: "am" doesn't match "Amma".
+- **Failures say so**: no browser could start, a file with no app to open it, a file in use when moving
+  it, a screenshot on the lock screen, Windows refusing to lock: each comes back as a plain error the
+  assistant can read out, never as "done".
 
 ## Filling in web forms
 
