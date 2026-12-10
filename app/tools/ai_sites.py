@@ -42,6 +42,7 @@ MAX_QUESTION = 4000
 MAX_ANSWER = 4000
 WAIT_SECONDS = 100  # long answers take a while (tools may run 120 s in all)
 POLL_SECONDS = 1.5
+_last: dict = {"site": None, "answer": ""}  # the last answer: "copy it", "save it as a PDF"
 STEADY_POLLS = 3  # the answer stopped changing for this many polls: it's done
 
 # Runs in the page: marks the biggest visible place to type (textarea or rich text box).
@@ -163,9 +164,24 @@ async def ask_ai_website(question: str, site: str = "chatgpt") -> dict:
             except Exception as exc:  # the site timed out or changed under us
                 log_text = str(exc).splitlines()[0][:150] if str(exc) else type(exc).__name__
                 return {"error": f"{key} didn't work just now: {log_text}"}
+            if out.get("answer"):
+                _last.update(site=key, answer=out["answer"])
             return {"site": key, "asked": question, **out}
 
     return await forms._guard(go())
+
+
+async def copy_ai_answer() -> dict:
+    """'Copy it' after an AI answered: the whole answer goes on the clipboard."""
+    from app.tools.keyboard import copy_to_clipboard
+
+    if not _last["answer"]:
+        return {"error": "There's no AI answer to copy yet: ask one first."}
+    out = await copy_to_clipboard(_last["answer"])
+    if "error" in out:
+        return out
+    return {"copied": f"{_last['site']}'s answer", "characters": len(_last["answer"]),
+            "note": "Paste it anywhere (press_shortcut paste)."}
 
 
 def get_tools() -> list[Tool]:
@@ -179,4 +195,8 @@ def get_tools() -> list[Tool]:
                                             "details, length, tone and format), not their raw words"},
                     site={"type": "string", "enum": list(AI_SITES)}),
              ask_ai_website, timeout=120),
+        Tool("copy_ai_answer",
+             "Copy the last answer from ChatGPT / Gemini / another AI site to the clipboard ('copy it', "
+             "'copy the letter'), so the owner can paste it anywhere.",
+             params(), copy_ai_answer),
     ]
