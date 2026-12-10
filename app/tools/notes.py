@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 
 from app.agents.base import Tool, params
+from app.tools import _pick
 from app.tools._shell import JsonStore, new_id
 
 STORE = JsonStore("notes.json", {"notes": [], "todos": []})
@@ -31,6 +32,23 @@ def _has_words(text: str, query: str) -> bool:
 def _same(a: str, b: str) -> bool:
     """The same to-do said again: case, spaces and punctuation don't matter ("Buy milk." = "buy  milk")."""
     return re.findall(r"\w+", a.lower()) == re.findall(r"\w+", b.lower())
+
+
+_last_todo: dict[str, str | None] = {"id": None}  # the one just added: "mark it done"
+
+
+def _which_todos(item: str, open_todos: list[dict], todos: list[dict]) -> list[dict]:
+    """The to-dos `item` means: an id, "the second one" (as list_todos read them out), "it" (the one just
+    added), or words from it."""
+    if hit := [t for t in todos if t["id"] == item]:
+        return hit
+    if (n := _pick.which_number(item, len(open_todos))) is not None:
+        return [open_todos[n - 1]]
+    if _pick.position(item) is not None:  # "the fifth one" with three on the list
+        return []
+    if _pick.is_this_one(item):
+        return [t for t in open_todos if t["id"] == _last_todo["id"]]
+    return [t for t in open_todos if _has_words(t["text"], item)]
 
 
 async def add_note(text: str) -> dict:
@@ -70,6 +88,7 @@ async def add_todo(text: str) -> dict:
     todo = {"id": new_id(), "text": text.strip(), "done": False, "date": _today()}
     data["todos"].append(todo)
     STORE.save(data)
+    _last_todo["id"] = todo["id"]
     return {"added_todo": todo["text"], "id": todo["id"],
             "open_todos": sum(not t["done"] for t in data["todos"])}
 
@@ -83,7 +102,7 @@ async def complete_todo(item: str) -> dict:
     """`item` is an id, or words from the to-do ("milk" ticks off "buy milk")."""
     data = STORE.load()
     open_todos = [t for t in data["todos"] if not t["done"]]
-    hits = [t for t in open_todos if t["id"] == item] or [t for t in open_todos if _has_words(t["text"], item)]
+    hits = [t for t in _which_todos(item, open_todos, open_todos) if not t["done"]]
     if not hits:
         return {"error": f"No open to-do matches {item!r}."}
     if len(hits) > 1:
@@ -97,7 +116,7 @@ async def remove_todo(item: str) -> dict:
     """Take a to-do off the list without doing it: by id or words, like complete_todo."""
     data = STORE.load()
     todos = data["todos"]
-    hits = [t for t in todos if t["id"] == item] or [t for t in todos if not t["done"] and _has_words(t["text"], item)]
+    hits = _which_todos(item, [t for t in todos if not t["done"]], todos)
     if not hits:
         return {"error": f"No to-do matches {item!r}."}
     if len(hits) > 1:
@@ -129,10 +148,12 @@ def get_tools() -> list[Tool]:
         Tool("list_todos", "Read the to-do list (open items; include_done for finished ones too).",
              params([], include_done={"type": "boolean"}), list_todos),
         Tool("complete_todo",
-             "Tick off a to-do as done, by its id or by words from it, e.g. 'milk' for 'buy milk'.",
+             "Tick off a to-do as done, by its id or by words from it, e.g. 'milk' for 'buy milk'. "
+             "After list_todos, 'the second one' / 'the last one' works too; 'it' = the one just added.",
              params(["item"], item={"type": "string"}), complete_todo),
         Tool("remove_todo",
-             "Take an item off the to-do list without doing it, by its id or words from it.",
+             "Take an item off the to-do list without doing it, by its id, words from it, or 'the second "
+             "one' as list_todos read them out.",
              params(["item"], item={"type": "string"}), remove_todo,
              confirm="Remove {item} from your to-do list?"),
         Tool("clear_done_todos", "Delete the finished (ticked-off) items from the to-do list.",

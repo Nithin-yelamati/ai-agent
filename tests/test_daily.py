@@ -211,6 +211,17 @@ def test_todo_words_match_whole_words_and_skip_filler():
     assert run(notes.find_notes("my parking note"))["total"] == 1
 
 
+def test_todos_by_position_as_read_out_and_it():
+    assert "No open to-do" in run(notes.complete_todo("it"))["error"]  # nothing added yet: no guessing
+    for text in ("buy milk", "pay rent", "call the bank", "fix the item list"):
+        run(notes.add_todo(text))
+    assert run(notes.complete_todo("it"))["completed"] == "fix the item list"  # the one just added
+    assert run(notes.complete_todo("the second one"))["completed"] == "pay rent"
+    assert run(notes.remove_todo("the last one"))["removed"] == "call the bank"
+    assert "No open to-do" in run(notes.complete_todo("the fifth one"))["error"]  # only one is left
+    assert run(notes.complete_todo("1st"))["completed"] == "buy milk"
+
+
 def test_remove_todo_and_clear_done():
     run(notes.add_todo("buy milk"))
     run(notes.add_todo("pay phone bill"))
