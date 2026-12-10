@@ -1,4 +1,5 @@
-"""File tools (Jai Surya): find, open and move the owner's files.
+"""File tools (Jai Surya): find, open, list, move, copy, rename, delete (to the Recycle Bin) and
+cut/copy-then-paste the owner's files, and make folders.
 
 Searches stay inside the user's own folders (Desktop, Documents, Downloads, ...), skip
 hidden and build folders, and stop after a time budget so a voice reply never hangs.
@@ -19,12 +20,20 @@ from pathlib import Path
 
 from app.agents.base import Tool, params
 from app.tools import _pick
-from app.tools._shell import KNOWN_FOLDERS, home, known_folder
+from app.tools._shell import KNOWN_FOLDERS, home, known_folder, powershell
 
 log = logging.getLogger(__name__)
 
 MAX_RESULTS = 10
 _recent: dict = {"found": [], "last": None}  # the last find_file list, and the file opened last
+_clipboard: dict = {"path": None, "cut": False}  # "cut this file" / "copy it", then "paste it in documents"
+LIST_LIMIT = 30
+BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Windows' own Recycle Bin delete, so "delete it" can always be undone from the Recycle Bin.
+RECYCLE = ("Add-Type -AssemblyName Microsoft.VisualBasic; $fs = [Microsoft.VisualBasic.FileIO.FileSystem];"
+           "if (Test-Path -LiteralPath $env:ARG_PATH -PathType Container) {"
+           "$fs::DeleteDirectory($env:ARG_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin') } else {"
+           "$fs::DeleteFile($env:ARG_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin') }")
 SEARCH_SECONDS = 8.0
 SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "AppData", "$RECYCLE.BIN"}
 # Opening these would run a program: apps go through open_app instead.
@@ -220,6 +229,167 @@ async def move_file(path: str, to_folder: str) -> dict:
     return {"moved": source.name, "to": str(dest_dir)}
 
 
+def _existing(path: str) -> Path | dict:
+    """The file the owner means ('it', 'the second one', a path), or an error to say."""
+    target = _target(path)
+    if target.exists():
+        return target
+    if _recent["found"] and (_pick.is_this_one(path) or _pick.position(path) is not None):
+        return {"error": "Which one? Ask the owner.",
+                "found": [f"{n}. {p.name}" for n, p in enumerate(_recent["found"], 1)]}
+    return {"error": f"There's no file at {path}. Use find_file first."}
+
+
+def _folder(name: str) -> Path | None:
+    folder = known_folder(name) or Path(name).expanduser()
+    return folder if folder.is_dir() else None
+
+
+def free_name(folder: Path, name: str) -> Path:
+    """folder/name, or 'name (2).ext', 'name (3).ext'... if that's taken: never overwrite."""
+    dest = folder / name
+    stem, suffix = Path(name).stem, Path(name).suffix
+    n = 2
+    while dest.exists():
+        dest = folder / f"{stem} ({n}){suffix}"
+        n += 1
+    return dest
+
+
+def _couldnt(verb: str, path: Path, exc: OSError) -> dict:
+    if isinstance(exc, PermissionError):
+        return {"error": f"I couldn't {verb} {path.name}: it's open in an app, or Windows won't allow it. "
+                         "Close it and try again."}
+    log.warning("couldn't %s %s", verb, path, exc_info=True)
+    return {"error": f"I couldn't {verb} {path.name}: {exc.strerror or exc}"}
+
+
+async def list_folder(folder: str = "downloads", count: int = LIST_LIMIT) -> dict:
+    """What's in a folder ("what's in my documents"), folders first, then the newest files."""
+    root = _folder(folder or "downloads") or _target(folder)
+    if not root.is_dir():
+        return {"error": f"I couldn't find a folder called {folder!r}."}
+
+    def entries() -> list[Path]:
+        items = [p for p in root.iterdir() if not p.name.startswith((".", "~$"))]
+        folders = sorted((p for p in items if p.is_dir()), key=lambda p: p.name.lower())
+        files = sorted((p for p in items if p.is_file()), key=_modified, reverse=True)
+        return folders + files
+
+    try:
+        items = await asyncio.to_thread(entries)
+    except OSError as exc:
+        return _couldnt("open", root, exc)
+    shown = items[:max(1, min(int(count or LIST_LIMIT), LIST_LIMIT))]
+    _recent["found"] = shown  # "open the third one" next
+    return {"folder": str(root), "total": len(items), "items": _listing(shown)}
+
+
+async def copy_file(path: str, to_folder: str) -> dict:
+    source = _existing(path)
+    if isinstance(source, dict):
+        return source
+    dest_dir = _folder(to_folder)
+    if dest_dir is None:
+        return {"error": f"There's no folder called {to_folder}."}
+    dest = free_name(dest_dir, source.name)
+    try:
+        if source.is_dir():
+            await asyncio.to_thread(shutil.copytree, source, dest)
+        else:
+            await asyncio.to_thread(shutil.copy2, source, dest)
+    except OSError as exc:
+        return _couldnt("copy", source, exc)
+    _recent["last"] = dest
+    return {"copied": source.name, "to": str(dest_dir), "saved_as": dest.name}
+
+
+async def rename_file(path: str, new_name: str) -> dict:
+    source = _existing(path)
+    if isinstance(source, dict):
+        return source
+    name = (new_name or "").strip().rstrip(". ")
+    if not name or BAD_NAME.search(name) or name in {".", ".."}:
+        return {"error": f"{new_name!r} can't be a file name (no / \\ : * ? \" < > |)."}
+    if source.is_file() and not Path(name).suffix:
+        name += source.suffix  # "rename it to budget 2025" keeps .xlsx
+    dest = source.with_name(name)
+    if dest.exists() and dest != source:
+        return {"error": f"There's already a {name} in {source.parent.name}; I didn't overwrite it."}
+    try:
+        await asyncio.to_thread(source.rename, dest)
+    except OSError as exc:
+        return _couldnt("rename", source, exc)
+    _recent["last"] = dest
+    _recent["found"] = [dest if p == source else p for p in _recent["found"]]
+    return {"renamed": source.name, "to": dest.name}
+
+
+async def new_folder(name: str, in_folder: str = "desktop") -> dict:
+    name = (name or "").strip().rstrip(". ")
+    if not name or BAD_NAME.search(name):
+        return {"error": f"{name!r} can't be a folder name."}
+    parent = _folder(in_folder or "desktop")
+    if parent is None:
+        return {"error": f"There's no folder called {in_folder}."}
+    dest = parent / name
+    if dest.exists():
+        return {"error": f"{parent.name} already has a {name}."}
+    try:
+        await asyncio.to_thread(dest.mkdir)
+    except OSError as exc:
+        return _couldnt("make", dest, exc)
+    _recent["last"] = dest
+    return {"made_folder": name, "in": str(parent)}
+
+
+async def delete_file(path: str) -> dict:
+    source = Path(path).expanduser()  # a real path: the owner was asked about exactly this one
+    if not source.exists():
+        return {"error": f"There's no file at {path}."}
+    if source in {known_folder(n) for n in KNOWN_FOLDERS} or source == home():
+        return {"error": f"I won't delete your whole {source.name} folder."}
+    out = await powershell(RECYCLE, timeout=60, path=str(source))
+    if out.returncode != 0 or source.exists():
+        return {"error": f"I couldn't delete {source.name}: it may be open in an app."}
+    if _recent["last"] == source:
+        _recent["last"] = None
+    return {"deleted": source.name, "note": "It's in the Recycle Bin if you need it back."}
+
+
+async def cut_or_copy_file(path: str, cut: bool = False) -> dict:
+    """'Cut this file' / 'copy the report': remembered for paste_file."""
+    source = _existing(path)
+    if isinstance(source, dict):
+        return source
+    _clipboard.update(path=source, cut=bool(cut))
+    return {"cut" if cut else "copied": source.name, "note": "Say where to paste it."}
+
+
+async def paste_file(to_folder: str) -> dict:
+    source, cut = _clipboard["path"], _clipboard["cut"]
+    if source is None:
+        return {"error": "Nothing to paste: say which file to cut or copy first."}
+    if not Path(source).exists():
+        _clipboard["path"] = None
+        return {"error": f"{Path(source).name} isn't there any more."}
+    if not cut:
+        return await copy_file(str(source), to_folder)
+    dest_dir = _folder(to_folder)
+    if dest_dir is None:
+        return {"error": f"There's no folder called {to_folder}."}
+    if dest_dir == Path(source).parent:
+        return {"error": f"{Path(source).name} is already in {dest_dir.name}."}
+    dest = free_name(dest_dir, Path(source).name)
+    try:
+        await asyncio.to_thread(shutil.move, str(source), str(dest))
+    except OSError as exc:
+        return _couldnt("move", Path(source), exc)
+    _clipboard["path"] = None  # a cut file is pasted once, like in Explorer
+    _recent["last"] = dest
+    return {"moved": dest.name, "to": str(dest_dir)}
+
+
 def get_tools() -> list[Tool]:
     folder_hint = "optional: 'downloads', 'documents', 'desktop', 'pictures', 'music', 'videos', or a path"
     return [
@@ -245,4 +415,38 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              move_file, confirm="Move {path} to {to_folder}?"),
+        Tool("list_folder",
+             "List what's in a folder (sub-folders first, then the newest files): 'what's in my documents', "
+             "'show my downloads'. Then open_file, copy_file... take 'the third one'.",
+             params([], folder={"type": "string", "description": folder_hint},
+                    count={"type": "integer", "description": f"how many, at most {LIST_LIMIT}"}),
+             list_folder),
+        Tool("copy_file",
+             "Copy a file or folder into another folder (a copy stays where it was). Never overwrites: a "
+             "second copy gets ' (2)'. path can be a full path, 'it' or 'the second one'.",
+             params(["path", "to_folder"], path={"type": "string"},
+                    to_folder={"type": "string", "description": folder_hint}),
+             copy_file, timeout=120),
+        Tool("rename_file",
+             "Rename a file or folder. Without an extension in new_name the old one is kept "
+             "('rename it to budget 2025' keeps .xlsx).",
+             params(["path", "new_name"], path={"type": "string"}, new_name={"type": "string"}),
+             rename_file, confirm="Rename {path} to {new_name}?"),
+        Tool("new_folder", "Make a new folder, on the desktop unless another folder is named.",
+             params(["name"], name={"type": "string"},
+                    in_folder={"type": "string", "description": folder_hint}),
+             new_folder),
+        Tool("delete_file",
+             "Delete a file or folder to the Recycle Bin (it can be restored). Use a full path from find_file.",
+             params(["path"], path={"type": "string"}), delete_file,
+             confirm="Delete {path}? It goes to the Recycle Bin."),
+        Tool("cut_or_copy_file",
+             "'Cut this file' (cut=true) or 'copy the report' (cut=false): remembers it so paste_file can put "
+             "it in another folder. For text in an app use press_shortcut instead.",
+             params(["path"], path={"type": "string"}, cut={"type": "boolean"}), cut_or_copy_file),
+        Tool("paste_file",
+             "Paste the file cut or copied with cut_or_copy_file into a folder ('paste it in documents'). "
+             "A cut file moves; a copied one is copied.",
+             params(["to_folder"], to_folder={"type": "string", "description": folder_hint}),
+             paste_file, timeout=120),
     ]

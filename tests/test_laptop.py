@@ -229,6 +229,7 @@ def profile(tmp_path, monkeypatch):
     monkeypatch.setattr(_shell, "home", lambda: tmp_path)
     monkeypatch.setattr(files, "home", lambda: tmp_path)
     monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    monkeypatch.setattr(files, "_clipboard", {"path": None, "cut": False})
 
     def make(rel: str, age_days: float = 0) -> str:
         path = tmp_path / rel
@@ -362,6 +363,95 @@ def test_move_file_says_when_the_file_is_in_use(profile, tmp_path, monkeypatch):
     monkeypatch.setattr(files.shutil, "move", in_use)
     assert "it's open in an app" in run(files.move_file(src, "documents"))["error"]
     assert os.path.exists(src)
+
+
+def test_list_folder_folders_first_then_newest(profile, tmp_path):
+    profile("Documents/old.txt", age_days=3)
+    profile("Documents/new.txt")
+    (tmp_path / "Documents/Projects").mkdir()
+    out = run(files.list_folder("documents"))
+    assert [i["name"] for i in out["items"]] == ["Projects", "new.txt", "old.txt"] and out["total"] == 3
+    assert "couldn't find" in run(files.list_folder("nowhere"))["error"]
+    assert files._recent["found"][1].name == "new.txt"  # "open the second one" next
+
+
+def test_copy_file_never_overwrites(profile, tmp_path):
+    src = profile("Downloads/photo.jpg")
+    (tmp_path / "Pictures").mkdir()
+    assert run(files.copy_file(src, "pictures"))["saved_as"] == "photo.jpg"
+    assert run(files.copy_file(src, "pictures"))["saved_as"] == "photo (2).jpg"
+    assert os.path.exists(src) and (tmp_path / "Pictures/photo (2).jpg").exists()
+    assert "no folder" in run(files.copy_file(src, "Nowhere"))["error"]
+    assert "no file" in run(files.copy_file(str(tmp_path / "gone.txt"), "pictures"))["error"]
+
+
+def test_copy_a_whole_folder(profile, tmp_path):
+    profile("Documents/Trip/a.jpg")
+    (tmp_path / "Desktop").mkdir()
+    run(files.copy_file(str(tmp_path / "Documents/Trip"), "desktop"))
+    assert (tmp_path / "Desktop/Trip/a.jpg").exists()
+
+
+def test_rename_keeps_the_extension_and_never_overwrites(profile, tmp_path):
+    src = profile("Documents/budget.xlsx")
+    profile("Documents/taken.xlsx")
+    assert run(files.rename_file(src, "budget 2025")) == {"renamed": "budget.xlsx", "to": "budget 2025.xlsx"}
+    assert (tmp_path / "Documents/budget 2025.xlsx").exists()
+    assert "already" in run(files.rename_file(str(tmp_path / "Documents/taken.xlsx"), "budget 2025"))["error"]
+    assert "can't be a file name" in run(files.rename_file(str(tmp_path / "Documents/taken.xlsx"), "a/b"))["error"]
+    assert run(files.rename_file("it", "final"))["to"] == "final.xlsx"  # "it" = the file just renamed
+
+
+def test_new_folder(profile, tmp_path):
+    (tmp_path / "Desktop").mkdir()
+    assert run(files.new_folder("Trip photos")) == {"made_folder": "Trip photos", "in": str(tmp_path / "Desktop")}
+    assert (tmp_path / "Desktop/Trip photos").is_dir()
+    assert "already" in run(files.new_folder("Trip photos"))["error"]
+    assert "can't be" in run(files.new_folder("a:b"))["error"]
+
+
+def test_delete_goes_to_the_recycle_bin(profile, tmp_path, monkeypatch):
+    src = profile("Downloads/junk.zip")
+
+    async def recycle(script, timeout=15, **args):
+        assert "SendToRecycleBin" in script and args == {"path": src}  # the path is never in the script
+        os.remove(args["path"])
+        return done()
+
+    monkeypatch.setattr(files, "powershell", recycle)
+    assert run(files.delete_file(src))["deleted"] == "junk.zip"
+    assert "no file" in run(files.delete_file(src))["error"]
+    (tmp_path / "Documents").mkdir()
+    assert "won't delete" in run(files.delete_file(str(tmp_path / "Documents")))["error"]
+
+
+def test_delete_that_fails(profile, monkeypatch):
+    src = profile("Downloads/open.docx")
+    monkeypatch.setattr(files, "powershell", Recorder(done("", 1)))
+    assert "couldn't delete" in run(files.delete_file(src))["error"] and os.path.exists(src)
+
+
+def test_cut_then_paste_moves_and_copy_then_paste_copies(profile, tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "_clipboard", {"path": None, "cut": False})
+    assert "Nothing to paste" in run(files.paste_file("documents"))["error"]
+    src = profile("Downloads/report.pdf")
+    (tmp_path / "Documents").mkdir()
+    assert run(files.cut_or_copy_file(src, cut=True))["cut"] == "report.pdf"
+    assert "already in" in run(files.paste_file("downloads"))["error"]
+    assert run(files.paste_file("documents"))["moved"] == "report.pdf"
+    assert not os.path.exists(src) and (tmp_path / "Documents/report.pdf").exists()
+    assert "Nothing to paste" in run(files.paste_file("desktop"))["error"]  # a cut is pasted once
+
+    run(files.cut_or_copy_file(str(tmp_path / "Documents/report.pdf")))
+    (tmp_path / "Desktop").mkdir()
+    assert run(files.paste_file("desktop"))["copied"] == "report.pdf"
+    assert run(files.paste_file("desktop"))["saved_as"] == "report (2).pdf"  # a copy can be pasted again
+
+
+def test_risky_file_tools_ask_first():
+    tools = {t.name: t for t in laptop_tools()}
+    assert tools["delete_file"].confirm and tools["rename_file"].confirm
+    assert not tools["copy_file"].confirm and not tools["list_folder"].confirm
 
 
 # ---- screen + keyboard ------------------------------------------------------------
@@ -596,7 +686,7 @@ def test_laptop_tools_follow_the_contract():
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
-                     "set_wifi", "submit_form", "send_now"}
+                     "set_wifi", "submit_form", "send_now", "rename_file", "delete_file"}
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
