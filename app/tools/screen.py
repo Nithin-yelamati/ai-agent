@@ -259,8 +259,8 @@ async def _words() -> list[dict] | dict:
     return parse_words(out.stdout)
 
 
-def _click(x: int, y: int) -> None:
-    """Left-click at screen pixels (the screenshot's pixels, whatever the display scaling is)."""
+def _move(x: int, y: int) -> None:
+    """Put the mouse at screen pixels (the screenshot's pixels, whatever the display scaling is)."""
     import ctypes
 
     user32 = ctypes.windll.user32
@@ -270,11 +270,18 @@ def _click(x: int, y: int) -> None:
     try:
         if not user32.SetCursorPos(int(x), int(y)):
             raise OSError("Windows didn't let me move the mouse")
-        user32.mouse_event(0x0002, 0, 0, 0, 0)  # left down
-        user32.mouse_event(0x0004, 0, 0, 0, 0)  # left up
     finally:
         if before:
             user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
+def _click(x: int, y: int) -> None:
+    """Left-click at screen pixels."""
+    import ctypes
+
+    _move(x, y)
+    ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)  # left down
+    ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)  # left up
 
 
 def _window() -> str:
@@ -288,6 +295,8 @@ async def _click_text(text: str, number: int, prefer_button: bool = False) -> di
     if isinstance(words, dict):
         return words
     found = find_text(words, text)
+    if not found and (named := await _click_named(text, prefer_button)):  # an icon: no words, but a name
+        return named
     if not found:
         return {"error": f"I can't see {text!r} on the screen.",
                 "hint": "It may be further down (browser_control scroll_down) or worded differently: "
@@ -309,6 +318,42 @@ async def _click_text(text: str, number: int, prefer_button: bool = False) -> di
     out = {"clicked": text, "on_line": match["line"]}
     if title := _window():
         out["window"] = title
+    return out
+
+
+def named_matches(elements: list, text: str) -> list:
+    """Controls whose screen-reader name is these words (an icon button called 'Search' or 'Like')."""
+    want = tokens(text)
+    if not want:
+        return []
+    exact = [e for e in elements if tokens(e.name) == want]
+    return exact or [e for e in elements if tokens(e.name)[:len(want)] == want and e.type != "Text"]
+
+
+def _sends(name: str) -> bool:
+    words = tokens(name)
+    return any(" ".join(words[:n]) in SEND_BUTTONS for n in range(1, min(len(words), 3) + 1))
+
+
+async def _click_named(text: str, may_send: bool = False) -> dict | None:
+    """Press an on-screen control by its screen-reader name. Only send_now (asked first) may press one
+    that sends or posts."""
+    from app.tools import uia
+
+    got = await uia.window_elements()
+    if isinstance(got, dict):
+        return None
+    title, elements = got
+    found = [e for e in named_matches(elements, text) if e.on_screen and e.type != "Document"
+             and (may_send or not _sends(e.name))]
+    if len(found) != 1:
+        return None  # none, or several: the OCR answer (which asks which one) is clearer
+    result = await uia.press(found[0])
+    if result.did == "gone":
+        return None
+    out = {"clicked": text, "button": found[0].name[:80]}
+    if title:
+        out["window"] = title[:80]
     return out
 
 
