@@ -119,17 +119,34 @@ async def find_file(query: str, folder: str = "") -> dict:
     hits, finished = await asyncio.to_thread(search, query, roots, deadline=deadline)
     hits.sort(key=_modified, reverse=True)  # newest first: usually the one they mean
     _recent["found"] = hits[:MAX_RESULTS]  # "open the second one" next
-    out: dict = {
-        "files": [
-            {"number": n, "name": p.name, "path": str(p), "folder": p.parent.name, "is_folder": p.is_dir(),
-             "modified": datetime.fromtimestamp(_modified(p)).strftime("%Y-%m-%d")}
-            for n, p in enumerate(hits[:MAX_RESULTS], 1)
-        ],
-        "total_found": len(hits),
-    }
+    out: dict = {"files": _listing(hits[:MAX_RESULTS]), "total_found": len(hits)}
     if not finished:
         out["note"] = "Search stopped early; there may be more. Try a folder or more specific words."
     return out
+
+
+def _listing(paths: list[Path]) -> list[dict]:
+    return [{"number": n, "name": p.name, "path": str(p), "folder": p.parent.name, "is_folder": p.is_dir(),
+             "modified": datetime.fromtimestamp(_modified(p)).strftime("%Y-%m-%d")}
+            for n, p in enumerate(paths, 1)]
+
+
+async def recent_files(folder: str = "downloads", count: int = 5) -> dict:
+    """The newest files in one folder ("my latest download", "what did I save to the desktop today")."""
+    root = known_folder(folder or "downloads") or Path(folder).expanduser()
+    if not root.is_dir():
+        return {"error": f"I couldn't find a folder called {folder!r}."}
+
+    def newest() -> list[Path]:
+        files = [p for p in root.iterdir() if p.is_file() and not p.name.startswith(("~$", "."))
+                 and p.suffix.lower() not in {".crdownload", ".part", ".tmp"}]  # not half-downloaded
+        return sorted(files, key=_modified, reverse=True)[:max(1, min(int(count), MAX_RESULTS))]
+
+    found = await asyncio.to_thread(newest)
+    _recent["found"] = found  # "open the first one" next
+    if not found:
+        return {"files": [], "note": f"{root.name} has no files."}
+    return {"folder": root.name, "files": _listing(found)}
 
 
 def _open(path: Path) -> None:
@@ -213,6 +230,12 @@ def get_tools() -> list[Tool]:
                     query={"type": "string", "description": "a few words from the file name"},
                     folder={"type": "string", "description": folder_hint}),
              find_file, timeout=20),
+        Tool("recent_files",
+             "The newest files in a folder, newest first: 'my latest download', 'what did I just save on "
+             "the desktop'. Then open_file takes 'the first one', 'the second one'.",
+             params([], folder={"type": "string", "description": "default 'downloads'"},
+                    count={"type": "integer", "description": "how many, default 5"}),
+             recent_files),
         Tool("open_file",
              "Open a file or folder with its usual app, e.g. a PDF, photo, document, or 'downloads'. "
              "Use a full path from find_file.",
