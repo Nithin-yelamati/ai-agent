@@ -1082,6 +1082,26 @@ def test_offline_announce_does_a_failed_background_request_itself(offline_tools)
     assert [d[0] for d in offline_tools] == ["open_app"]
 
 
+@pytest.mark.parametrize("said,args,reply", [
+    ("take a screenshot", {}, "Screenshot saved in Pics."),
+    ("screenshot of this window", {"what": "window"}, "Screenshot of the window saved in Pics."),
+    ("take a window screenshot", {"what": "window"}, "Screenshot of the window saved in Pics."),
+    ("screenshot of a part of the screen", {"what": "area"}, "Drag over the part you want."),
+    ("snip", {"what": "area"}, "Drag over the part you want."),
+    ("take a screenshot and copy it", {"copy": True}, "Screenshot taken and copied. Paste it anywhere."),
+])
+def test_offline_screenshots(monkeypatch, said, args, reply):
+    asked = []
+
+    async def take_screenshot(what="screen", copy=False):
+        asked.append({k: v for k, v in (("what", what), ("copy", copy)) if v not in ("screen", False)})
+        return {"folder": "Pics", "copied": copy}
+
+    monkeypatch.setattr(offline.screen, "take_screenshot", take_screenshot)
+    assert run(offline.handle(said)) == reply
+    assert asked == [args]
+
+
 def test_offline_patterns_match_the_whole_sentence(offline_tools):
     # each pattern with alternatives ("a|b") used to be anchored only at its first and last part
     for not_a_command in ("what's the time in London", "screenshot of my bank page",

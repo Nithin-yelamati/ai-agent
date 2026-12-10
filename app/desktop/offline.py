@@ -152,6 +152,22 @@ async def _screenshot(m: re.Match) -> str:
     return _done(r, f"Screenshot saved in {r.get('folder')}.")
 
 
+async def _window_screenshot(m: re.Match) -> str:
+    r = await screen.take_screenshot("window")
+    return _done(r, f"Screenshot of the window saved in {r.get('folder')}.")
+
+
+async def _snip(m: re.Match) -> str:
+    return _done(await screen.take_screenshot("area"), "Drag over the part you want.")
+
+
+async def _copied_screenshot(m: re.Match) -> str:
+    r = await screen.take_screenshot(copy=True)
+    if r.get("copied"):
+        return "Screenshot taken and copied. Paste it anywhere."
+    return _done(r, f"Screenshot saved in {r.get('folder')}.")
+
+
 async def _bluetooth(m: re.Match) -> str:
     state = (m["state"] or m["state2"]).lower()
     return _done(await system.set_bluetooth(state == "on"), f"Bluetooth is {state}.")
@@ -242,6 +258,11 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:make )?(?:the )?screen dimmer"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
+    (_p(r"(?:take a )?screen ?shot of (?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
+     _window_screenshot),
+    (_p(r"(?:take a )?screen ?shot of (?:a|an|the) (?:area|part|region|selection)(?: of the screen)?|"
+        r"snip(?: the screen)?|(?:take a )?snip"), _snip),
+    (_p(r"(?:take a )?screen ?shot and copy(?: it)?|copy (?:a )?screen ?shot"), _copied_screenshot),
     (_p(r"(?:turn|switch) (?P<state>on|off) (?:the )?bluetooth|bluetooth (?P<state2>on|off)"), _bluetooth),
     (_p(r"(?:turn|switch) on (?:the )?wi-?fi|wi-?fi on"), _wifi_on),
     (_p(r"cancel (?:the )?(?:shutdown|shut down|restart)"), _cancel_shutdown),

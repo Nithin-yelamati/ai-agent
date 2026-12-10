@@ -140,6 +140,9 @@ and reads the next one.
   Perplexity, DeepSeek or Grok in the assistant's own browser window, waits until the answer stops growing,
   and returns it, so the assistant can say it, copy it or type it into another app. If a site wants a
   login, log in once in that window.
+- **`take_screenshot`** captures the whole screen, just the window in front ("screenshot of this window"),
+  or an area you drag over ("snip", opens Windows+Shift+S). With `copy` ("take a screenshot and copy it")
+  the picture also goes on the clipboard, ready to paste in a chat or email. All of these work offline too.
 - The Laptop agent chains these (up to 10 steps), and when you ask it to write, comment or post without
   saying the words, it asks "What should I write?" instead of making them up.
 

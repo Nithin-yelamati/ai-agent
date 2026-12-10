@@ -376,6 +376,49 @@ def test_screenshot_saved_in_pictures(profile, tmp_path, monkeypatch):
     assert saved[0].name.startswith("assistant-") and saved[0].suffix == ".png"
 
 
+def test_screenshot_of_the_window_in_front(profile, tmp_path, monkeypatch):
+    (tmp_path / "Pictures").mkdir()
+    grabbed = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_grab_window", grabbed.append)
+    monkeypatch.setattr(screen, "_grab", lambda path: pytest.fail("not the whole screen"))
+    out = run(screen.take_screenshot("window"))
+    assert out["of"] == "window" and grabbed[0].suffix == ".png" and "copied" not in out
+
+
+def test_screenshot_with_no_window_in_front(profile, monkeypatch):
+    def nothing(path):
+        raise LookupError(screen.NO_WINDOW)
+
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_grab_window", nothing)
+    assert run(screen.take_screenshot("this window")) == {"error": screen.NO_WINDOW}
+
+
+def test_screenshot_of_an_area_opens_the_snipping_tool(monkeypatch):
+    sent = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    monkeypatch.setattr(screen, "_grab", lambda path: pytest.fail("Windows takes this one"))
+    out = run(screen.take_screenshot("snip"))
+    assert out["snipping"] and sent == [keyboard.chord((screen.VK_LWIN, keyboard.VK_SHIFT, ord("S")))]
+
+
+def test_screenshot_copied_to_paste(profile, tmp_path, monkeypatch):
+    (tmp_path / "Pictures").mkdir()
+    monkeypatch.setattr(screen, "_grab", lambda path: None)
+    ps = Recorder(done(), done("", 1))
+    monkeypatch.setattr(screen, "powershell", ps)
+    out = run(screen.take_screenshot(copy=True))
+    assert out["copied"] is True and ps.calls[0][1] == {"path": out["path"]}
+    out = run(screen.take_screenshot(copy=True))
+    assert out["copied"] is False and "didn't let me copy" in out["note"]
+
+
+def test_screenshot_of_something_unknown():
+    assert "not 'my bank'" in run(screen.take_screenshot("my bank"))["error"]
+
+
 def test_screen_tools_say_so_when_the_screen_cant_be_captured(profile, monkeypatch):
     def locked(path, all_screens=True):
         raise OSError("screen grab failed")  # what Pillow says on the lock screen

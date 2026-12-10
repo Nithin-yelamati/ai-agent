@@ -65,15 +65,84 @@ def _grab(path: Path, all_screens: bool = True) -> None:
     ImageGrab.grab(all_screens=all_screens).save(path)
 
 
-async def take_screenshot() -> dict:
+SHOT_KINDS = {"screen": "screen", "whole": "screen", "full": "screen", "everything": "screen",
+              "window": "window", "app": "window", "this window": "window", "this app": "window",
+              "area": "area", "part": "area", "region": "area", "snip": "area", "selection": "area"}
+VK_LWIN = 0x5B
+COPY_IMAGE = (
+    "Add-Type -AssemblyName System.Windows.Forms, System.Drawing;"
+    "$img = [System.Drawing.Image]::FromFile($env:ARG_PATH);"
+    "[System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
+)
+NO_WINDOW = "There's no app window in front to capture."
+
+
+def _window_box() -> tuple[int, int, int, int]:
+    """The window in front, in screen pixels (what the screenshot uses, whatever the scaling)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    before = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor aware v2
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd or user32.IsIconic(hwnd):
+            raise LookupError(NO_WINDOW)
+        rect = wintypes.RECT()
+        # the visible frame, without the invisible resize border GetWindowRect includes
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)) != 0:
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    finally:
+        if before:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+    if rect.right - rect.left < 10 or rect.bottom - rect.top < 10:
+        raise LookupError(NO_WINDOW)
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def _grab_window(path: Path) -> None:
+    from PIL import ImageGrab
+
+    box = _window_box()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ImageGrab.grab(bbox=box, all_screens=True).save(path)
+
+
+async def _snip() -> dict:
+    from app.tools.keyboard import _send, chord
+
+    await asyncio.to_thread(_send, chord((VK_LWIN, 0x10, ord("S"))))  # Windows+Shift+S
+    return {"snipping": True,
+            "note": "Drag over the part to capture. Windows copies it (paste it anywhere) and saves it in "
+                    "Pictures/Screenshots."}
+
+
+async def take_screenshot(what: str = "screen", copy: bool = False) -> dict:
+    kind = SHOT_KINDS.get((what or "screen").strip().lower())
+    if kind is None:
+        return {"error": f"I can take a screenshot of the screen, a window or an area, not {what!r}."}
+    if kind != "screen" and not is_windows():
+        return NOT_WINDOWS
+    if kind == "area":
+        return await _snip()
     path = screenshot_folder() / f"assistant-{datetime.now():%Y%m%d-%H%M%S}.png"
     try:
-        await asyncio.to_thread(_grab, path)
+        await asyncio.to_thread(_grab_window if kind == "window" else _grab, path)
     except ImportError:
         return {"error": "Screenshots need Pillow: pip install -r requirements-desktop.txt"}
+    except LookupError as exc:
+        return {"error": str(exc)}
     except OSError:  # Pillow's "screen grab failed": locked, sign-in screen, or a secure desktop
         return {"error": NO_SCREEN}
-    return {"saved": path.name, "folder": str(path.parent), "path": str(path)}
+    out = {"saved": path.name, "folder": str(path.parent), "path": str(path), "of": kind}
+    if copy:
+        done = await powershell(COPY_IMAGE, path=str(path))
+        out["copied"] = done.returncode == 0
+        if not out["copied"]:
+            out["note"] = "Saved, but Windows didn't let me copy it."
+    return out
 
 
 async def ocr(path: Path) -> list[str]:
@@ -273,8 +342,12 @@ def get_tools() -> list[Tool]:
              "'read this error', or to help with what the owner is looking at.",
              params(), read_screen, timeout=40),
         Tool("take_screenshot",
-             "Take a screenshot of the whole screen and save it in Pictures/Screenshots.",
-             params(), take_screenshot),
+             "Take a screenshot and save it in Pictures/Screenshots: of the whole screen, just the window in "
+             "front ('screenshot of this window'), or an area the owner drags over ('snip', 'screenshot of a "
+             "part'). copy=true also puts the picture on the clipboard, to paste in a chat or email.",
+             params(what={"type": "string", "enum": ["screen", "window", "area"]},
+                    copy={"type": "boolean", "description": "also copy the picture, to paste it"}),
+             take_screenshot),
         Tool("click_on_screen",
              "Click words you can see on the screen, in any app or web page: a box ('Add a comment', "
              "'Search', 'First name'), a link or a button. Not for buttons that send or post (use send_now). "
