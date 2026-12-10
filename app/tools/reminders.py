@@ -23,13 +23,14 @@ from app.tools._shell import NOT_WINDOWS, JsonStore, is_windows, new_id, powersh
 STORE = JsonStore("reminders.json", {"items": {}})
 NOTIFY_SCRIPT = Path(__file__).with_name("notify.ps1")
 TASK_FOLDER = "\\AIAgent\\"
-REPEATS = ("none", "daily", "weekdays", "weekly")
+REPEATS = ("none", "daily", "weekdays", "weekends", "weekly")
 
 REGISTER = r"""
 $at = [datetime]::ParseExact($env:ARG_AT, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
 switch ($env:ARG_REPEAT) {
   'daily'    { $t = New-ScheduledTaskTrigger -Daily -At $at }
   'weekdays' { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At $at }
+  'weekends' { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Saturday,Sunday -At $at }
   'weekly'   { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $at.DayOfWeek -At $at }
   default    { $t = New-ScheduledTaskTrigger -Once -At $at }
 }
@@ -148,6 +149,7 @@ def next_time(first: datetime, repeat: str, now: datetime) -> datetime:
         when += timedelta(days=1)
     for _ in range(8):
         if repeat == "daily" or (repeat == "weekdays" and when.weekday() < 5) or \
+                (repeat == "weekends" and when.weekday() >= 5) or \
                 (repeat == "weekly" and when.weekday() == first.weekday()):
             return when
         when += timedelta(days=1)
@@ -233,8 +235,8 @@ def get_tools() -> list[Tool]:
         Tool("set_reminder",
              "Remind the owner about something at a time: a notification pops up on the laptop and is "
              "read aloud, and sent to the phone on Telegram. E.g. 'remind me at 5 pm to call Amma', 'in 20 "
-             "minutes check the oven'. Use repeat for 'every day' / 'every weekday' / 'every week'. "
-             "'Call me at 6 to ...' also phones the owner: call_me=true.",
+             "minutes check the oven'. Use repeat for 'every day' / 'every weekday' / 'every weekend' / "
+             "'every week'. 'Call me at 6 to ...' also phones the owner: call_me=true.",
              params(["text"], text={"type": "string", "description": "what to remind about"}, **when),
              set_reminder),
         Tool("set_alarm",

@@ -89,6 +89,10 @@ def test_alarm_wakes_the_laptop_and_repeats(monkeypatch, windows):
     monkeypatch.setattr(reminders, "powershell", ps)
     out = run(reminders.set_alarm(time="6:30", repeat="weekdays"))
     assert out["repeat"] == "weekdays" and ps.calls[0][1]["wake"] == "1"
+    ps.outputs.append(done("ok"))
+    assert run(reminders.set_alarm(time="8:00", repeat="weekends"))["repeat"] == "weekends"
+    assert ps.calls[1][1]["repeat"] == "weekends" and "'weekends' {" in reminders.REGISTER
+    assert "Saturday,Sunday" in reminders.REGISTER
     assert "repeat must be" in run(reminders.set_alarm(time="6:30", repeat="hourly"))["error"]
     assert "Say when" in run(reminders.set_alarm())["error"]
 
@@ -124,6 +128,10 @@ def test_next_time_of_repeating_reminders():
     assert reminders.next_time(first, "weekly", NOW) == datetime(2026, 12, 7, 22, 0)  # next Monday
     friday_night = datetime(2026, 12, 4, 23, 0)
     assert reminders.next_time(datetime(2026, 11, 1, 6, 0), "weekdays", friday_night) == datetime(2026, 12, 7, 6, 0)
+    # weekends: from Tuesday the next is Saturday; on Saturday night, Sunday morning
+    assert reminders.next_time(datetime(2026, 11, 1, 8, 0), "weekends", NOW) == datetime(2026, 12, 5, 8, 0)
+    saturday_night = datetime(2026, 12, 5, 23, 0)
+    assert reminders.next_time(datetime(2026, 11, 1, 8, 0), "weekends", saturday_night) == datetime(2026, 12, 6, 8, 0)
     later = datetime(2026, 12, 25, 9, 0)
     assert reminders.next_time(later, "daily", NOW) == later  # hasn't started yet
     assert reminders.next_time(later, "none", NOW) == later
