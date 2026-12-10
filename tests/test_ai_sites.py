@@ -131,6 +131,7 @@ def test_ask_ai_website_opens_the_site(monkeypatch, fast):
     monkeypatch.setattr(ai_sites.forms.BROWSER, "open", open_page)
     out = run(ai_sites.ask_ai_website("say hello", "Chat GPT"))
     assert opened == ["https://chatgpt.com/"] and out["site"] == "chatgpt" and out["answer"] == "Hello!"
+    assert out["asked"] == "say hello"  # so the assistant can tell the owner what it asked
 
 
 def test_ask_ai_website_reports_a_broken_site(monkeypatch):
@@ -139,3 +140,15 @@ def test_ask_ai_website_reports_a_broken_site(monkeypatch):
 
     monkeypatch.setattr(ai_sites.forms.BROWSER, "open", broken)
     assert "didn't work" in run(ai_sites.ask_ai_website("hi", "gemini"))["error"]
+
+
+def test_the_laptop_agent_writes_its_own_prompt():
+    from app.agents.laptop import LaptopAgent
+    from tests.test_agents import ScriptedLLM
+
+    agent = LaptopAgent(ScriptedLLM(), owner="Jai Surya")
+    rules = agent.instructions
+    assert "write the prompt yourself" in rules and "Never add facts" in rules
+    assert "read_screen or read_clipboard first" in rules and "Sign it Jai Surya" in rules
+    desc = agent.tools["ask_ai_website"].parameters["properties"]["question"]["description"]
+    assert "not their raw words" in desc

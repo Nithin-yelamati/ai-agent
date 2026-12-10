@@ -163,7 +163,7 @@ async def ask_ai_website(question: str, site: str = "chatgpt") -> dict:
             except Exception as exc:  # the site timed out or changed under us
                 log_text = str(exc).splitlines()[0][:150] if str(exc) else type(exc).__name__
                 return {"error": f"{key} didn't work just now: {log_text}"}
-            return {"site": key, **out}
+            return {"site": key, "asked": question, **out}
 
     return await forms._guard(go())
 
@@ -174,7 +174,9 @@ def get_tools() -> list[Tool]:
              "Ask ChatGPT, Gemini, Claude, Copilot, Perplexity, DeepSeek or Grok on its website (in the "
              "assistant's own browser window) and get the answer back as text, to say it, copy it or type it "
              "somewhere. Only when the owner names one of these AIs ('ask ChatGPT to write a leave letter').",
-             params(["question"], question={"type": "string", "description": "exactly what to ask"},
+             params(["question"], question={"type": "string", "description":
+                                            "the full prompt you wrote from what the owner said (with its "
+                                            "details, length, tone and format), not their raw words"},
                     site={"type": "string", "enum": list(AI_SITES)}),
              ask_ai_website, timeout=120),
     ]
