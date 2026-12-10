@@ -96,12 +96,17 @@ async def change_brightness(by: int) -> dict:
     return await set_brightness(now + _clamp(by, -100, 100))
 
 
+def _lock() -> bool:
+    import ctypes
+
+    return bool(ctypes.windll.user32.LockWorkStation())  # 0 = Windows said no (e.g. a work policy)
+
+
 async def lock_screen() -> dict:
     if not is_windows():
         return NOT_WINDOWS
-    import ctypes
-
-    ctypes.windll.user32.LockWorkStation()
+    if not await asyncio.to_thread(_lock):
+        return {"error": "Windows didn't let me lock the laptop; press Windows+L instead."}
     return {"locked": True}
 
 

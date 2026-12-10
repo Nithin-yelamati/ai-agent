@@ -185,6 +185,13 @@ def test_change_volume(presses):
     assert presses == [(system.VK_VOLUME_DOWN, 10)]
 
 
+def test_lock_says_so_when_windows_refuses(monkeypatch, windows):
+    monkeypatch.setattr(system, "_lock", lambda: True)
+    assert run(system.lock_screen()) == {"locked": True}
+    monkeypatch.setattr(system, "_lock", lambda: False)  # locking turned off by a policy
+    assert "Windows+L" in run(system.lock_screen())["error"]
+
+
 def test_shutdown_waits_and_can_be_cancelled(monkeypatch, windows):
     shell = Recorder(done(), done())
     monkeypatch.setattr(system, "run", shell)
