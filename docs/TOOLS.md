@@ -74,7 +74,15 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   `open_file` takes "the second one" from the last `find_file`; `complete_todo` / `remove_todo` and
   `cancel_reminder` take "the second one" in the order the list was read out, and "it" = the one just
   added or set. Calendar events work the same way: `cancel_event` (asks first) and `move_event` ("move
-  it to 5 pm" keeps the event's day and length; all-day events can't be moved to a time). When it isn't clear (nothing opened yet, "the fifth one" of three) they return an error
+  it to 5 pm" keeps the event's day and length; all-day events can't be moved to a time).
+  `delete_note` takes "it" (the note just saved, or the only one found) and "the second one" from
+  `find_notes`. Emails can also be picked by sender or subject words ("the mail from Ravi"); when two
+  fit, the assistant asks. Lists come back numbered (events, reminders, notes, to-dos, files, emails)
+  so "the second one" is the one read out second. `recent_files` gives the newest files in a folder
+  ("my latest download"), skipping half-finished downloads.
+- **Snooze**: `snooze_reminder` sets the reminder or alarm that went off in the last half hour again
+  in N minutes (default 10). Offline mode understands "snooze", "snooze it for 5 minutes" and "five
+  more minutes" too. `play_youtube` with `again` replays the video just played. When it isn't clear (nothing opened yet, "the fifth one" of three) they return an error
   that tells the agent to ask, instead of guessing. Words match whole words: "am" doesn't match "Amma".
 - **Failures say so**: no browser could start, a file with no app to open it, a file in use when moving
   it, a screenshot on the lock screen, Windows refusing to lock: each comes back as a plain error the
