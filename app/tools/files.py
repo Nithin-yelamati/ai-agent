@@ -7,6 +7,7 @@ hidden and build folders, and stop after a time budget so a voice reply never ha
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shutil
@@ -19,6 +20,8 @@ from pathlib import Path
 from app.agents.base import Tool, params
 from app.tools import _pick
 from app.tools._shell import KNOWN_FOLDERS, home, known_folder
+
+log = logging.getLogger(__name__)
 
 MAX_RESULTS = 10
 _recent: dict = {"found": [], "last": None}  # the last find_file list, and the file opened last
@@ -150,6 +153,16 @@ def _target(path: str) -> Path:
     return known_folder(path) or _from_recent(path) or Path(path).expanduser()
 
 
+NO_APP_FOR_FILE = 1155  # WinError: no app is set to open this kind of file
+
+
+def _why_not_opened(target: Path, exc: OSError) -> str:
+    if getattr(exc, "winerror", None) == NO_APP_FOR_FILE:
+        kind = f"{target.suffix} files" if target.suffix else "files like this"
+        return f"no app on this laptop opens {kind}."
+    return str(exc.strerror or exc)
+
+
 async def open_file(path: str) -> dict:
     target = _target(path)
     if not target.exists():
@@ -160,7 +173,11 @@ async def open_file(path: str) -> dict:
         return {"error": f"There's no file at {path}. Use find_file first."}
     if target.is_file() and target.suffix.lower() in RUNNABLE:
         return {"error": f"{target.name} is a program or script; I only open documents and folders."}
-    await asyncio.to_thread(_open, target)
+    try:
+        await asyncio.to_thread(_open, target)
+    except OSError as exc:
+        log.warning("couldn't open %s", target, exc_info=True)
+        return {"error": f"I couldn't open {target.name}: {_why_not_opened(target, exc)}"}
     _recent["last"] = target
     return {"opened": target.name}
 

@@ -296,6 +296,26 @@ def test_open_the_second_one_after_a_search(profile, monkeypatch):
     assert run(files.open_file("documents")) == {"opened": "Documents"}  # a folder name stays a folder
 
 
+def test_open_file_says_why_it_could_not(profile, monkeypatch):
+    path = profile("Downloads/scan.heic")
+
+    def no_app(p):
+        exc = OSError(22, "No application is associated with the specified file for this operation")
+        exc.winerror = files.NO_APP_FOR_FILE
+        raise exc
+
+    monkeypatch.setattr(files, "_open", no_app)
+    assert run(files.open_file(path)) == {
+        "error": "I couldn't open scan.heic: no app on this laptop opens .heic files."}
+    assert files._recent["last"] is None  # it didn't open, so it isn't "it"
+
+    def locked(p):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(files, "_open", locked)
+    assert run(files.open_file(path)) == {"error": "I couldn't open scan.heic: Access is denied"}
+
+
 def test_open_it_needs_one_clear_file(profile, monkeypatch):
     monkeypatch.setattr(files, "_open", lambda p: None)
     profile("Documents/a.pdf")
