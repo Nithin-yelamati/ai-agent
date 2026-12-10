@@ -192,7 +192,14 @@ async def move_file(path: str, to_folder: str) -> dict:
     dest = dest_dir / source.name
     if dest.exists():
         return {"error": f"{dest_dir.name} already has a {source.name}; I didn't overwrite it."}
-    await asyncio.to_thread(shutil.move, str(source), str(dest))
+    try:
+        await asyncio.to_thread(shutil.move, str(source), str(dest))
+    except PermissionError:  # usually: it's open in Word, Excel, a player...
+        return {"error": f"I couldn't move {source.name}: it's open in an app, or Windows won't allow it. "
+                         "Close it and try again."}
+    except OSError as exc:  # disk full, drive gone...
+        log.warning("couldn't move %s to %s", source, dest_dir, exc_info=True)
+        return {"error": f"I couldn't move {source.name}: {exc.strerror or exc}"}
     return {"moved": source.name, "to": str(dest_dir)}
 
 

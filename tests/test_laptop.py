@@ -336,6 +336,18 @@ def test_move_file_never_overwrites(profile, tmp_path):
     assert "no folder" in run(files.move_file(again, "Nowhere"))["error"]
 
 
+def test_move_file_says_when_the_file_is_in_use(profile, tmp_path, monkeypatch):
+    src = profile("Downloads/report.docx")
+    (tmp_path / "Documents").mkdir()
+
+    def in_use(a, b):
+        raise PermissionError(32, "The process cannot access the file because it is being used")
+
+    monkeypatch.setattr(files.shutil, "move", in_use)
+    assert "it's open in an app" in run(files.move_file(src, "documents"))["error"]
+    assert os.path.exists(src)
+
+
 # ---- screen + keyboard ------------------------------------------------------------
 
 
