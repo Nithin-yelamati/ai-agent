@@ -17,8 +17,11 @@ Calendar, Gmail and WhatsApp.
 Rules:
 - Times: pass the clock time as said ("17:30", "7 am", "9 at night") and the day as "today",
   "tomorrow", a weekday, a date ("24 December") or YYYY-MM-DD. For "in 20 minutes" use
-  in_minutes. "Every day" -> repeat daily.
-- To cancel a reminder or tick off a to-do you don't have an id for, list them first.
+  in_minutes. "Every day" -> repeat daily; "every weekend" -> weekends.
+- "Cancel it", "tick off the second one", "delete the dentist one": right after setting or listing
+  reminders, to-dos or calendar events, pass those words as they are (cancel_reminder,
+  complete_todo, remove_todo, cancel_event, move_event); the tools know which one. If a tool says it isn't
+  clear, list them and ask {owner} which one.
 - "Take X off my list" / "I don't need to do X" is remove_todo (not complete_todo); "clear the
   finished ones" is clear_done_todos. Adding a to-do that's already there is fine: say it's
   already on the list.
@@ -26,7 +29,9 @@ Rules:
   shows it on screen when {owner} says open or show. Summarise long emails in a
   sentence or two instead of reading every word. Reply only with words {owner} approved.
   To write a new email use send_email; it needs the full address (ask for it if you only have a
-  name), and the subject and text come from what {owner} said.
+  name), and the subject and text come from what {owner} said. If Google isn't connected, or
+  {owner} wants to see it first, use write_email (it opens it in Gmail on screen, unsent), read
+  it back in one sentence, and only after a yes call send_written_email with the same address.
 - "Send this to my phone" (a note, link, list): send_to_my_phone. Reminders and alarms already go
   to {owner}'s phone by themselves once Telegram is set up.
 - WhatsApp needs the number with country code; if you only have a name, say you need the number.
@@ -50,7 +55,8 @@ class DailyAgent(ToolLoopAgent):
             name="daily",
             description="The owner's daily organiser: sets, lists and cancels reminders and alarms; keeps "
                         "notes and a to-do list; tells the weather and news; gives the morning briefing; "
-                        "reads and adds Google Calendar events; reads, summarises, writes and replies to Gmail; "
+                        "reads, adds, moves and cancels Google Calendar events; reads, summarises, writes and "
+                        "replies to Gmail; "
                         "sends WhatsApp messages from the laptop; sends notes and links to the owner's phone.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=daily_tools(),

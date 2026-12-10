@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 
 from app.agents.base import Tool, params
+from app.tools import _shell
 from app.tools._shell import NOT_WINDOWS, is_windows
 
 MAX_CHARS = 2000
@@ -91,6 +92,20 @@ def _send(events: list[KeyEvent]) -> None:
             raise OSError("Windows blocked the typing (is an admin window in front?)")
 
 
+def _window() -> str:
+    """The window the keys went to, so the reply can say where ('' if Windows won't say)."""
+    try:
+        return _shell.foreground_title()[:80]
+    except (AttributeError, OSError):  # not Windows, or no window in front
+        return ""
+
+
+def _done(out: dict) -> dict:
+    if title := _window():
+        out["window"] = title
+    return out
+
+
 async def type_text(text: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -100,7 +115,7 @@ async def type_text(text: str) -> dict:
         return {"error": f"That's too long to type at once (max {MAX_CHARS} characters)."}
     await asyncio.sleep(0.3)  # let the target window settle after a switch_to_app
     await asyncio.to_thread(_send, key_events(text))
-    return {"typed_characters": len(text)}
+    return _done({"typed_characters": len(text)})
 
 
 async def press_shortcut(shortcut: str) -> dict:
@@ -111,7 +126,7 @@ async def press_shortcut(shortcut: str) -> dict:
         return {"error": f"I can't press {shortcut!r}.", "can_press": list(SHORTCUTS)}
     await asyncio.sleep(0.2)  # let the target window settle after a switch_to_app
     await asyncio.to_thread(_send, chord(SHORTCUTS[name]))
-    return {"pressed": name}
+    return _done({"pressed": name})
 
 
 def get_tools() -> list[Tool]:

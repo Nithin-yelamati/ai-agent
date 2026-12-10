@@ -13,23 +13,27 @@ when the assistant isn't running. Each call costs a little Twilio credit, so onl
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.agents.base import Tool, params
-from app.tools import _when
+from app.tools import _pick, _when
 from app.tools._shell import NOT_WINDOWS, JsonStore, is_windows, new_id, powershell
 
 STORE = JsonStore("reminders.json", {"items": {}})
 NOTIFY_SCRIPT = Path(__file__).with_name("notify.ps1")
 TASK_FOLDER = "\\AIAgent\\"
-REPEATS = ("none", "daily", "weekdays", "weekly")
+REPEATS = ("none", "daily", "weekdays", "weekends", "weekly")
+_last_set: dict[str, str | None] = {"id": None}  # the one just set: "cancel it"
+FILLER = {"the", "my", "a", "an", "one", "reminder", "reminders", "to", "about", "for", "that", "this"}
 
 REGISTER = r"""
 $at = [datetime]::ParseExact($env:ARG_AT, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
 switch ($env:ARG_REPEAT) {
   'daily'    { $t = New-ScheduledTaskTrigger -Daily -At $at }
   'weekdays' { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At $at }
+  'weekends' { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Saturday,Sunday -At $at }
   'weekly'   { $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $at.DayOfWeek -At $at }
   default    { $t = New-ScheduledTaskTrigger -Once -At $at }
 }
@@ -118,6 +122,7 @@ async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float
         data["items"].pop(item_id, None)
         STORE.save(data)
         return {"error": "Windows didn't accept the reminder: " + (out.stderr or out.stdout).strip()[:200]}
+    _last_set["id"] = item_id
     result = {"id": item_id, "when": _when.spoken(when, now)}
     if repeat != "none":
         result["repeat"] = repeat
@@ -148,6 +153,7 @@ def next_time(first: datetime, repeat: str, now: datetime) -> datetime:
         when += timedelta(days=1)
     for _ in range(8):
         if repeat == "daily" or (repeat == "weekdays" and when.weekday() < 5) or \
+                (repeat == "weekends" and when.weekday() >= 5) or \
                 (repeat == "weekly" and when.weekday() == first.weekday()):
             return when
         when += timedelta(days=1)
@@ -200,13 +206,31 @@ async def list_reminders() -> dict:
     ]}
 
 
+def _which_reminders(said: str, items: list[dict]) -> list[str] | None:
+    """Ids of the reminders the owner means, from `items` as list_reminders read them out (soonest
+    first). None when it's "the fifth one" of three, or "it" with nothing just set: ask."""
+    if _pick.position(said) is not None:
+        n = _pick.which_number(said, len(items))
+        return None if n is None else [items[n - 1]["id"]]
+    if _pick.is_this_one(said):
+        return [i["id"] for i in items if i["id"] == _last_set["id"]] or None
+    asked = re.findall(r"\w+", said.lower())
+    words = [w for w in asked if w not in FILLER]
+    if words in (["alarm"], ["alarms"]):  # "cancel the alarm"
+        return [i["id"] for i in items if i["kind"] == "alarm"]
+    words = words or asked
+    return [i["id"] for i in items if words and all(
+        any(w.startswith(a) for w in re.findall(r"\w+", i["text"].lower())) for a in words)]
+
+
 async def cancel_reminder(reminder_id: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     data = STORE.load()
-    if reminder_id not in data["items"]:  # words instead of an id: "gym", "call Amma"
-        words = reminder_id.lower().split()
-        hits = [i["id"] for i in upcoming() if words and all(w in i["text"].lower() for w in words)]
+    if reminder_id not in data["items"]:  # "call Amma", "the second one", "it", "the alarm"
+        hits = _which_reminders(reminder_id, upcoming())
+        if hits is None:
+            return {"error": "Which reminder? Ask the owner.", "reminders": [i["text"] for i in upcoming()[:5]]}
         if len(hits) > 1:
             return {"error": "Several reminders match; which one?",
                     "matches": [data["items"][h]["text"] for h in hits[:5]]}
@@ -233,8 +257,8 @@ def get_tools() -> list[Tool]:
         Tool("set_reminder",
              "Remind the owner about something at a time: a notification pops up on the laptop and is "
              "read aloud, and sent to the phone on Telegram. E.g. 'remind me at 5 pm to call Amma', 'in 20 "
-             "minutes check the oven'. Use repeat for 'every day' / 'every weekday' / 'every week'. "
-             "'Call me at 6 to ...' also phones the owner: call_me=true.",
+             "minutes check the oven'. Use repeat for 'every day' / 'every weekday' / 'every weekend' / "
+             "'every week'. 'Call me at 6 to ...' also phones the owner: call_me=true.",
              params(["text"], text={"type": "string", "description": "what to remind about"}, **when),
              set_reminder),
         Tool("set_alarm",
@@ -243,7 +267,8 @@ def get_tools() -> list[Tool]:
         Tool("list_reminders", "List the upcoming reminders and alarms with their ids.", params(),
              list_reminders),
         Tool("cancel_reminder",
-             "Cancel a reminder or alarm by its id (from list_reminders), or by words from its text "
-             "('call Amma').",
+             "Cancel a reminder or alarm by its id (from list_reminders), by words from its text "
+             "('call Amma'), 'the alarm', 'the second one' as list_reminders read them out, or 'it' "
+             "(the one just set).",
              params(["reminder_id"], reminder_id={"type": "string"}), cancel_reminder),
     ]

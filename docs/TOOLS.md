@@ -5,7 +5,7 @@ Two specialist agents use the tools in `app/tools/` (one module per area, Contra
 
 | Agent | Tools |
 |---|---|
-| **Laptop** (`app/agents/laptop.py`) | `apps` open/close/switch/list · `system` volume, brightness (set or brighter/dimmer), Wi-Fi, Bluetooth, lock, sleep, shutdown · `files` find/open/move · `screen` screenshot, read the screen (OCR) · `keyboard` type text · `browser` search, open site, play YouTube, browser tabs and media keys · `forms` fill in web forms |
+| **Laptop** (`app/agents/laptop.py`) | `apps` open/close/switch/list · `system` volume, brightness (set or brighter/dimmer), Wi-Fi, Bluetooth, lock, sleep, shutdown · `files` find/open/move · `screen` screenshot, read the screen (OCR) · `keyboard` type text, safe shortcuts (copy, paste, undo, save) · `browser` search, open site, play YouTube, browser tabs and media keys · `forms` fill in web forms |
 | **Daily** (`app/agents/daily.py`) | `reminders` reminders + alarms · `notes` notes + to-dos · `briefing` weather, news, morning briefing · `google` Calendar + Gmail · `whatsapp` send / open chat |
 
 They're split so that each LLM picks from a short list of tools. Anything that deletes, sends, shuts down or can
@@ -43,6 +43,7 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   they run `app/tools/notify.ps1`, which shows a notification. Reminders are also spoken; alarms ring until
   you dismiss them. They work after a restart and when the assistant isn't running. The text lives in
   `reminders.json`, and the task only gets an id, so nothing the user says ever becomes part of a command.
+  Repeats: every day, every weekday (Mon–Fri), every weekend (Sat and Sun), or every week.
   If you move the repo folder, set the reminders again.
 - **Wi-Fi / Bluetooth** use Windows' radio switches (the same as Quick Settings), so they don't need admin
   rights. Turning Wi-Fi *off* waits 8 s, so the assistant can still say that it did it.
@@ -52,12 +53,32 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   in and presses Enter **only if WhatsApp is the window in front**; otherwise it leaves the message unsent
   and says so. Reading WhatsApp messages isn't possible this way.
 - **Weather and news** use free sources with no keys: Open-Meteo, and Google News RSS in en/hi/te.
-- **Browser** tools open in the browser the owner names ("YouTube in Brave"), else the default one.
+- **Browser** tools open in the browser the owner names ("YouTube in Brave"), else the browser in front,
+  else the one opened last, else the default one. When that browser is in front they use the tab that's
+  open (Ctrl+L, the address, Enter), so "open Brave" then "open YouTube" stays in one tab; `new_tab`
+  only when asked. Chrome/Brave/Edge profiles are read from `Local State`; the one chosen is remembered
+  in `browser_profiles.json` and used the next time that browser opens.
   `play_youtube` plays the top result, or `result=2` for the second; with no query it reuses the last
-  search ("play the next one"). `browser_control` works in the owner's own open browser: new/close/
+  search, and with no result either it plays the one after the last ("play another video").
+  `youtube_choices` lists the top titles so the assistant can ask which song when several fit. `browser_control` works in the owner's own open browser: new/close/
   reopen tab, next/previous tab, go to tab N, back, forward, reload, scroll, zoom, fullscreen. It never
   sends keys to a different browser than the one named. `play_pause`, `next_track` and
   `previous_track` are media keys, so they also pause or skip Spotify and videos without a window.
+- **Keyboard**: `type_text` never presses Enter (new lines are Shift+Enter). `press_shortcut` only knows
+  copy, paste, cut, undo, redo, select all, save, find and Escape: never Enter, Alt+F4 or Ctrl+W.
+- **Web agent**: `web_type` with `press_enter` refuses chat, comment and post boxes, because Enter would
+  send them; the Send / Post button goes through `web_click_final`, which asks first.
+- **Telegram**: texts longer than one Telegram message are sent in up to 5 parts, cut at line breaks.
+- **Follow-ups** ("it", "the second one"): the tools remember what was just used, so a follow-up doesn't
+  depend on the model remembering an id. `close_app` / `switch_to_app` with "it" = the app opened last;
+  `open_file` takes "the second one" from the last `find_file`; `complete_todo` / `remove_todo` and
+  `cancel_reminder` take "the second one" in the order the list was read out, and "it" = the one just
+  added or set. Calendar events work the same way: `cancel_event` (asks first) and `move_event` ("move
+  it to 5 pm" keeps the event's day and length; all-day events can't be moved to a time). When it isn't clear (nothing opened yet, "the fifth one" of three) they return an error
+  that tells the agent to ask, instead of guessing. Words match whole words: "am" doesn't match "Amma".
+- **Failures say so**: no browser could start, a file with no app to open it, a file in use when moving
+  it, a screenshot on the lock screen, Windows refusing to lock: each comes back as a plain error the
+  assistant can read out, never as "done".
 
 ## Filling in web forms
 
@@ -95,7 +116,10 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   drag it anywhere, and × hides it.
 - **Offline fallback** (`app/desktop/offline.py`, on by default): if Gemini can't be reached (no internet,
   outage, quota), basic commands still work without the AI. These are open/switch apps, open websites (also "YouTube in
-  Brave"), volume and brightness (numbers or words, "brighter", "full volume"), mute, lock, screenshot, Bluetooth, Wi-Fi on, the time and date, "remind me in/at ...", notes and to-dos.
+  Brave"), volume and brightness (numbers or words, "brighter", "full volume"), mute, pause / next / previous
+  song, copy / paste / undo / save, lock, screenshot, Bluetooth, Wi-Fi on, the time and date, "remind me
+  in/at ...", notes and to-dos. A command has to be the whole sentence, so "what's the time in London"
+  waits for the AI instead of getting the local time.
   Risky commands never run offline. Speech-to-text is a cloud service (Deepgram), so with no internet at
   all use `--mode text`. Offline speech recognition (e.g. Vosk) is a possible next step.
 

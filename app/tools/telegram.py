@@ -47,6 +47,7 @@ logging.getLogger("httpx").addFilter(HideToken())
 CONFIG = JsonStore("telegram.json", {})
 API = "https://api.telegram.org/bot{token}/{method}"
 MAX_TEXT = 4000  # Telegram's limit is 4096 characters
+MAX_PARTS = 5  # a very long text is sent as a few messages, never dozens
 
 NOT_SET_UP = {"error": "Telegram isn't set up yet. It needs a one-time setup on the laptop: create a bot "
                        "with @BotFather, put TELEGRAM_BOT_TOKEN in .env, press Start in the bot, then run "
@@ -85,6 +86,23 @@ async def _call(method: str, tok: str, **data) -> dict:
     return body
 
 
+def split_text(text: str, size: int = MAX_TEXT) -> list[str]:
+    """Telegram-sized parts, cut at a line break (or a space) where possible, at most MAX_PARTS."""
+    parts = []
+    while text and len(parts) < MAX_PARTS:
+        if len(text) <= size:
+            parts.append(text)
+            break
+        cut = text.rfind("\n", 0, size)
+        if cut < size // 2:
+            cut = text.rfind(" ", 0, size)
+        if cut < size // 2:
+            cut = size
+        parts.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    return parts
+
+
 async def send_text(text: str) -> dict:
     tok, chat = token(), chat_id()
     if not tok or not chat:
@@ -93,7 +111,8 @@ async def send_text(text: str) -> dict:
     if not text:
         return {"error": "What should I send?"}
     try:
-        await _call("sendMessage", tok, chat_id=chat, text=text[:MAX_TEXT], disable_web_page_preview=False)
+        for part in split_text(text):
+            await _call("sendMessage", tok, chat_id=chat, text=part, disable_web_page_preview=False)
     except Exception as exc:  # no internet, token revoked, bot blocked...
         log.warning("telegram send failed: %s", hide_token(exc))
         return {"error": f"Telegram didn't take it: {hide_token(exc)}"}

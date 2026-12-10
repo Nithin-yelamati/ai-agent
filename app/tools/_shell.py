@@ -74,6 +74,17 @@ def foreground_exe() -> str:
         kernel32.CloseHandle(handle)
 
 
+def foreground_title() -> str:
+    """Title of the window in front, e.g. 'Compose Mail - Gmail - Brave' ('' if unknown)."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    window = user32.GetForegroundWindow()
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(window, buf, len(buf))
+    return buf.value
+
+
 def home() -> Path:
     return Path.home()
 

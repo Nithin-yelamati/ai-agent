@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.agents.base import Tool, params
+from app.tools import _pick
 from app.tools._shell import NOT_WINDOWS, is_windows, powershell, run
 
 
@@ -55,6 +56,15 @@ KNOWN_APPS: dict[str, KnownApp] = {
 # Never close these: it would kill the desktop, Windows itself, or the assistant.
 PROTECTED = {"explorer.exe", "python.exe", "pythonw.exe", "py.exe", "svchost.exe", "csrss.exe",
              "winlogon.exe", "lsass.exe", "dwm.exe", "services.exe", "smss.exe", "system", "wininit.exe"}
+
+# The app last opened or brought up, so "close it" / "switch to that" knows which one.
+_last_app: dict[str, str | None] = {"name": None}
+WHICH_APP = {"error": "Which app? Ask the owner."}
+
+
+def _said_app(name: str) -> str | None:
+    """The app the owner means: "it" / "that one" is the last one opened; None if there isn't one."""
+    return _last_app["name"] if _pick.is_this_one(name) else name
 
 
 def normalize(name: str) -> str:
@@ -142,12 +152,37 @@ def _launch(target: str) -> None:
     os.startfile(target)  # Windows only; same as double-clicking it
 
 
+def _launch_with(target: str, arguments: str) -> None:
+    os.startfile(target, arguments=arguments)
+
+
 # ---- tools --------------------------------------------------------------------
 
 
-async def open_app(name: str) -> dict:
+# Apps people open more of on purpose ("open notepad" = a new page): these always start a new window.
+NEW_WINDOW_APPS = {"explorer.exe", "notepad.exe", "cmd.exe", "powershell.exe", "windowsterminal.exe",
+                   "mspaint.exe", "calculatorapp.exe"}
+
+
+async def _already_open(name: str) -> str | None:
+    """If this (known) app already has a window, bring it to the front and return its title."""
+    known = KNOWN_APPS.get(normalize(name))
+    if known is None or known.process.lower() in NEW_WINDOW_APPS or not await _running(known.process):
+        return None
+    out = await switch_to_app(name)
+    return out.get("switched_to")
+
+
+async def open_app(name: str, new_window: bool = False) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if not new_window and (title := await _already_open(name)):  # "open Chrome" when it's open: that one
+        from app.tools import browser
+
+        if key := browser.browser_key(normalize(name)):
+            browser._last_browser["name"] = key
+        _last_app["name"] = name
+        return {"opened": name, "already_open": True, "window": title}
     target = await asyncio.to_thread(find_app, name)
     if target is None:
         from app.tools import browser
@@ -156,7 +191,17 @@ async def open_app(name: str) -> dict:
         if m and browser.browser_key(m["browser"]):  # "YouTube in Chrome": open the site in that browser
             return await browser.open_website(m["site"], browser=m["browser"])
         return {"error": f"I couldn't find an app called {name!r} on this laptop."}
-    await asyncio.to_thread(_launch, target)
+    from app.tools import browser, profiles
+
+    key = browser.browser_key(normalize(name))
+    folder = profiles.remembered(key) if key else None
+    if folder:  # "open Chrome" after "use my Work profile": that profile again
+        await asyncio.to_thread(_launch_with, target, browser.launch_arguments("", folder))
+    else:
+        await asyncio.to_thread(_launch, target)
+    if key:  # "open Brave": websites and videos go there next
+        browser._last_browser["name"] = key
+    _last_app["name"] = name
     return {"opened": name}
 
 
@@ -176,26 +221,49 @@ async def _running(image: str) -> bool:
     return image.lower() in out.stdout.lower()
 
 
+async def _process_by_description(key: str) -> str | None:
+    """The exe of an open app whose own description is the name said ("Microsoft Teams" -> ms-teams.exe).
+    Not window titles: "close report" mustn't close every Word window."""
+    script = ("$q = $env:ARG_QUERY.ToLower();"
+              "$p = Get-Process | Where-Object { $_.MainWindowTitle -and $_.Description -and "
+              "$_.Description.ToLower() -eq $q } | Select-Object -First 1;"
+              "if ($p) { $p.ProcessName }")
+    out = await powershell(script, query=key)
+    found = out.stdout.strip()
+    return f"{found}.exe" if found and re.fullmatch(r"[\w.\- ]+", found) else None
+
+
 async def close_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if (name := _said_app(name)) is None:
+        return WHICH_APP
     key = normalize(name)
     known = KNOWN_APPS.get(key)
     image = known.process if known else f"{key.replace(' ', '')}.exe"
     if image.lower() in PROTECTED:
         return {"error": f"I won't close {name}: Windows or the assistant needs it."}
     if not await _running(image):
-        return {"error": f"{name} isn't running."}
+        found = None if known else await _process_by_description(key)
+        if found is None:
+            return {"error": f"{name} isn't running."}
+        image = found  # "Microsoft Teams" runs as ms-teams.exe
+        if image.lower() in PROTECTED:
+            return {"error": f"I won't close {name}: Windows or the assistant needs it."}
     # No /F: asks the app to close like clicking X, so it can offer to save work.
     out = await run(["taskkill", "/IM", image])
     if out.returncode != 0:
         return {"error": f"Couldn't close {name}: {(out.stderr or out.stdout).strip()[:200]}"}
+    if _last_app["name"] == name:  # it's gone now: a later "close it" mustn't mean it
+        _last_app["name"] = None
     return {"closed": name}
 
 
 async def switch_to_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if (name := _said_app(name)) is None:
+        return WHICH_APP
     key = normalize(name)
     known = KNOWN_APPS.get(key)
     process = (known.process if known else key.replace(" ", "")).lower().removesuffix(".exe")
@@ -209,18 +277,22 @@ async def switch_to_app(name: str) -> dict:
     title = out.stdout.strip()
     if not title:
         return {"error": f"There's no open window for {name}."}
+    _last_app["name"] = name
     return {"switched_to": title[:80]}
 
 
 def get_tools() -> list[Tool]:
     return [
         Tool("open_app",
-             "Open (start) an application by name, e.g. 'VS Code', 'Chrome', 'Notepad', 'Spotify', 'Settings'.",
-             params(["name"], name={"type": "string", "description": "app name as the user said it"}),
+             "Open (start) an application by name, e.g. 'VS Code', 'Chrome', 'Notepad', 'Spotify', 'Settings'. "
+             "If it's already open, its window comes to the front instead of a second copy.",
+             params(["name"], name={"type": "string", "description": "app name as the user said it"},
+                    new_window={"type": "boolean", "description": "only if the owner asks for a new window"}),
              open_app),
         Tool("close_app",
              "Close a running application by name, e.g. 'Chrome'. The app may ask to save unsaved work.",
-             params(["name"], name={"type": "string"}), close_app,
+             params(["name"], name={"type": "string", "description": "'it' = the app just opened"}),
+             close_app,
              confirm="Close {name}? Unsaved work may be lost."),
         Tool("switch_to_app",
              "Bring an already open app or window to the front, e.g. 'Chrome', 'WhatsApp', or a word "

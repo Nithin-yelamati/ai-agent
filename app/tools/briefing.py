@@ -46,6 +46,14 @@ def _city(city: str) -> str:
 
 
 async def get_weather(city: str = "", day: str = "today") -> dict:
+    try:
+        return await _weather(city, day)
+    except (httpx.HTTPError, ValueError, KeyError) as exc:  # no internet, or the service had a bad moment
+        log.warning("weather failed: %s", exc)
+        return {"error": "I couldn't reach the weather service. Is the internet on?"}
+
+
+async def _weather(city: str, day: str) -> dict:
     tomorrow = (day or "").strip().lower() == "tomorrow"
     city = _city(city)
     if not city:
@@ -95,6 +103,14 @@ def parse_headlines(rss: str, limit: int = HEADLINES) -> list[dict]:
 
 
 async def get_news(topic: str = "", language: str = "en-IN") -> dict:
+    try:
+        return await _news(topic, language)
+    except (httpx.HTTPError, ET.ParseError) as exc:  # no internet, or a consent page instead of the feed
+        log.warning("news failed: %s", exc)
+        return {"error": "I couldn't get the news right now. Is the internet on?"}
+
+
+async def _news(topic: str, language: str) -> dict:
     hl, ceid = NEWS_LANGUAGES.get(language, NEWS_LANGUAGES["en-IN"])
     query = {"hl": hl, "gl": "IN", "ceid": ceid}
     url = NEWS_URL

@@ -6,6 +6,7 @@ Opens pages in the default browser, or in a browser the owner names ("open YouTu
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -15,6 +16,7 @@ from urllib.parse import quote_plus, urlparse
 import httpx
 
 from app.agents.base import Tool, params
+from app.tools import profiles
 
 YOUTUBE_RESULTS = "https://www.youtube.com/results?search_query="
 _VIDEO_ID = re.compile(r'"videoId":"([\w-]{11})"')
@@ -70,12 +72,26 @@ def browser_key(name: str | None) -> str | None:
     return BROWSERS.get(n)
 
 
-def _open(url: str) -> None:
-    webbrowser.open(url, new=2)
+NOT_OPENED = "none"  # no browser could be started at all
 
 
-def _open_in(url: str, browser: str | None = None) -> str:
-    """Open url in the named browser if it's installed, else the default one. Returns which was used."""
+def _open(url: str) -> bool:
+    """The default browser; False if none could be started."""
+    try:
+        return bool(webbrowser.open(url, new=2))
+    except webbrowser.Error:
+        return False
+
+
+def launch_arguments(url: str, profile_folder: str | None) -> str:
+    """Command-line arguments for a browser: the profile to use (if any), then the address."""
+    parts = [f'--profile-directory="{profile_folder}"'] if profile_folder else []
+    return " ".join([*parts, url] if url else parts)
+
+
+def _open_in(url: str, browser: str | None = None, profile_folder: str | None = None) -> str:
+    """Open url in the named browser if it's installed (in the profile chosen for it, if any), else
+    the default one. Returns which was used."""
     key = browser_key(browser)
     if key:
         from app.tools.apps import find_app
@@ -83,20 +99,57 @@ def _open_in(url: str, browser: str | None = None) -> str:
         try:
             target = find_app(key)
             if target:
-                os.startfile(target, arguments=url)  # Windows: exe or Start Menu shortcut + the URL
+                folder = profile_folder or profiles.remembered(key)
+                os.startfile(target, arguments=launch_arguments(url, folder))  # exe or Start Menu shortcut
                 return key
         except Exception:
             log.warning("couldn't open %s in %s; using the default browser", url, key, exc_info=True)
-    _open(url)
-    return "default"
+    return "default" if _open(url) else NOT_OPENED
+
+
+def _address_bar_keys(url: str) -> list[tuple[int, int, int]]:
+    """Ctrl+L (the address bar in Chrome, Brave, Edge and Firefox), the address, then Enter."""
+    from app.tools.keyboard import VK_RETURN, chord, key_events
+
+    return chord((VK_CONTROL, ord("L"))) + key_events(url) + chord((VK_RETURN,))
+
+
+def _type_into_tab(url: str, browser: str) -> bool:
+    """Go to url in the tab that's open now, if `browser` is still the window in front."""
+    import time
+
+    from app.tools.keyboard import _send
+
+    if _foreground_browser() != browser:  # checked right before typing: never type into another app
+        return False
+    keys = _address_bar_keys(url)
+    _send(keys[:4])  # Ctrl+L
+    time.sleep(0.15)  # let the address bar take focus
+    _send(keys[4:])
+    return True
+
+
+async def _go(url: str, browser: str | None = None, new_tab: bool = False) -> str:
+    """Open url in the browser the owner named, else the one in front, else the one used last.
+    When that browser is the window in front, use the tab that's open ("open Brave", then "open
+    YouTube" stays in that tab); otherwise it opens a new tab. Returns the browser used."""
+    from app.tools._shell import is_windows
+
+    front = await asyncio.to_thread(_foreground_browser) if is_windows() else None
+    chosen = browser_key(browser) or front or _last_browser["name"]
+    if chosen and chosen == front and not new_tab and await asyncio.to_thread(_type_into_tab, url, chosen):
+        return chosen
+    return await asyncio.to_thread(_open_in, url, chosen or browser)
 
 
 def _remember_browser(used: str) -> None:
-    if used != "default":
+    if used not in ("default", NOT_OPENED):
         _last_browser["name"] = used
 
 
 def _result(out: dict, browser: str | None, used: str) -> dict:
+    if used == NOT_OPENED:  # never say "opened" when nothing opened
+        return {"error": "I couldn't start a web browser on this laptop."}
     _remember_browser(used)
     if browser and used == "default":
         out["note"] = f"{browser} isn't installed or wasn't found, so it opened in the default browser."
@@ -119,23 +172,110 @@ def site_url(site: str) -> str | None:
 
 
 async def web_search(query: str, browser: str | None = None) -> dict:
-    used = await asyncio.to_thread(_open_in, "https://www.google.com/search?q=" + quote_plus(query), browser)
+    used = await _go("https://www.google.com/search?q=" + quote_plus(query), browser)
     return _result({"searched": query}, browser, used)
 
 
-async def open_website(site: str, browser: str | None = None) -> dict:
+async def open_website(site: str, browser: str | None = None, new_tab: bool = False) -> dict:
     url = site_url(site)
     if url is None:
         return {"error": f"{site!r} isn't a web address; use web_search for words."}
-    used = await asyncio.to_thread(_open_in, url, browser)
+    used = await _go(url, browser, new_tab=bool(new_tab))
     return _result({"opened": url}, browser, used)
 
 
-async def video_ids(query: str) -> list[str]:
-    """YouTube's results for query, in order (no repeats)."""
+_VIDEO_RENDERER = re.compile(r'"videoRenderer":\{"videoId":"([\w-]{11})"')
+_TITLE = re.compile(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"')
+
+
+def parse_results(page: str) -> list[dict]:
+    """The videos on a YouTube results page, in order: [{"id", "title"}] (no repeats, no ads or shorts).
+    Falls back to bare ids (title "") if YouTube changed its page."""
+    results: dict[str, str] = {}
+    for m in _VIDEO_RENDERER.finditer(page):
+        title = _TITLE.search(page, m.end(), m.end() + 4000)
+        try:
+            text = json.loads(f'"{title[1]}"') if title else ""
+        except ValueError:
+            text = ""
+        results.setdefault(m[1], text)
+    if not results:
+        results = dict.fromkeys(_VIDEO_ID.findall(page), "")
+    return [{"id": i, "title": t} for i, t in results.items()]
+
+
+async def video_results(query: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=8, headers={"Accept-Language": "en"}) as http:
         r = await http.get(YOUTUBE_RESULTS + quote_plus(query))
-    return list(dict.fromkeys(_VIDEO_ID.findall(r.text)))
+    return parse_results(r.text)
+
+
+async def video_ids(query: str) -> list[str]:
+    """YouTube's results for query, in order (no repeats): the same order youtube_choices reads out."""
+    return [v["id"] for v in await video_results(query)]
+
+
+def _profile_names(found: list[dict]) -> list[str]:
+    names = [p["name"].lower() for p in found]
+    return [profiles.describe(p, same_name=names.count(p["name"].lower()) > 1) for p in found]
+
+
+async def list_browser_profiles(browser: str = "chrome") -> dict:
+    key = browser_key(browser) or "chrome"
+    if key not in profiles.USER_DATA:
+        return {"error": f"I can only switch profiles in Chrome, Brave and Edge, not {browser}."}
+    found = profiles.profiles(key)
+    if not found:
+        return {"error": f"I couldn't find any {key.title()} profiles on this laptop."}
+    chosen = profiles.remembered(key)
+    out = {"browser": key, "profiles": _profile_names(found)}
+    if chosen:
+        out["using"] = next(p["name"] for p in found if p["folder"] == chosen)
+    return out
+
+
+async def open_browser_profile(profile: str, browser: str = "chrome", site: str = "") -> dict:
+    """Open the browser in one of its profiles ("Chrome, Work profile") and remember that choice."""
+    key = browser_key(browser) or "chrome"
+    if key not in profiles.USER_DATA:
+        return {"error": f"I can only switch profiles in Chrome, Brave and Edge, not {browser}."}
+    found = profiles.profiles(key)
+    if not found:
+        return {"error": f"I couldn't find any {key.title()} profiles on this laptop."}
+    hits = profiles.match(found, profile)
+    if not hits:
+        return {"error": f"There's no {key.title()} profile like {profile!r}.", "profiles": _profile_names(found)}
+    if len(hits) > 1:  # two profiles called "dash": ask, never guess
+        return {"error": "Several profiles match; ask the owner which one.",
+                "matches": [profiles.describe(p, same_name=True) for p in hits]}
+    url = site_url(site) if site.strip() else ""
+    if url is None:
+        return {"error": f"{site!r} isn't a web address."}
+    chosen = hits[0]
+    used = await asyncio.to_thread(_open_in, url, key, chosen["folder"])
+    if used in ("default", NOT_OPENED):
+        return {"error": f"{key.title()} isn't installed or wasn't found."}
+    profiles.remember(key, chosen["folder"])  # next time this browser opens, it's this profile
+    _last_browser["name"] = key
+    out = {"opened": key, "profile": chosen["name"], "remembered": True}
+    if url:
+        out["site"] = url
+    return out
+
+
+async def youtube_choices(query: str, count: int = 5) -> dict:
+    """The top results' titles, so the owner can pick ("NTR Janhvi Kapoor song" has several)."""
+    query = (query or "").strip()
+    if not query:
+        return {"error": "What should I look for on YouTube?"}
+    try:
+        found = await video_results(query)
+    except httpx.HTTPError:
+        return {"error": "I couldn't reach YouTube right now."}
+    count = max(1, min(int(count or 5), 8))
+    _last_youtube.update(query=query, result=0)  # "play the second one" now means this list
+    return {"query": query, "results": [{"number": n, "title": v["title"][:100] or "(no title)"}
+                                        for n, v in enumerate(found[:count], 1)]}
 
 
 async def first_video(query: str) -> str | None:
@@ -144,16 +284,19 @@ async def first_video(query: str) -> str | None:
 
 
 # The last YouTube search, so "play the second one" / "play the next one" can follow it.
-_last_youtube: dict = {"query": "", "browser": None}
+_last_youtube: dict = {"query": "", "browser": None, "result": 0}
 
 
-async def play_youtube(query: str = "", browser: str | None = None, result: int = 1) -> dict:
+async def play_youtube(query: str = "", browser: str | None = None, result: int = 0) -> dict:
     follow_up = not (query or "").strip()  # "play the second one": same search, same browser
     query = (query or "").strip() or _last_youtube["query"]
     if not query:
-        return {"error": "What should I play? Say a song or video name."}
+        return {"error": "Nothing was searched on YouTube yet, so there's no list to pick from. "
+                         "Ask the owner what to play (a song or video name)."}
     if follow_up:
         browser = browser or _last_youtube["browser"]
+        if not result:  # "play another one" / "the next video": the one after the last played
+            result = _last_youtube.get("result", 0) + 1
     result = max(1, int(result or 1))
     try:
         if result == 1:
@@ -163,11 +306,11 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
             video = ids[result - 1] if len(ids) >= result else None
     except httpx.HTTPError:
         video = None
-    _last_youtube.update(query=query, browser=browser)
+    _last_youtube.update(query=query, browser=browser, result=result)
     if video is None:  # couldn't pick one: show the results instead
-        used = await asyncio.to_thread(_open_in, YOUTUBE_RESULTS + quote_plus(query), browser)
+        used = await _go(YOUTUBE_RESULTS + quote_plus(query), browser)
         return _result({"opened_results_for": query}, browser, used)
-    used = await asyncio.to_thread(_open_in, f"https://www.youtube.com/watch?v={video}", browser)
+    used = await _go(f"https://www.youtube.com/watch?v={video}", browser)
     out = {"playing": query} if result == 1 else {"playing": query, "result": result}
     return _result(out, browser, used)
 
@@ -203,7 +346,14 @@ BROWSER_KEYS: dict[str, tuple[int, ...]] = {
 MEDIA_KEYS: dict[str, int] = {
     "play_pause": VK_MEDIA_PLAY_PAUSE, "next_track": VK_MEDIA_NEXT, "previous_track": VK_MEDIA_PREV,
 }
-BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab", *MEDIA_KEYS]
+# "Scroll down" keeps scrolling, like reading, until "stop": arrow keys every SCROLL_TICK seconds, while
+# the browser stays in front (switching to another app stops it), for at most SCROLL_MAX_SECONDS.
+VK_UP, VK_DOWN = 0x26, 0x28
+AUTO_SCROLL = {"auto_scroll_down": VK_DOWN, "auto_scroll_up": VK_UP}
+SCROLL_TICK = 0.3
+SCROLL_MAX_SECONDS = 300
+_scrolling: dict = {"task": None}
+BROWSER_ACTIONS = [*BROWSER_KEYS, "go_to_tab", *AUTO_SCROLL, "stop_scrolling", *MEDIA_KEYS]
 _BROWSER_PROCESSES = {"chrome": "chrome", "brave": "brave", "msedge": "edge", "firefox": "firefox"}
 _last_browser: dict = {"name": None}
 
@@ -246,6 +396,32 @@ async def _bring_browser_to_front(browser: str | None) -> str | None:
     return None
 
 
+def is_scrolling() -> bool:
+    task = _scrolling["task"]
+    return task is not None and not task.done()
+
+
+def stop_scrolling() -> bool:
+    """Stop an auto-scroll ("stop"). True if one was running."""
+    if not is_scrolling():
+        return False
+    _scrolling["task"].cancel()
+    _scrolling["task"] = None
+    return True
+
+
+async def _scroll_loop(vk: int, browser: str) -> None:
+    from app.tools.keyboard import _send
+
+    loop = asyncio.get_running_loop()
+    end = loop.time() + SCROLL_MAX_SECONDS
+    while loop.time() < end:
+        if await asyncio.to_thread(_foreground_browser) != browser:
+            break  # the owner went to another app: never send arrow keys there
+        await asyncio.to_thread(_send, chord((vk,)))
+        await asyncio.sleep(SCROLL_TICK)
+
+
 async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
     from app.tools._shell import NOT_WINDOWS, is_windows
     from app.tools.keyboard import _send
@@ -253,6 +429,17 @@ async def browser_control(action: str, browser: str | None = None, number: int |
     if not is_windows():
         return NOT_WINDOWS
     action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if action == "stop_scrolling":
+        return {"stopped_scrolling": stop_scrolling()}
+    if action in AUTO_SCROLL:
+        stop_scrolling()  # one at a time: "scroll up" after "scroll down" turns around
+        used = await _bring_browser_to_front(browser)
+        if used is None:
+            return {"error": f"{browser or 'A browser'} isn't open."}
+        _last_browser["name"] = used
+        _scrolling["task"] = asyncio.ensure_future(_scroll_loop(AUTO_SCROLL[action], used))
+        return {"scrolling": action.removeprefix("auto_scroll_"), "browser": used,
+                "note": "It keeps scrolling until the owner says stop (stop_scrolling)."}
     if action in MEDIA_KEYS:
         await asyncio.to_thread(_send, chord((MEDIA_KEYS[action],)))
         return {"done": action}
@@ -280,20 +467,45 @@ def get_tools() -> list[Tool]:
         Tool("web_search", "Search Google in the browser, e.g. 'cheap flights to Delhi'.",
              params(["query"], query={"type": "string"}, browser=BROWSER_PARAM), web_search),
         Tool("open_website", "Open a website by its address ('github.com', 'irctc.co.in') or a well-known name "
-             "('Gmail', 'YouTube', 'Instagram', 'Google Drive').",
-             params(["site"], site={"type": "string"}, browser=BROWSER_PARAM), open_website),
+             "('Gmail', 'YouTube', 'Instagram', 'Google Drive'). Uses the tab open in front when the browser "
+             "is in front; new_tab=true only if the owner asks for a new tab.",
+             params(["site"], site={"type": "string"}, browser=BROWSER_PARAM,
+                    new_tab={"type": "boolean", "description": "only when the owner says 'in a new tab'"}),
+             open_website),
         Tool("play_youtube",
              "Play a song or video on YouTube in the browser, e.g. 'Naatu Naatu song'. Plays the top result; "
-             "result=2 plays the second one, and so on. For 'play the second video' or 'play the next one' "
-             "after an earlier YouTube request, leave query empty to reuse the last search.",
+             "result=2 plays the second one, and so on. After an earlier YouTube search, leave query empty: "
+             "'play the second video' = result 2; 'play another one' / 'the next video' = no result (the one "
+             "after the last played).",
              params([], query={"type": "string"}, browser=BROWSER_PARAM,
-                    result={"type": "integer", "description": "which search result, 1 = top (default)"}),
+                    result={"type": "integer", "description": "which search result, 1 = top; leave out for "
+                                                              "'another one'"}),
              play_youtube),
+        Tool("open_browser_profile",
+             "Open Chrome, Brave or Edge in one of its profiles ('open Chrome with my Work profile', 'use the "
+             "Surya profile'), optionally at a site. It is remembered: later pages in that browser open in the "
+             "same profile. If several profiles match, ask the owner which one.",
+             params(["profile"], profile={"type": "string", "description": "the profile name as the owner said it"},
+                    browser={"type": "string", "description": "chrome (default), brave or edge"},
+                    site={"type": "string", "description": "optional site to open, e.g. 'gmail'"}),
+             open_browser_profile),
+        Tool("list_browser_profiles", "List the profiles of Chrome, Brave or Edge, and the one in use.",
+             params([], browser={"type": "string", "description": "chrome (default), brave or edge"}),
+             list_browser_profiles),
+        Tool("youtube_choices",
+             "List the top YouTube results' titles without playing anything. Use it when the owner names "
+             "actors, a movie or a singer but not one song ('NTR Janhvi Kapoor song', 'Devara songs'): read "
+             "out the different songs briefly and ask which one, then play_youtube with no query and "
+             "result=<its number>.",
+             params(["query"], query={"type": "string"},
+                    count={"type": "integer", "description": "how many, default 5"}),
+             youtube_choices),
         Tool("browser_control",
              "Control the owner's own browser and media: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
              "previous_tab, go_to_tab with number) and pages (go_back, go_forward, reload, scroll_down, scroll_up, "
              "top_of_page, bottom_of_page, fullscreen, zoom_in, zoom_out), and whatever is playing in any app "
-             "(play_pause to pause or resume music/videos, next_track, previous_track).",
+             "(play_pause to pause or resume music/videos, next_track, previous_track). 'Scroll down' / 'keep "
+             "scrolling' is auto_scroll_down (it keeps going until stop_scrolling); scroll_down is one page.",
              params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
                     number={"type": "integer", "description": "tab number, only for go_to_tab"}),
              browser_control),

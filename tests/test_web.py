@@ -43,6 +43,16 @@ def test_final_words():
         assert not web.is_final({"text": text}), text
 
 
+def test_github_buttons_that_change_a_repo_ask_first():
+    for text in ["Commit changes", "Commit changes...", "Merge pull request", "Squash and merge", "Rebase and merge",
+                 "Create pull request", "Create draft pull request", "Close issue", "Close with comment",
+                 "Reopen issue", "Approve", "Comment", "Push", "Fork", "Archive this repository"]:
+        assert web.is_final({"text": text}), text
+    for text in ["Commits", "Comments", "Code", "Issues", "Pull requests", "Add file", "Branches", "Merged",
+                 "Compare & pull request", "Files changed"]:
+        assert not web.is_final({"text": text}), text  # tabs and navigation stay normal clicks
+
+
 def test_refuses_final_click_and_secret_typing_without_touching_the_browser():
     web._last.clear()
     web._last.update({e["id"]: e for e in LOOK["elements"]})

@@ -38,6 +38,7 @@ class Recorder:
 def windows(monkeypatch):
     for module in (apps, system, keyboard):
         monkeypatch.setattr(module, "is_windows", lambda: True)
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "")  # not the real window running the tests
 
 
 # ---- apps ---------------------------------------------------------------------
@@ -111,6 +112,43 @@ def test_close_app_is_graceful_and_protects_windows(monkeypatch, windows):
     assert "isn't running" in run(apps.close_app("Notepad"))["error"]
 
 
+def test_close_app_finds_an_unknown_app_by_its_description(monkeypatch, windows):
+    shell = Recorder(done("INFO: No tasks are running"), done("SUCCESS"))
+    ps = Recorder(done("ms-teams\n"))
+    monkeypatch.setattr(apps, "run", shell)
+    monkeypatch.setattr(apps, "powershell", ps)
+    assert run(apps.close_app("Microsoft Teams")) == {"closed": "Microsoft Teams"}
+    assert shell.calls[1][0][0] == ["taskkill", "/IM", "ms-teams.exe"]
+    assert ps.calls[0][1] == {"query": "microsoft teams"}  # the name goes in as data, not code
+    monkeypatch.setattr(apps, "run", Recorder(done("INFO: No tasks are running")))
+    monkeypatch.setattr(apps, "powershell", Recorder(done("")))
+    assert "isn't running" in run(apps.close_app("Zoom Workplace"))["error"]
+    monkeypatch.setattr(apps, "powershell", Recorder(done("explorer\n")))
+    assert "won't close" in run(apps.close_app("Windows Explorer"))["error"]
+
+
+def test_close_it_means_the_app_just_opened(monkeypatch, windows):
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\Windows\notepad.exe")
+    monkeypatch.setattr(apps, "_launch", lambda target: None)
+    assert run(apps.close_app("it")) == apps.WHICH_APP  # nothing opened yet: ask, don't guess
+    run(apps.open_app("Notepad"))
+    shell = Recorder(done('"notepad.exe","9"'), done("SUCCESS"))
+    monkeypatch.setattr(apps, "run", shell)
+    assert run(apps.close_app("it")) == {"closed": "Notepad"}
+    assert shell.calls[1][0][0] == ["taskkill", "/IM", "notepad.exe"]
+    assert run(apps.close_app("that one")) == apps.WHICH_APP  # it's closed: no longer "it"
+
+
+def test_switch_to_it_goes_back_to_the_app_just_opened(monkeypatch, windows):
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\spotify.exe")
+    monkeypatch.setattr(apps, "_launch", lambda target: None)
+    run(apps.open_app("Spotify"))
+    ps = Recorder(done("Spotify Premium\n"))
+    monkeypatch.setattr(apps, "powershell", ps)
+    assert run(apps.switch_to_app("that")) == {"switched_to": "Spotify Premium"}
+    assert ps.calls[0][1] == {"query": "spotify", "process": "spotify"}
+
+
 def test_switch_to_app_passes_the_name_as_data_not_code(monkeypatch, windows):
     ps = Recorder(done("Inbox - Google Chrome\n"), done(""))
     monkeypatch.setattr(apps, "powershell", ps)
@@ -148,6 +186,13 @@ def test_change_volume(presses):
     assert presses == [(system.VK_VOLUME_DOWN, 10)]
 
 
+def test_lock_says_so_when_windows_refuses(monkeypatch, windows):
+    monkeypatch.setattr(system, "_lock", lambda: True)
+    assert run(system.lock_screen()) == {"locked": True}
+    monkeypatch.setattr(system, "_lock", lambda: False)  # locking turned off by a policy
+    assert "Windows+L" in run(system.lock_screen())["error"]
+
+
 def test_shutdown_waits_and_can_be_cancelled(monkeypatch, windows):
     shell = Recorder(done(), done())
     monkeypatch.setattr(system, "run", shell)
@@ -183,6 +228,7 @@ def test_change_brightness_from_the_current_level(monkeypatch, windows):
 def profile(tmp_path, monkeypatch):
     monkeypatch.setattr(_shell, "home", lambda: tmp_path)
     monkeypatch.setattr(files, "home", lambda: tmp_path)
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
 
     def make(rel: str, age_days: float = 0) -> str:
         path = tmp_path / rel
@@ -236,6 +282,50 @@ def test_open_file_refuses_programs(profile, monkeypatch):
     assert len(opened) == 1
 
 
+def test_open_the_second_one_after_a_search(profile, monkeypatch):
+    opened = []
+    monkeypatch.setattr(files, "_open", opened.append)
+    new = profile("Documents/Resume_2025.pdf", age_days=1)
+    old = profile("Downloads/resume-old.pdf", age_days=30)
+    out = run(files.find_file("resume"))
+    assert [f["number"] for f in out["files"]] == [1, 2]
+    assert run(files.open_file("the second one")) == {"opened": "resume-old.pdf"}
+    assert run(files.open_file("it")) == {"opened": "resume-old.pdf"}  # the one just opened
+    assert run(files.open_file("1st")) == {"opened": "Resume_2025.pdf"}
+    assert [str(p) for p in opened] == [old, old, new]
+    assert "Which one" in run(files.open_file("the fifth one"))["error"]  # only two were found
+    assert run(files.open_file("documents")) == {"opened": "Documents"}  # a folder name stays a folder
+
+
+def test_open_file_says_why_it_could_not(profile, monkeypatch):
+    path = profile("Downloads/scan.heic")
+
+    def no_app(p):
+        exc = OSError(22, "No application is associated with the specified file for this operation")
+        exc.winerror = files.NO_APP_FOR_FILE
+        raise exc
+
+    monkeypatch.setattr(files, "_open", no_app)
+    assert run(files.open_file(path)) == {
+        "error": "I couldn't open scan.heic: no app on this laptop opens .heic files."}
+    assert files._recent["last"] is None  # it didn't open, so it isn't "it"
+
+    def locked(p):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(files, "_open", locked)
+    assert run(files.open_file(path)) == {"error": "I couldn't open scan.heic: Access is denied"}
+
+
+def test_open_it_needs_one_clear_file(profile, monkeypatch):
+    monkeypatch.setattr(files, "_open", lambda p: None)
+    profile("Documents/a.pdf")
+    profile("Documents/b.pdf")
+    run(files.find_file("pdf"))
+    out = run(files.open_file("that one"))  # two found, none opened yet: ask
+    assert "Which one" in out["error"] and sorted(f[3:] for f in out["found"]) == ["a.pdf", "b.pdf"]
+
+
 def test_move_file_never_overwrites(profile, tmp_path):
     src = profile("Downloads/photo.jpg")
     (tmp_path / "Pictures").mkdir()
@@ -245,6 +335,18 @@ def test_move_file_never_overwrites(profile, tmp_path):
     again = profile("Downloads/photo.jpg")
     assert "didn't overwrite" in run(files.move_file(again, "Pictures"))["error"]
     assert "no folder" in run(files.move_file(again, "Nowhere"))["error"]
+
+
+def test_move_file_says_when_the_file_is_in_use(profile, tmp_path, monkeypatch):
+    src = profile("Downloads/report.docx")
+    (tmp_path / "Documents").mkdir()
+
+    def in_use(a, b):
+        raise PermissionError(32, "The process cannot access the file because it is being used")
+
+    monkeypatch.setattr(files.shutil, "move", in_use)
+    assert "it's open in an app" in run(files.move_file(src, "documents"))["error"]
+    assert os.path.exists(src)
 
 
 # ---- screen + keyboard ------------------------------------------------------------
@@ -257,6 +359,16 @@ def test_screenshot_saved_in_pictures(profile, tmp_path, monkeypatch):
     out = run(screen.take_screenshot())
     assert out["folder"] == str(tmp_path / "Pictures" / "Screenshots")
     assert saved[0].name.startswith("assistant-") and saved[0].suffix == ".png"
+
+
+def test_screen_tools_say_so_when_the_screen_cant_be_captured(profile, monkeypatch):
+    def locked(path, all_screens=True):
+        raise OSError("screen grab failed")  # what Pillow says on the lock screen
+
+    monkeypatch.setattr(screen, "_grab", locked)
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    assert run(screen.take_screenshot()) == {"error": screen.NO_SCREEN}
+    assert run(screen.read_screen()) == {"error": screen.NO_SCREEN}
 
 
 def test_key_events_unicode_and_safe_new_lines():
@@ -276,6 +388,8 @@ def test_type_text(monkeypatch, windows):
     monkeypatch.setattr(keyboard, "_send", sent.append)
     assert run(keyboard.type_text("hi")) == {"typed_characters": 2}
     assert len(sent[0]) == 4
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "Untitled - Notepad")
+    assert run(keyboard.type_text("hi")) == {"typed_characters": 2, "window": "Untitled - Notepad"}
     assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
 
 
@@ -357,3 +471,30 @@ def test_json_store_keeps_a_damaged_file(tmp_path, monkeypatch):
     assert len(broken) == 1 and "wifi password" in broken[0].read_text(encoding="utf-8")
     store.save({"notes": [{"text": "new"}]})
     assert store.load() == {"notes": [{"text": "new"}]} and broken[0].exists()
+
+
+ALREADY_OPEN = apps._already_open  # the real one (tests/conftest.py replaces it during every other test)
+
+
+def test_open_an_app_that_is_already_open_brings_it_to_front(monkeypatch, windows):
+    launched, switched = [], []
+
+    async def running(image):
+        return image in {"Code.exe", "explorer.exe"}
+
+    async def switch_to_app(name):
+        switched.append(name)
+        return {"switched_to": "main.py - ai-agent - Visual Studio Code"}
+
+    monkeypatch.setattr(apps, "_already_open", ALREADY_OPEN)
+    monkeypatch.setattr(apps, "_running", running)
+    monkeypatch.setattr(apps, "switch_to_app", switch_to_app)
+    monkeypatch.setattr(apps, "find_app", lambda name: f"{name}.lnk")
+    monkeypatch.setattr(apps, "_launch", launched.append)
+    out = run(apps.open_app("VS Code"))
+    assert out == {"opened": "VS Code", "already_open": True, "window": "main.py - ai-agent - Visual Studio Code"}
+    assert launched == [] and switched == ["VS Code"]
+    run(apps.open_app("VS Code", new_window=True))  # "open a new VS Code window"
+    run(apps.open_app("File Explorer"))  # always a new window, even though explorer.exe runs
+    run(apps.open_app("Spotify"))  # not running: started as usual
+    assert launched == ["VS Code.lnk", "File Explorer.lnk", "Spotify.lnk"] and switched == ["VS Code"]

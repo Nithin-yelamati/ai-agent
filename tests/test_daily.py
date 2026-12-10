@@ -89,6 +89,10 @@ def test_alarm_wakes_the_laptop_and_repeats(monkeypatch, windows):
     monkeypatch.setattr(reminders, "powershell", ps)
     out = run(reminders.set_alarm(time="6:30", repeat="weekdays"))
     assert out["repeat"] == "weekdays" and ps.calls[0][1]["wake"] == "1"
+    ps.outputs.append(done("ok"))
+    assert run(reminders.set_alarm(time="8:00", repeat="weekends"))["repeat"] == "weekends"
+    assert ps.calls[1][1]["repeat"] == "weekends" and "'weekends' {" in reminders.REGISTER
+    assert "Saturday,Sunday" in reminders.REGISTER
     assert "repeat must be" in run(reminders.set_alarm(time="6:30", repeat="hourly"))["error"]
     assert "Say when" in run(reminders.set_alarm())["error"]
 
@@ -124,6 +128,10 @@ def test_next_time_of_repeating_reminders():
     assert reminders.next_time(first, "weekly", NOW) == datetime(2026, 12, 7, 22, 0)  # next Monday
     friday_night = datetime(2026, 12, 4, 23, 0)
     assert reminders.next_time(datetime(2026, 11, 1, 6, 0), "weekdays", friday_night) == datetime(2026, 12, 7, 6, 0)
+    # weekends: from Tuesday the next is Saturday; on Saturday night, Sunday morning
+    assert reminders.next_time(datetime(2026, 11, 1, 8, 0), "weekends", NOW) == datetime(2026, 12, 5, 8, 0)
+    saturday_night = datetime(2026, 12, 5, 23, 0)
+    assert reminders.next_time(datetime(2026, 11, 1, 8, 0), "weekends", saturday_night) == datetime(2026, 12, 6, 8, 0)
     later = datetime(2026, 12, 25, 9, 0)
     assert reminders.next_time(later, "daily", NOW) == later  # hasn't started yet
     assert reminders.next_time(later, "none", NOW) == later
@@ -165,6 +173,22 @@ def test_cancel_reminder_by_words(monkeypatch, windows):
     assert run(reminders.cancel_reminder("Amma")) == {"cancelled": "call Amma", "kind": "reminder"}
     assert run(reminders.cancel_reminder("pay"))["matches"] == ["pay the rent", "pay the phone bill"]
     assert set(reminders.STORE.load()["items"]) == {"b", "c"}
+    assert "No reminder" in run(reminders.cancel_reminder("am"))["error"]  # whole words: not "Amma"
+
+
+def test_cancel_the_second_one_it_and_the_alarm(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    monkeypatch.setattr(reminders, "powershell", Recorder(*[done("ok")] * 7))  # 3 set, 3 cancelled
+    assert "Which reminder" in run(reminders.cancel_reminder("it"))["error"]  # nothing set yet: ask
+    run(reminders.set_reminder("pay the rent", time="9 am", day="tomorrow"))
+    run(reminders.set_alarm(time="6:30", repeat="weekdays"))
+    run(reminders.set_reminder("call Amma", time="5 pm", day="tomorrow"))
+    # read out soonest first: alarm 06:30, rent 09:00, Amma 17:00
+    assert run(reminders.cancel_reminder("it"))["cancelled"] == "call Amma"  # the one just set
+    assert run(reminders.cancel_reminder("the second one"))["cancelled"] == "pay the rent"
+    assert "Which reminder" in run(reminders.cancel_reminder("the third one"))["error"]  # one is left
+    assert run(reminders.cancel_reminder("the alarm")) == {"cancelled": "Alarm", "kind": "alarm"}
+    assert reminders.STORE.load()["items"] == {}
 
 
 # ---- notes and to-dos ----------------------------------------------------------------
@@ -191,6 +215,29 @@ def test_todos():
     assert run(notes.list_todos(include_done=True))["total"] == 3
 
 
+def test_todo_words_match_whole_words_and_skip_filler():
+    run(notes.add_todo("open the bank account"))
+    run(notes.add_todo("buy a scarf"))
+    run(notes.add_todo("pay bills"))
+    assert "No open to-do" in run(notes.complete_todo("pen"))["error"]  # not "open"
+    assert "No open to-do" in run(notes.complete_todo("car"))["error"]  # not "scarf"
+    assert run(notes.complete_todo("the bill one"))["completed"] == "pay bills"  # "bill" starts "bills"
+    assert run(notes.complete_todo("the scarf item"))["completed"] == "buy a scarf"
+    run(notes.add_note("Parking: level 2, pillar B7"))
+    assert run(notes.find_notes("my parking note"))["total"] == 1
+
+
+def test_todos_by_position_as_read_out_and_it():
+    assert "No open to-do" in run(notes.complete_todo("it"))["error"]  # nothing added yet: no guessing
+    for text in ("buy milk", "pay rent", "call the bank", "fix the item list"):
+        run(notes.add_todo(text))
+    assert run(notes.complete_todo("it"))["completed"] == "fix the item list"  # the one just added
+    assert run(notes.complete_todo("the second one"))["completed"] == "pay rent"
+    assert run(notes.remove_todo("the last one"))["removed"] == "call the bank"
+    assert "No open to-do" in run(notes.complete_todo("the fifth one"))["error"]  # only one is left
+    assert run(notes.complete_todo("1st"))["completed"] == "buy milk"
+
+
 def test_remove_todo_and_clear_done():
     run(notes.add_todo("buy milk"))
     run(notes.add_todo("pay phone bill"))
@@ -209,6 +256,9 @@ def test_same_todo_is_not_added_twice():
     assert again == {"already_on_list": "Call the bank", "id": first["id"], "open_todos": 1}
     run(notes.complete_todo("bank"))
     assert "added_todo" in run(notes.add_todo("call the bank"))  # done before: a new one is fine
+    run(notes.add_todo("Buy milk."))
+    assert "already_on_list" in run(notes.add_todo("buy  milk"))
+    assert "added_todo" in run(notes.add_todo("buy milk powder"))
 
 
 # ---- weather, news, briefing ---------------------------------------------------------
@@ -255,6 +305,17 @@ def test_weather_tomorrow(monkeypatch):
     })
     assert run(briefing.get_weather("Hyderabad", day="tomorrow")) == {
         "place": "Hyderabad", "tomorrow": "thunderstorm, 18 to 25°C", "chance_of_rain": "80%"}
+
+
+def test_weather_and_news_say_when_offline(monkeypatch):
+    def no_internet(request):
+        raise httpx.ConnectError("getaddrinfo failed")
+
+    monkeypatch.setattr(briefing, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(no_internet)))
+    assert "internet" in run(briefing.get_weather("Hyderabad"))["error"]
+    assert "internet" in run(briefing.get_news())["error"]
+    fake_http(monkeypatch, {briefing.NEWS_URL: "<html><body>Before you continue to Google</body"})
+    assert "couldn't get the news" in run(briefing.get_news())["error"]  # a consent page, not a feed
 
 
 def test_briefing_survives_a_failing_source(monkeypatch):
@@ -304,6 +365,41 @@ class FakeGoogle:
 
 def b64(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def test_html_mail_reads_as_plain_text():
+    html = ("<html><head><title>Offer</title><style>.btn{color:red}</style></head><body>"
+            "<script>track()</script><!-- hidden --><p>Hi Jai,&nbsp;your bill is &#8377;499 &amp; due on "
+            "<b>5 Jan</b>.</p></body></html>")
+    assert google.html_to_text(html) == "Hi Jai, your bill is ₹499 & due on 5 Jan ."
+    data = base64.urlsafe_b64encode(html.encode()).decode().rstrip("=")
+    assert google._plain_text({"mimeType": "text/html", "body": {"data": data}}).startswith("Hi Jai,")
+
+
+def test_pick_email_the_way_people_say_it(monkeypatch):
+    listed = [("m1", "t1"), ("m2", "t2"), ("m3", "t3")]
+    monkeypatch.setattr(google, "_recent", {"listed": listed, "last": None})
+    for said, want in [("second", "m2"), ("the second one", "m2"), ("2", "m2"), ("2nd", "m2"),
+                       ("number 3", "m3"), ("the last email", "m3"), ("first mail", "m1"), ("that one", "m1")]:
+        assert google._pick(said)[0] == want, said
+    assert google._pick("fifth") is None  # only three were listed
+    assert google._pick("18c2fA9b") == ("18c2fA9b", "18c2fA9b")  # an id is kept as it was
+
+
+def test_expired_google_login_asks_to_sign_in_again(monkeypatch, tmp_path):
+    from google.auth.exceptions import RefreshError
+
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(google, "_services", {})
+    google.token_path().write_text("{}", encoding="utf-8")
+
+    def expired():
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+
+    monkeypatch.setattr(google, "_credentials", expired)
+    assert run(google.list_events()) == google.NOT_CONNECTED
+    assert not google.token_path().exists() and (tmp_path / "google_token.expired.json").exists()
+    assert not google.is_connected()  # the briefing skips Google until the owner signs in again
 
 
 def test_google_not_connected():
@@ -461,6 +557,9 @@ def test_full_number(said, full):
 def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
     opened, enters = [], []
     monkeypatch.setattr(whatsapp, "LOAD_SECONDS", 0)
+    monkeypatch.setattr(whatsapp, "WAIT_FOR_FRONT", 0.05)
+    monkeypatch.setattr(whatsapp, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(whatsapp, "COLD_START_EXTRA", 0)
     monkeypatch.setattr(whatsapp, "_open", opened.append)
     monkeypatch.setattr(whatsapp, "_press_enter", lambda: enters.append(1))
     monkeypatch.setattr(whatsapp, "foreground_app", lambda: "chrome.exe")
@@ -470,11 +569,21 @@ def test_whatsapp_sends_only_when_it_is_in_front(monkeypatch, windows):
     assert run(whatsapp.send_whatsapp("+919876543210", "Running late")) == {"sent_whatsapp_to": "+919876543210"}
     assert enters == [1] and "text=Running+late" in opened[-1]
     assert "country code" in run(whatsapp.send_whatsapp("12345", "x"))["error"]
+    # a cold start: WhatsApp comes to the front only on the third look, and is still there for Enter
+    fronts = iter(["explorer.exe", "explorer.exe", "WhatsApp.exe", "WhatsApp.exe"])
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: next(fronts))
+    assert run(whatsapp.send_whatsapp("+919876543210", "On my way")) == {"sent_whatsapp_to": "+919876543210"}
+    assert enters == [1, 1]
+    # it came up, but the owner switched away before Enter: don't press it
+    fronts = iter(["WhatsApp.exe", "chrome.exe"])
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: next(fronts))
+    assert "didn't send" in run(whatsapp.send_whatsapp("+919876543210", "x"))["error"]
+    assert enters == [1, 1]
 
 
 def test_browser(monkeypatch):
     opened = []
-    monkeypatch.setattr(browser, "_open", opened.append)
+    monkeypatch.setattr(browser, "_open", lambda url: opened.append(url) or True)
     assert browser.site_url("github.com") == "https://github.com"
     assert browser.site_url("javascript:alert(1)") is None and browser.site_url("cheap flights") is None
     assert "isn't a web address" in run(browser.open_website("file:///C:/secret"))["error"]
@@ -502,7 +611,8 @@ def test_wifi_off_waits_for_the_reply(monkeypatch, windows):
     switched = []
 
     async def switch(kind, label, on):
-        switched.append(on)
+        held = [t for t in system._background if not t.done()]
+        switched.append((on, len(held)))  # the task doing this is held, so it can't be garbage-collected
         return {}
 
     monkeypatch.setattr(system, "_switch", switch)
@@ -515,7 +625,8 @@ def test_wifi_off_waits_for_the_reply(monkeypatch, windows):
         return out
 
     assert "turning off" in run(scenario())["Wi-Fi"]
-    assert switched == [False]
+    assert switched == [(False, 1)]
+    assert not system._background  # let go once it finished
 
 
 def test_read_screen_deletes_the_capture(monkeypatch, windows):
@@ -579,6 +690,25 @@ def offline_tools(monkeypatch):
 def test_offline_commands(offline_tools, said, tool, reply):
     assert run(offline.handle(said)) == reply
     assert offline_tools[-1][0] == tool
+
+
+def test_offline_switch_to_it_says_which_app(monkeypatch, windows):
+    from app.tools import _shell
+
+    monkeypatch.setattr(offline.apps, "is_windows", lambda: True)
+    monkeypatch.setattr(offline.apps, "find_app", lambda n: r"C:\Spotify.exe")
+    monkeypatch.setattr(offline.apps, "_launch", lambda target: None)
+    monkeypatch.setattr(offline.apps, "powershell", lambda script, **kw: _ps_answer("Spotify Premium\n"))
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "")
+    assert run(offline.handle("switch to it")) == "Which app? Say its name."
+    assert run(offline.handle("open Spotify")) == "Opening Spotify."
+    assert run(offline.handle("switch to it")) == "Switched to Spotify."
+
+
+async def _ps_answer(stdout):
+    import subprocess
+
+    return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
 
 
 def test_offline_notes_todos_and_unknown(offline_tools):
@@ -689,6 +819,48 @@ def test_tool_log_lines_reach_the_widget():
     assert got == [("tool", "open_app")]
 
 
+def test_cancel_an_event_the_way_people_say_it(monkeypatch):
+    cal = FakeGoogle({"list": {"items": [
+        {"id": "e1", "summary": "Standup", "start": {"dateTime": "2026-12-01T10:00:00+05:30"}},
+        {"id": "e2", "summary": "Dentist appointment", "start": {"dateTime": "2026-12-01T15:00:00+05:30"}},
+        {"id": "e3", "summary": "Dinner with Ravi", "start": {"dateTime": "2026-12-01T20:00:00+05:30"}}]},
+        "insert": {"id": "new1"}, "delete": ""})
+    monkeypatch.setitem(google._services, "calendar", cal)
+    assert "Which event" in run(google.cancel_event("it"))["error"]  # nothing added yet: ask
+    run(google.create_event("Team sync", "16:00", day="2030-01-07"))
+    assert run(google.cancel_event("the team sync")) == {"cancelled_event": "Team sync"}
+    assert cal.log[-1] == ("delete", {"calendarId": "primary", "eventId": "new1"})
+    assert "Which event" in run(google.cancel_event("it"))["error"]  # it's gone now
+
+    run(google.list_events("today"))
+    assert run(google.cancel_event("the second one")) == {"cancelled_event": "Dentist appointment"}
+    assert run(google.cancel_event("the dinner")) == {"cancelled_event": "Dinner with Ravi"}
+    assert "No event matches" in run(google.cancel_event("gym"))["error"]
+    assert "Which event" in run(google.cancel_event("the third one"))["error"]  # only Standup is left
+    assert cal.log[-1][1]["eventId"] == "e3"  # nothing else was deleted
+
+
+def test_move_an_event_keeps_its_length_and_day(monkeypatch):
+    cal = FakeGoogle({
+        "list": {"items": [{"id": "e1", "summary": "Standup", "start": {"date": "2030-01-07"}},
+                           {"id": "e2", "summary": "Design review"}]},
+        "get": {"start": {"dateTime": "2030-01-07T10:00:00+05:30"}, "end": {"dateTime": "2030-01-07T10:45:00+05:30"}},
+        "patch": {}})
+    monkeypatch.setitem(google._services, "calendar", cal)
+    run(google.list_events("2030-01-07"))
+    out = run(google.move_event("the design review", "5 pm"))
+    assert out == {"moved_event": "Design review", "when": "Monday 7 January at 17:00"}
+    body = cal.log[-1][1]["body"]
+    assert body["start"]["dateTime"].startswith("2030-01-07T17:00") and body["end"]["dateTime"].startswith(
+        "2030-01-07T17:45")  # same day, still 45 minutes
+    run(google.move_event("the second one", "9:30", day="2030-01-08"))
+    assert cal.log[-1][1]["body"]["start"]["dateTime"].startswith("2030-01-08T09:30")
+
+    cal.results["get"] = {"start": {"date": "2030-01-07"}, "end": {"date": "2030-01-08"}}
+    assert "all-day" in run(google.move_event("standup", "11:00"))["error"]
+    assert "Which event" in run(google.move_event("it", "11:00"))["error"]
+
+
 # ---- the agent ---------------------------------------------------------------------------------
 
 
@@ -696,7 +868,7 @@ def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
     assert {t.name for t in tools if t.confirm} == {"delete_note", "remove_todo", "reply_email", "send_email",
-                                                  "send_whatsapp"}
+                                                  "send_whatsapp", "send_written_email", "cancel_event"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):
@@ -883,3 +1055,93 @@ def test_offline_shortcuts(offline_tools, monkeypatch):
     assert pressed == ["copy", "paste", "undo", "redo", "select_all", "save", "cut"]
     assert run(offline.handle("copy the file to my desktop")) is None  # needs the AI
     assert run(offline.handle("save this as a note")) is None
+
+
+def test_stop_stops_the_scrolling_without_asking_the_ai(monkeypatch):
+    from app.tools import browser
+
+    async def online():
+        return True
+
+    class Coordinator(EchoBrain):
+        stopped = []
+
+        def stop_background(self, call_id):
+            self.stopped.append(call_id)
+            return False
+
+    scrolling = {"on": True}
+    monkeypatch.setattr(browser, "is_scrolling", lambda: scrolling["on"])
+    monkeypatch.setattr(browser, "stop_scrolling", lambda: scrolling.update(on=False) or True)
+    brain = offline.OfflineFallbackBrain(Coordinator("From the AI."), is_online=online)
+    assert run(collect(brain.respond(CTX, [], "Jarvis, stop."))) == ["Stopped."]
+    assert not scrolling["on"] and Coordinator.stopped == ["c"]  # a background request stops too
+    te = CallContext(call_id="t", direction="local", language="te-IN", from_number="local", to_number="local")
+    scrolling["on"] = True
+    assert run(collect(brain.respond(te, [], "ఆపు"))) == ["ఆపేశాను."]
+    # nothing scrolling: "stop" goes to the AI as before; "stop the music" is never a plain stop
+    assert run(collect(brain.respond(CTX, [], "stop"))) == ["From the AI."]
+    scrolling["on"] = True
+    assert run(collect(brain.respond(CTX, [], "stop the music"))) == ["From the AI."] and scrolling["on"]
+
+
+def test_offline_scroll_commands(monkeypatch):
+    from app.tools import browser
+
+    did = []
+
+    async def browser_control(action, browser=None, number=None):
+        did.append(action)
+        return {"scrolling": action}
+
+    monkeypatch.setattr(browser, "browser_control", browser_control)
+    monkeypatch.setattr(browser, "stop_scrolling", lambda: True)
+    assert "Say stop" in run(offline.handle("scroll down"))
+    assert "Say stop" in run(offline.handle("keep scrolling"))
+    assert "Say stop" in run(offline.handle("scroll up the page"))
+    assert run(offline.handle("stop scrolling")) == "Stopped."
+    assert did == ["auto_scroll_down", "auto_scroll_down", "auto_scroll_up"]
+
+
+def test_write_an_email_in_the_browser_then_send_it_after_yes(monkeypatch):
+    from app.tools import _shell, keyboard
+    from app.tools import browser as web
+
+    opened, keys = [], []
+
+    async def go(url, browser=None, new_tab=False):
+        opened.append(url)
+        return "chrome"
+
+    monkeypatch.setattr(web, "_go", go)
+    monkeypatch.setattr(keyboard, "_send", keys.append)
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    monkeypatch.setattr(google, "_draft", {})
+    assert "full email address" in run(google.write_email("Ravi", "Hi", "x"))["error"]
+
+    out = run(google.write_email("ravi@example.com", "Running late", "Hi Ravi, I'll be 10 minutes late & sorry."))
+    assert out["written_to"] == "ravi@example.com" and "Nothing is sent" in out["next"]
+    assert opened[-1].startswith("https://mail.google.com/mail/?view=cm&fs=1&to=ravi%40example.com&su=Running+late")
+    assert "late+%26+sorry" in opened[-1] and keys == []  # written, not sent
+
+    assert "not hemanth@x.com" in run(google.send_written_email("hemanth@x.com"))["error"]  # asked about Ravi
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "Inbox - WhatsApp")
+    assert "isn't in front" in run(google.send_written_email("ravi@example.com"))["error"] and keys == []
+    monkeypatch.setattr(_shell, "foreground_title", lambda: "Compose Mail - Gmail - Google Chrome")
+    assert run(google.send_written_email("Ravi@Example.com")) == {"sent_email_to": "ravi@example.com",
+                                                               "subject": "Running late"}
+    assert keys == [keyboard.chord((0x11, 0x0D))]  # Ctrl+Enter, once
+    assert "no email written" in run(google.send_written_email("ravi@example.com"))["error"]  # never twice
+
+
+def test_write_email_says_so_when_no_browser_could_start(monkeypatch):
+    from app.tools import browser as web
+
+    async def go(url, browser=None, new_tab=False):
+        return web.NOT_OPENED
+
+    monkeypatch.setattr(web, "_go", go)
+    monkeypatch.setattr(google, "_draft", {})
+    out = run(google.write_email("ravi@example.com", "Hi", "Running late"))
+    assert "couldn't start a web browser" in out["error"]
+    assert google._draft == {}  # nothing was written, so nothing can be sent
