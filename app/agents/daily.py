@@ -17,8 +17,11 @@ Calendar, Gmail and WhatsApp.
 Rules:
 - Times: pass the clock time as said ("17:30", "7 am", "9 at night") and the day as "today",
   "tomorrow", a weekday, a date ("24 December") or YYYY-MM-DD. For "in 20 minutes" use
-  in_minutes. "Every day" -> repeat daily.
-- To cancel a reminder or tick off a to-do you don't have an id for, list them first.
+  in_minutes. "Every day" -> repeat daily; "every weekend" -> weekends.
+- "Cancel it", "tick off the second one", "delete the dentist one": right after setting or listing
+  reminders, to-dos or calendar events, pass those words as they are (cancel_reminder,
+  complete_todo, remove_todo, cancel_event); the tools know which one. If a tool says it isn't
+  clear, list them and ask {owner} which one.
 - "Take X off my list" / "I don't need to do X" is remove_todo (not complete_todo); "clear the
   finished ones" is clear_done_todos. Adding a to-do that's already there is fine: say it's
   already on the list.
@@ -52,7 +55,8 @@ class DailyAgent(ToolLoopAgent):
             name="daily",
             description="The owner's daily organiser: sets, lists and cancels reminders and alarms; keeps "
                         "notes and a to-do list; tells the weather and news; gives the morning briefing; "
-                        "reads and adds Google Calendar events; reads, summarises, writes and replies to Gmail; "
+                        "reads, adds and cancels Google Calendar events; reads, summarises, writes and "
+                        "replies to Gmail; "
                         "sends WhatsApp messages from the laptop; sends notes and links to the owner's phone.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=daily_tools(),

@@ -27,6 +27,9 @@ def no_real_open_apps(monkeypatch):
     from app.tools import reminders
 
     monkeypatch.setattr(reminders, "_last_set", {"id": None})
+    from app.tools import google
+
+    monkeypatch.setattr(google, "_events", {"listed": [], "last": None})
 
 
 @pytest.fixture(autouse=True)

@@ -819,6 +819,27 @@ def test_tool_log_lines_reach_the_widget():
     assert got == [("tool", "open_app")]
 
 
+def test_cancel_an_event_the_way_people_say_it(monkeypatch):
+    cal = FakeGoogle({"list": {"items": [
+        {"id": "e1", "summary": "Standup", "start": {"dateTime": "2026-12-01T10:00:00+05:30"}},
+        {"id": "e2", "summary": "Dentist appointment", "start": {"dateTime": "2026-12-01T15:00:00+05:30"}},
+        {"id": "e3", "summary": "Dinner with Ravi", "start": {"dateTime": "2026-12-01T20:00:00+05:30"}}]},
+        "insert": {"id": "new1"}, "delete": ""})
+    monkeypatch.setitem(google._services, "calendar", cal)
+    assert "Which event" in run(google.cancel_event("it"))["error"]  # nothing added yet: ask
+    run(google.create_event("Team sync", "16:00", day="2030-01-07"))
+    assert run(google.cancel_event("the team sync")) == {"cancelled_event": "Team sync"}
+    assert cal.log[-1] == ("delete", {"calendarId": "primary", "eventId": "new1"})
+    assert "Which event" in run(google.cancel_event("it"))["error"]  # it's gone now
+
+    run(google.list_events("today"))
+    assert run(google.cancel_event("the second one")) == {"cancelled_event": "Dentist appointment"}
+    assert run(google.cancel_event("the dinner")) == {"cancelled_event": "Dinner with Ravi"}
+    assert "No event matches" in run(google.cancel_event("gym"))["error"]
+    assert "Which event" in run(google.cancel_event("the third one"))["error"]  # only Standup is left
+    assert cal.log[-1][1]["eventId"] == "e3"  # nothing else was deleted
+
+
 # ---- the agent ---------------------------------------------------------------------------------
 
 
@@ -826,7 +847,7 @@ def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
     assert {t.name for t in tools if t.confirm} == {"delete_note", "remove_todo", "reply_email", "send_email",
-                                                  "send_whatsapp", "send_written_email"}
+                                                  "send_whatsapp", "send_written_email", "cancel_event"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):

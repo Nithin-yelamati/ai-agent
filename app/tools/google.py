@@ -116,6 +116,11 @@ def _local(dt: datetime) -> str:
 
 # ---- Calendar -------------------------------------------------------------------
 
+# Events read out last ([(id, title)], in that order) and the one just added, for "cancel the second one"
+# / "cancel it".
+_events: dict = {"listed": [], "last": None}
+EVENT_FILLER = {"the", "my", "a", "an", "one", "meeting", "event", "appointment"}
+
 
 def _event_summary(e: dict) -> dict:
     start = e.get("start", {})
@@ -138,7 +143,9 @@ async def list_events(day: str = "today") -> dict:
     result = await _run(cal.events().list(
         calendarId="primary", timeMin=_local(start), timeMax=_local(start + timedelta(days=1)),
         singleEvents=True, orderBy="startTime", maxResults=15))
-    events = [_event_summary(e) for e in result.get("items", [])]
+    items = result.get("items", [])
+    _events["listed"] = [(e.get("id", ""), e.get("summary", "(no title)")) for e in items]
+    events = [_event_summary(e) for e in items]
     return {"day": f"{chosen:%A %d %B}", "events": events}
 
 
@@ -156,7 +163,45 @@ async def create_event(title: str, time: str, day: str = "", duration_minutes: i
     if location:
         body["location"] = location
     event = await _run(cal.events().insert(calendarId="primary", body=body))
+    _events["last"] = (event.get("id"), title)
     return {"created": title, "when": _when.spoken(start, datetime.now()), "id": event.get("id")}
+
+
+def _which_event(said: str) -> list[tuple[str, str]] | None:
+    """Events the owner means: "it" (the one just added), "the second one" (as list_events read them
+    out), an id, or words from the title. None = not clear: ask."""
+    listed: list = _events["listed"]
+    said = (said or "").strip()
+    if _pick_from.is_this_one(said):
+        return [_events["last"]] if _events["last"] else None
+    if _pick_from.position(said) is not None:
+        n = _pick_from.which_number(said, len(listed))
+        return [listed[n - 1]] if n else None
+    if hit := [e for e in listed if e[0] == said]:
+        return hit
+    words = [w for w in re.findall(r"\w+", said.lower()) if w not in EVENT_FILLER]
+    known = listed + [e for e in [_events["last"]] if e and e not in listed]  # "cancel the team sync" I just added
+    return [e for e in known if words and all(
+        any(t.startswith(w) for t in re.findall(r"\w+", e[1].lower())) for w in words)]
+
+
+async def cancel_event(which: str) -> dict:
+    cal = service("calendar")
+    if cal is None:
+        return NOT_CONNECTED
+    hits = _which_event(which)
+    if hits is None:
+        return {"error": "Which event? Read the day's events (list_events) and ask the owner."}
+    if not hits:
+        return {"error": f"No event matches {which!r} in the events I read out; use list_events first."}
+    if len(hits) > 1:
+        return {"error": "Several events match; which one?", "matches": [t for _, t in hits[:5]]}
+    event_id, title = hits[0]
+    await _run(cal.events().delete(calendarId="primary", eventId=event_id))
+    _events["listed"] = [e for e in _events["listed"] if e[0] != event_id]
+    if _events["last"] and _events["last"][0] == event_id:
+        _events["last"] = None
+    return {"cancelled_event": title}
 
 
 # ---- Gmail ----------------------------------------------------------------------
@@ -384,6 +429,11 @@ def get_tools() -> list[Tool]:
                     duration_minutes={"type": "integer", "description": "default 60"},
                     location={"type": "string"}),
              create_event),
+        Tool("cancel_event",
+             "Delete an event from the owner's Google Calendar: 'it' (the one just added), 'the second one' "
+             "(as list_events read them out), or words from its title ('the dentist one').",
+             params(["which"], which={"type": "string"}), cancel_event,
+             confirm="Delete {which} from your calendar?"),
         Tool("list_emails",
              "List emails in the owner's Gmail inbox (unread by default), with sender, subject and id. "
              "query takes Gmail search words, e.g. 'from:amazon'.",
