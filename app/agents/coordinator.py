@@ -298,6 +298,46 @@ class InboxLLM:
         return await self.inner.generate(system=system, messages=messages, tools=tools)
 
 
+# "Opening Chrome" with no tool call opens nothing. Earlier replies sit in the history as plain text
+# ("Opening Edge."), so the model can copy that and only *say* it (10 Dec log: 0/13 with real Gemini).
+_CLAIM = re.compile(
+    r"\b(opening|closing|searching|playing|launching|switching to|turning (on|off)|starting|sending|"
+    r"calling|setting (the |an? |your )?(volume|alarm|reminder|brightness|timer))\b"
+    r"|\bI'?ve (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
+    r"|చేస్తున్నాను|చేశాను|చేసాను|పెడుతున్నాను|పెట్టాను|తెరుస్తున్నాను|తెరిచాను"
+    r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी",
+    re.I)
+CLAIM_NUDGE = ("You said {said!r} but called no tool, so nothing happened. If a tool can do it, call it now; "
+               "otherwise say plainly that you can't.")
+
+
+def claims_action(text: str) -> bool:
+    return bool(text) and bool(_CLAIM.search(text))
+
+
+class ActLLM:
+    """The Coordinator's LLM: if the first answer to a request claims an action ("Opening Chrome")
+    without calling any tool, ask once more, so the tool really runs (or it says it can't)."""
+
+    def __init__(self, inner: LLM) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]):
+        response = await self.inner.generate(system=system, messages=messages, tools=tools)
+        first_step = bool(messages) and messages[-1].role == "user"  # no tool has run in this request yet
+        if not (first_step and tools and not response.tool_calls and claims_action(response.text)):
+            return response
+        log.info("coordinator claimed an action without a tool (%r): asking again", response.text[:80])
+        # Without the earlier turns: their plain-text "Opening Edge." replies are what it copies.
+        # The request and its own claim ("Opening Chrome") still say what to do.
+        again = [messages[-1], LLMMessage(role="assistant", content=response.text),
+                 LLMMessage(role="user", content=CLAIM_NUDGE.format(said=response.text))]
+        return await self.inner.generate(system=system, messages=again, tools=tools)
+
+
 # What a specialist really did. Its reply is its own words ("I clicked Enable Editing"), so the
 # Coordinator also gets the tools it called and can tell when the words claim more than that.
 _TOOLS_USED: contextvars.ContextVar[list | None] = contextvars.ContextVar("tools_used", default=None)
@@ -565,7 +605,8 @@ class CoordinatorBrain:
                 coordinator.tools[tool.name] = tool
             coordinator.instructions += TOOL_SEARCH_RULE
             llm = ToolSearchLLM(llm, index)
-        coordinator.llm = InboxLLM(llm, self.owner)  # the inbox note goes in first, then tools are chosen
+        # the inbox note goes in first, then tools are chosen; a claim with no tool is asked again
+        coordinator.llm = ActLLM(InboxLLM(llm, self.owner))
         return coordinator
 
     @property
