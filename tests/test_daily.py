@@ -200,8 +200,22 @@ def test_notes():
     assert [n["text"] for n in run(notes.find_notes("birthday"))["notes"]] == ["Ravi's birthday is 3 March"]
     assert run(notes.find_notes())["total"] == 2
     nid = run(notes.find_notes("wifi"))["notes"][0]["id"]
-    assert run(notes.delete_note(nid)) == {"deleted": nid}
+    assert run(notes.delete_note(nid)) == {"deleted": nid, "note": "wifi password is on the router"}
     assert "error" in run(notes.add_note("  "))
+
+
+def test_delete_the_second_note_or_it():
+    assert "Which note" in run(notes.delete_note("it"))["error"]  # nothing saved or found yet
+    for text in ("gate code 4521", "parking level 2", "parking pillar B7"):
+        run(notes.add_note(text))
+    assert run(notes.delete_note("it"))["note"] == "parking pillar B7"  # the one just saved
+    assert run(notes.find_notes("parking"))["total"] == 1
+    assert run(notes.delete_note("that one"))["note"] == "parking level 2"  # the only one found
+    run(notes.add_note("wifi is on the router"))
+    run(notes.find_notes())  # newest first: wifi, gate code
+    assert run(notes.delete_note("the second one"))["note"] == "gate code 4521"
+    assert "Which note" in run(notes.delete_note("the third one"))["error"]
+    assert "Which note" in run(notes.delete_note("nope"))["error"]
 
 
 def test_todos():

@@ -51,6 +51,26 @@ def _which_todos(item: str, open_todos: list[dict], todos: list[dict]) -> list[d
     return [t for t in open_todos if _has_words(t["text"], item)]
 
 
+# The notes find_notes read out (ids, in that order) and the one just saved: "delete the second one" / "delete it".
+_notes_seen: dict = {"found": [], "last": None}
+
+
+def _which_note(said: str, notes: list[dict]) -> str | None:
+    """The id of the note meant; None when it isn't clear."""
+    said = (said or "").strip()
+    if any(n["id"] == said for n in notes):
+        return said
+    found = [i for i in _notes_seen["found"] if any(n["id"] == i for n in notes)]
+    if _pick.position(said) is not None:
+        n = _pick.which_number(said, len(found))
+        return found[n - 1] if n else None
+    if _pick.is_this_one(said):
+        if len(found) == 1:  # "delete it" right after finding one note
+            return found[0]
+        return _notes_seen["last"] if not found else None
+    return None
+
+
 async def add_note(text: str) -> dict:
     if not text.strip():
         return {"error": "The note is empty."}
@@ -58,23 +78,27 @@ async def add_note(text: str) -> dict:
     note = {"id": new_id(), "text": text.strip(), "date": _today()}
     data["notes"].append(note)
     STORE.save(data)
+    _notes_seen["last"] = note["id"]
     return {"saved_note": note["text"], "id": note["id"]}
 
 
 async def find_notes(query: str = "") -> dict:
     notes = [n for n in STORE.load()["notes"] if _has_words(n["text"], query)]
     notes.reverse()  # newest first
+    _notes_seen["found"] = [n["id"] for n in notes[:SHOW]]
     return {"notes": notes[:SHOW], "total": len(notes)}
 
 
 async def delete_note(note_id: str) -> dict:
     data = STORE.load()
-    kept = [n for n in data["notes"] if n["id"] != note_id]
-    if len(kept) == len(data["notes"]):
-        return {"error": f"No note with id {note_id}; use find_notes."}
-    data["notes"] = kept
+    if (note_id := _which_note(note_id, data["notes"])) is None:
+        return {"error": "Which note? Use find_notes, read them out and ask the owner."}
+    gone = next(n for n in data["notes"] if n["id"] == note_id)
+    data["notes"] = [n for n in data["notes"] if n is not gone]
     STORE.save(data)
-    return {"deleted": note_id}
+    if _notes_seen["last"] == note_id:
+        _notes_seen["last"] = None
+    return {"deleted": note_id, "note": gone["text"]}
 
 
 async def add_todo(text: str) -> dict:
@@ -140,7 +164,8 @@ def get_tools() -> list[Tool]:
              params(["text"], text={"type": "string"}), add_note),
         Tool("find_notes", "Find saved notes containing some words, newest first; empty query = latest notes.",
              params([], query={"type": "string"}), find_notes),
-        Tool("delete_note", "Delete a saved note by its id (from find_notes).",
+        Tool("delete_note", "Delete a saved note: its id, 'the second one' as find_notes read them out, or "
+             "'it' (the note just saved, or the only one found).",
              params(["note_id"], note_id={"type": "string"}), delete_note,
              confirm="Delete that note?"),
         Tool("add_todo", "Add an item to the owner's to-do list, e.g. 'buy milk'.",
