@@ -126,6 +126,28 @@ def test_close_app_finds_an_unknown_app_by_its_description(monkeypatch, windows)
     assert "won't close" in run(apps.close_app("Windows Explorer"))["error"]
 
 
+def test_close_it_means_the_app_just_opened(monkeypatch, windows):
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\\Windows\\notepad.exe")
+    monkeypatch.setattr(apps, "_launch", lambda target: None)
+    assert run(apps.close_app("it")) == apps.WHICH_APP  # nothing opened yet: ask, don't guess
+    run(apps.open_app("Notepad"))
+    shell = Recorder(done('"notepad.exe","9"'), done("SUCCESS"))
+    monkeypatch.setattr(apps, "run", shell)
+    assert run(apps.close_app("it")) == {"closed": "Notepad"}
+    assert shell.calls[1][0][0] == ["taskkill", "/IM", "notepad.exe"]
+    assert run(apps.close_app("that one")) == apps.WHICH_APP  # it's closed: no longer "it"
+
+
+def test_switch_to_it_goes_back_to_the_app_just_opened(monkeypatch, windows):
+    monkeypatch.setattr(apps, "find_app", lambda n: r"C:\\spotify.exe")
+    monkeypatch.setattr(apps, "_launch", lambda target: None)
+    run(apps.open_app("Spotify"))
+    ps = Recorder(done("Spotify Premium\n"))
+    monkeypatch.setattr(apps, "powershell", ps)
+    assert run(apps.switch_to_app("that")) == {"switched_to": "Spotify Premium"}
+    assert ps.calls[0][1] == {"query": "spotify", "process": "spotify"}
+
+
 def test_switch_to_app_passes_the_name_as_data_not_code(monkeypatch, windows):
     ps = Recorder(done("Inbox - Google Chrome\n"), done(""))
     monkeypatch.setattr(apps, "powershell", ps)

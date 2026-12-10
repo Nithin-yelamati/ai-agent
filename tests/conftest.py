@@ -20,6 +20,7 @@ def no_real_open_apps(monkeypatch):
         return None
 
     monkeypatch.setattr(apps, "_already_open", nothing_open)
+    monkeypatch.setattr(apps, "_last_app", {"name": None})
 
 
 @pytest.fixture(autouse=True)

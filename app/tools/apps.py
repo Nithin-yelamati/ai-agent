@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.agents.base import Tool, params
+from app.tools import _pick
 from app.tools._shell import NOT_WINDOWS, is_windows, powershell, run
 
 
@@ -55,6 +56,15 @@ KNOWN_APPS: dict[str, KnownApp] = {
 # Never close these: it would kill the desktop, Windows itself, or the assistant.
 PROTECTED = {"explorer.exe", "python.exe", "pythonw.exe", "py.exe", "svchost.exe", "csrss.exe",
              "winlogon.exe", "lsass.exe", "dwm.exe", "services.exe", "smss.exe", "system", "wininit.exe"}
+
+# The app last opened or brought up, so "close it" / "switch to that" knows which one.
+_last_app: dict[str, str | None] = {"name": None}
+WHICH_APP = {"error": "Which app? Ask the owner."}
+
+
+def _said_app(name: str) -> str | None:
+    """The app the owner means: "it" / "that one" is the last one opened; None if there isn't one."""
+    return _last_app["name"] if _pick.is_this_one(name) else name
 
 
 def normalize(name: str) -> str:
@@ -171,6 +181,7 @@ async def open_app(name: str, new_window: bool = False) -> dict:
 
         if key := browser.browser_key(normalize(name)):
             browser._last_browser["name"] = key
+        _last_app["name"] = name
         return {"opened": name, "already_open": True, "window": title}
     target = await asyncio.to_thread(find_app, name)
     if target is None:
@@ -190,6 +201,7 @@ async def open_app(name: str, new_window: bool = False) -> dict:
         await asyncio.to_thread(_launch, target)
     if key:  # "open Brave": websites and videos go there next
         browser._last_browser["name"] = key
+    _last_app["name"] = name
     return {"opened": name}
 
 
@@ -224,6 +236,8 @@ async def _process_by_description(key: str) -> str | None:
 async def close_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if (name := _said_app(name)) is None:
+        return WHICH_APP
     key = normalize(name)
     known = KNOWN_APPS.get(key)
     image = known.process if known else f"{key.replace(' ', '')}.exe"
@@ -240,12 +254,16 @@ async def close_app(name: str) -> dict:
     out = await run(["taskkill", "/IM", image])
     if out.returncode != 0:
         return {"error": f"Couldn't close {name}: {(out.stderr or out.stdout).strip()[:200]}"}
+    if _last_app["name"] == name:  # it's gone now: a later "close it" mustn't mean it
+        _last_app["name"] = None
     return {"closed": name}
 
 
 async def switch_to_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
+    if (name := _said_app(name)) is None:
+        return WHICH_APP
     key = normalize(name)
     known = KNOWN_APPS.get(key)
     process = (known.process if known else key.replace(" ", "")).lower().removesuffix(".exe")
@@ -259,6 +277,7 @@ async def switch_to_app(name: str) -> dict:
     title = out.stdout.strip()
     if not title:
         return {"error": f"There's no open window for {name}."}
+    _last_app["name"] = name
     return {"switched_to": title[:80]}
 
 
@@ -272,7 +291,8 @@ def get_tools() -> list[Tool]:
              open_app),
         Tool("close_app",
              "Close a running application by name, e.g. 'Chrome'. The app may ask to save unsaved work.",
-             params(["name"], name={"type": "string"}), close_app,
+             params(["name"], name={"type": "string", "description": "'it' = the app just opened"}),
+             close_app,
              confirm="Close {name}? Unsaved work may be lost."),
         Tool("switch_to_app",
              "Bring an already open app or window to the front, e.g. 'Chrome', 'WhatsApp', or a word "
