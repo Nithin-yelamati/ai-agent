@@ -8,6 +8,7 @@ serviceAccountKey*.json
 __pycache__/
 *.pyc
 .venv/
+.venv-ci/
 venv/
 .pytest_cache/
 .ruff_cache/

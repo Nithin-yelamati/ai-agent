@@ -287,7 +287,7 @@ async def first_video(query: str) -> str | None:
 _last_youtube: dict = {"query": "", "browser": None, "result": 0}
 
 
-async def play_youtube(query: str = "", browser: str | None = None, result: int = 0) -> dict:
+async def play_youtube(query: str = "", browser: str | None = None, result: int = 0, again: bool = False) -> dict:
     follow_up = not (query or "").strip()  # "play the second one": same search, same browser
     query = (query or "").strip() or _last_youtube["query"]
     if not query:
@@ -295,7 +295,9 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
                          "Ask the owner what to play (a song or video name)."}
     if follow_up:
         browser = browser or _last_youtube["browser"]
-        if not result:  # "play another one" / "the next video": the one after the last played
+        if again and not result:  # "play that again": the same one
+            result = _last_youtube.get("result", 0) or 1
+        elif not result:  # "play another one" / "the next video": the one after the last played
             result = _last_youtube.get("result", 0) + 1
     result = max(1, int(result or 1))
     try:
@@ -339,6 +341,7 @@ BROWSER_KEYS: dict[str, tuple[int, ...]] = {
     "top_of_page": (VK_HOME,),
     "bottom_of_page": (VK_END,),
     "fullscreen": (VK_F11,),
+    "last_tab": (VK_CONTROL, ord("9")),
     "zoom_in": (VK_CONTROL, VK_OEM_PLUS),
     "zoom_out": (VK_CONTROL, VK_OEM_MINUS),
 }
@@ -364,9 +367,16 @@ def chord(keys: tuple[int, ...]) -> list[tuple[int, int, int]]:
     return keyboard_chord(keys)
 
 
-def tab_keys(number: int) -> tuple[int, ...]:
-    """Ctrl+1..8 = that tab, Ctrl+9 = the last tab."""
-    return (VK_CONTROL, ord(str(min(max(number, 1), 9))))
+MAX_TAB = 50
+
+
+def tab_keys(number: int) -> list[tuple[int, ...]]:
+    """The chords that reach tab `number`: Ctrl+1..8 for the first eight; past that, Ctrl+8 then Ctrl+Tab
+    (Ctrl+9 would jump to the *last* tab, whichever number that is)."""
+    number = min(max(number, 1), MAX_TAB)
+    if number <= 8:
+        return [(VK_CONTROL, ord(str(number)))]
+    return [(VK_CONTROL, ord("8"))] + [(VK_CONTROL, VK_TAB)] * (number - 8)
 
 
 def _foreground_browser() -> str | None:
@@ -446,16 +456,18 @@ async def browser_control(action: str, browser: str | None = None, number: int |
     if action == "go_to_tab":
         if not number:
             return {"error": "Which tab number?"}
-        keys = tab_keys(int(number))
+        if int(number) > MAX_TAB:
+            return {"error": f"I can only count up to tab {MAX_TAB}."}
+        presses = tab_keys(int(number))
     elif action in BROWSER_KEYS:
-        keys = BROWSER_KEYS[action]
+        presses = [BROWSER_KEYS[action]]
     else:
         return {"error": f"I can't do {action!r} in the browser.", "can_do": BROWSER_ACTIONS}
     used = await _bring_browser_to_front(browser)
     if used is None:
         return {"error": f"{browser or 'A browser'} isn't open."}
     _last_browser["name"] = used
-    await asyncio.to_thread(_send, chord(keys))
+    await asyncio.to_thread(_send, [event for keys in presses for event in chord(keys)])
     out: dict = {"done": action, "browser": used}
     if action == "go_to_tab":
         out["tab"] = int(number)
@@ -476,10 +488,11 @@ def get_tools() -> list[Tool]:
              "Play a song or video on YouTube in the browser, e.g. 'Naatu Naatu song'. Plays the top result; "
              "result=2 plays the second one, and so on. After an earlier YouTube search, leave query empty: "
              "'play the second video' = result 2; 'play another one' / 'the next video' = no result (the one "
-             "after the last played).",
+             "after the last played); 'play that again' = again=true.",
              params([], query={"type": "string"}, browser=BROWSER_PARAM,
                     result={"type": "integer", "description": "which search result, 1 = top; leave out for "
-                                                              "'another one'"}),
+                                                              "'another one'"},
+                    again={"type": "boolean", "description": "replay the video just played"}),
              play_youtube),
         Tool("open_browser_profile",
              "Open Chrome, Brave or Edge in one of its profiles ('open Chrome with my Work profile', 'use the "
@@ -502,7 +515,8 @@ def get_tools() -> list[Tool]:
              youtube_choices),
         Tool("browser_control",
              "Control the owner's own browser and media: tabs (new_tab, close_tab, reopen_closed_tab, next_tab, "
-             "previous_tab, go_to_tab with number) and pages (go_back, go_forward, reload, scroll_down, scroll_up, "
+             "previous_tab, go_to_tab with number, last_tab) and pages (go_back, go_forward, reload, "
+             "scroll_down, scroll_up, "
              "top_of_page, bottom_of_page, fullscreen, zoom_in, zoom_out), and whatever is playing in any app "
              "(play_pause to pause or resume music/videos, next_track, previous_track). 'Scroll down' / 'keep "
              "scrolling' is auto_scroll_down (it keeps going until stop_scrolling); scroll_down is one page.",

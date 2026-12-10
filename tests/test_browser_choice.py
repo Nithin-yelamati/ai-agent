@@ -118,6 +118,9 @@ def test_play_another_one_moves_on_instead_of_replaying(monkeypatch, opened):
     assert [u[-11:] for u in opened["default"][-2:]] == ["bbbbbbbbbbb", "ccccccccccc"]
     run(browser.play_youtube(result=1))  # "play the first one again"
     assert opened["default"][-1].endswith("aaaaaaaaaaa")
+    run(browser.play_youtube())  # the second
+    assert run(browser.play_youtube(again=True)) == {"playing": "lofi", "result": 2}  # "play that again"
+    assert opened["default"][-1].endswith("bbbbbbbbbbb")
 
 
 @pytest.fixture
@@ -182,7 +185,9 @@ def keys(monkeypatch):
 
 def test_chord_and_tab_keys():
     assert browser.chord((0x11, ord("T"))) == [(0x11, 0, 0), (84, 0, 0), (84, 0, 2), (0x11, 0, 2)]
-    assert browser.tab_keys(3) == (0x11, ord("3")) and browser.tab_keys(42) == (0x11, ord("9"))
+    assert browser.tab_keys(3) == [(0x11, ord("3"))]
+    assert browser.tab_keys(11) == [(0x11, ord("8"))] + [(0x11, browser.VK_TAB)] * 3  # not Ctrl+9 = the last
+    assert browser.BROWSER_KEYS["last_tab"] == (0x11, ord("9"))
 
 
 def test_browser_control_uses_the_browser_in_front(monkeypatch, keys):
@@ -190,6 +195,9 @@ def test_browser_control_uses_the_browser_in_front(monkeypatch, keys):
     assert run(browser.browser_control("new tab")) == {"done": "new_tab", "browser": "chrome"}
     assert keys == [browser.chord(browser.BROWSER_KEYS["new_tab"])]
     assert run(browser.browser_control("go_to_tab", number=2))["tab"] == 2
+    assert run(browser.browser_control("go_to_tab", number=10))["tab"] == 10
+    assert keys[-1] == [e for k in browser.tab_keys(10) for e in browser.chord(k)]  # one send, tab 8 + 2
+    assert "up to tab" in run(browser.browser_control("go_to_tab", number=80))["error"]
     assert "Which tab" in run(browser.browser_control("go_to_tab"))["error"]
     assert "can_do" in run(browser.browser_control("print page"))
 

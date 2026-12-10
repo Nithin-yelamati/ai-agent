@@ -241,6 +241,21 @@ def profile(tmp_path, monkeypatch):
     return make
 
 
+def test_latest_download_then_open_the_first_one(profile, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(files, "_open", opened.append)
+    profile("Downloads/notes.txt", age_days=3)
+    new = profile("Downloads/ticket.pdf", age_days=0.1)
+    profile("Downloads/movie.mp4.crdownload")  # still downloading: not a file to open
+    (tmp_path / "Downloads" / "photos").mkdir()  # folders aren't "downloads"
+    out = run(files.recent_files())
+    assert [(f["number"], f["name"]) for f in out["files"]] == [(1, "ticket.pdf"), (2, "notes.txt")]
+    assert run(files.open_file("the first one")) == {"opened": "ticket.pdf"}
+    assert [str(p) for p in opened] == [new]
+    assert run(files.recent_files("downloads", count=1))["files"][0]["path"] == new
+    assert "couldn't find a folder" in run(files.recent_files("Nowhere"))["error"]
+
+
 def test_find_file_ignores_filler_words(profile):
     resume = profile("Documents/Resume_2025.pdf")
     out = run(files.find_file("my resume file"))

@@ -113,12 +113,32 @@ def test_list_and_cancel(monkeypatch, windows):
     ps = Recorder(done("ok"))
     monkeypatch.setattr(reminders, "powershell", ps)
     listed = run(reminders.list_reminders())["reminders"]
-    assert [(r["id"], r["when"]) for r in listed] == [("gym", "daily at 06:00"), ("amma", "tomorrow at 17:00")]
+    assert [(r["number"], r["id"], r["when"]) for r in listed] == [(1, "gym", "daily at 06:00"),
+                                                                   (2, "amma", "tomorrow at 17:00")]
 
     assert run(reminders.cancel_reminder("amma")) == {"cancelled": "call Amma", "kind": "reminder"}
     assert ps.calls[-1][1]["name"] == "reminder-amma"
     assert "amma" not in reminders.STORE.load()["items"]
     assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
+
+
+def test_snooze_the_one_that_just_went_off(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)  # 21:00
+    ps = Recorder(done("ok"), done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    assert "Nothing went off" in run(reminders.snooze_reminder())["error"]
+    reminders.STORE.save({"items": {
+        "old": {"kind": "reminder", "text": "lunch", "at": "2026-12-01T13:00:00", "repeat": "none"},
+        "gym": {"kind": "alarm", "text": "Alarm", "at": "2026-11-01T20:40:00", "repeat": "daily"},
+        "oven": {"kind": "reminder", "text": "check the oven", "at": "2026-12-01T20:50:00", "repeat": "none"},
+        "later": {"kind": "reminder", "text": "call Amma", "at": "2026-12-01T21:30:00", "repeat": "none"},
+    }})
+    out = run(reminders.snooze_reminder(5))
+    assert out["snoozed"] == "check the oven" and out["when"] == "today at 21:05"
+    assert ps.calls[-1][1]["at"] == "2026-12-01T21:05:00"
+    items = reminders.STORE.load()["items"]
+    reminders.STORE.save({"items": {k: items[k] for k in ("old", "gym", "later")}})  # no oven this time
+    assert run(reminders.snooze_reminder())["snoozed"] == "Alarm"  # the daily 20:40 alarm went off last
 
 
 def test_next_time_of_repeating_reminders():
@@ -200,8 +220,23 @@ def test_notes():
     assert [n["text"] for n in run(notes.find_notes("birthday"))["notes"]] == ["Ravi's birthday is 3 March"]
     assert run(notes.find_notes())["total"] == 2
     nid = run(notes.find_notes("wifi"))["notes"][0]["id"]
-    assert run(notes.delete_note(nid)) == {"deleted": nid}
+    assert run(notes.delete_note(nid)) == {"deleted": nid, "note": "wifi password is on the router"}
     assert "error" in run(notes.add_note("  "))
+
+
+def test_delete_the_second_note_or_it():
+    assert "Which note" in run(notes.delete_note("it"))["error"]  # nothing saved or found yet
+    for text in ("gate code 4521", "parking level 2", "parking pillar B7"):
+        run(notes.add_note(text))
+    assert run(notes.delete_note("it"))["note"] == "parking pillar B7"  # the one just saved
+    assert run(notes.find_notes("parking"))["total"] == 1
+    assert run(notes.delete_note("that one"))["note"] == "parking level 2"  # the only one found
+    run(notes.add_note("wifi is on the router"))
+    assert [(n["number"], n["text"]) for n in run(notes.find_notes())["notes"]] == [
+        (1, "wifi is on the router"), (2, "gate code 4521")]  # newest first, numbered as read out
+    assert run(notes.delete_note("the second one"))["note"] == "gate code 4521"
+    assert "Which note" in run(notes.delete_note("the third one"))["error"]
+    assert "Which note" in run(notes.delete_note("nope"))["error"]
 
 
 def test_todos():
@@ -231,6 +266,7 @@ def test_todos_by_position_as_read_out_and_it():
     assert "No open to-do" in run(notes.complete_todo("it"))["error"]  # nothing added yet: no guessing
     for text in ("buy milk", "pay rent", "call the bank", "fix the item list"):
         run(notes.add_todo(text))
+    assert [t["number"] for t in run(notes.list_todos())["todos"]] == [1, 2, 3, 4]
     assert run(notes.complete_todo("it"))["completed"] == "fix the item list"  # the one just added
     assert run(notes.complete_todo("the second one"))["completed"] == "pay rent"
     assert run(notes.remove_todo("the last one"))["removed"] == "call the bank"
@@ -386,6 +422,19 @@ def test_pick_email_the_way_people_say_it(monkeypatch):
     assert google._pick("18c2fA9b") == ("18c2fA9b", "18c2fA9b")  # an id is kept as it was
 
 
+def test_pick_email_by_sender_or_subject_words(monkeypatch):
+    listed = [("a1", "t1"), ("b2", "t2"), ("c3", "t3")]
+    about = {"a1": "Amazon.in <ship@amazon.in> Your order has shipped",
+             "b2": "Ravi Kumar <ravi@x.com> Lunch tomorrow?", "c3": "Amazon Pay Your bill is due"}
+    monkeypatch.setattr(google, "_recent", {"listed": listed, "last": None, "about": about})
+    assert google._pick("the mail from Ravi") == ("b2", "t2")
+    assert google._pick("the lunch one") == ("b2", "t2")
+    assert google._pick("amazon order") == ("a1", "t1")
+    assert google._pick("the Amazon one") is None  # two Amazon emails: ask, don't guess
+    assert google._pick("the netflix one") is None  # not a Gmail id either: no API call with words
+    assert google._pick("18c2fA9b44d0e1f2") == ("18c2fA9b44d0e1f2", "18c2fA9b44d0e1f2")
+
+
 def test_expired_google_login_asks_to_sign_in_again(monkeypatch, tmp_path):
     from google.auth.exceptions import RefreshError
 
@@ -413,8 +462,8 @@ def test_calendar(monkeypatch):
         {"summary": "Holiday", "start": {"date": "2026-12-01"}}]}, "insert": {"id": "ev1"}})
     monkeypatch.setitem(google._services, "calendar", cal)
     out = run(google.list_events("today"))
-    assert out["events"] == [{"time": "10:00", "title": "Standup", "where": ""},
-                             {"time": "all day", "title": "Holiday", "where": ""}]
+    assert out["events"] == [{"number": 1, "time": "10:00", "title": "Standup", "where": ""},
+                             {"number": 2, "time": "all day", "title": "Holiday", "where": ""}]
     created = run(google.create_event("Team sync", "16:00", day="2030-01-07", duration_minutes=30))
     assert created["id"] == "ev1"
     body = cal.log[-1][1]["body"]
@@ -709,6 +758,26 @@ async def _ps_answer(stdout):
     import subprocess
 
     return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+
+@pytest.mark.parametrize("said,minutes", [("snooze", 10), ("Snooze it for 5 minutes.", 5),
+                                           ("five more minutes", 5), ("snooze the alarm for ten minutes", 10),
+                                           ("remind me again", 10), ("20 more minutes", 20)])
+def test_offline_snooze(monkeypatch, said, minutes):
+    asked = []
+
+    async def snooze(m):
+        asked.append(m)
+        return {"snoozed": "check the oven", "when": "today at 21:05"}
+
+    monkeypatch.setattr(offline.reminders, "snooze_reminder", snooze)
+    assert run(offline.handle(said)) == "Okay, again today at 21:05."
+    assert asked == [minutes]
+
+
+def test_offline_snooze_with_nothing_to_snooze(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    assert run(offline.handle("snooze")) == "Nothing went off just now. Say what to remind you about, and when."
 
 
 def test_offline_notes_todos_and_unknown(offline_tools):
