@@ -840,6 +840,27 @@ def test_cancel_an_event_the_way_people_say_it(monkeypatch):
     assert cal.log[-1][1]["eventId"] == "e3"  # nothing else was deleted
 
 
+def test_move_an_event_keeps_its_length_and_day(monkeypatch):
+    cal = FakeGoogle({
+        "list": {"items": [{"id": "e1", "summary": "Standup", "start": {"date": "2030-01-07"}},
+                           {"id": "e2", "summary": "Design review"}]},
+        "get": {"start": {"dateTime": "2030-01-07T10:00:00+05:30"}, "end": {"dateTime": "2030-01-07T10:45:00+05:30"}},
+        "patch": {}})
+    monkeypatch.setitem(google._services, "calendar", cal)
+    run(google.list_events("2030-01-07"))
+    out = run(google.move_event("the design review", "5 pm"))
+    assert out == {"moved_event": "Design review", "when": "Monday 7 January at 17:00"}
+    body = cal.log[-1][1]["body"]
+    assert body["start"]["dateTime"].startswith("2030-01-07T17:00") and body["end"]["dateTime"].startswith(
+        "2030-01-07T17:45")  # same day, still 45 minutes
+    run(google.move_event("the second one", "9:30", day="2030-01-08"))
+    assert cal.log[-1][1]["body"]["start"]["dateTime"].startswith("2030-01-08T09:30")
+
+    cal.results["get"] = {"start": {"date": "2030-01-07"}, "end": {"date": "2030-01-08"}}
+    assert "all-day" in run(google.move_event("standup", "11:00"))["error"]
+    assert "Which event" in run(google.move_event("it", "11:00"))["error"]
+
+
 # ---- the agent ---------------------------------------------------------------------------------
 
 

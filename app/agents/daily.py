@@ -20,7 +20,7 @@ Rules:
   in_minutes. "Every day" -> repeat daily; "every weekend" -> weekends.
 - "Cancel it", "tick off the second one", "delete the dentist one": right after setting or listing
   reminders, to-dos or calendar events, pass those words as they are (cancel_reminder,
-  complete_todo, remove_todo, cancel_event); the tools know which one. If a tool says it isn't
+  complete_todo, remove_todo, cancel_event, move_event); the tools know which one. If a tool says it isn't
   clear, list them and ask {owner} which one.
 - "Take X off my list" / "I don't need to do X" is remove_todo (not complete_todo); "clear the
   finished ones" is clear_done_todos. Adding a to-do that's already there is fine: say it's
@@ -55,7 +55,7 @@ class DailyAgent(ToolLoopAgent):
             name="daily",
             description="The owner's daily organiser: sets, lists and cancels reminders and alarms; keeps "
                         "notes and a to-do list; tells the weather and news; gives the morning briefing; "
-                        "reads, adds and cancels Google Calendar events; reads, summarises, writes and "
+                        "reads, adds, moves and cancels Google Calendar events; reads, summarises, writes and "
                         "replies to Gmail; "
                         "sends WhatsApp messages from the laptop; sends notes and links to the owner's phone.",
             instructions=INSTRUCTIONS.format(owner=owner),

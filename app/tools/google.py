@@ -185,10 +185,8 @@ def _which_event(said: str) -> list[tuple[str, str]] | None:
         any(t.startswith(w) for t in re.findall(r"\w+", e[1].lower())) for w in words)]
 
 
-async def cancel_event(which: str) -> dict:
-    cal = service("calendar")
-    if cal is None:
-        return NOT_CONNECTED
+def _one_event(which: str) -> tuple[str, str] | dict:
+    """The one event meant, or the error to give back."""
     hits = _which_event(which)
     if hits is None:
         return {"error": "Which event? Read the day's events (list_events) and ask the owner."}
@@ -196,12 +194,45 @@ async def cancel_event(which: str) -> dict:
         return {"error": f"No event matches {which!r} in the events I read out; use list_events first."}
     if len(hits) > 1:
         return {"error": "Several events match; which one?", "matches": [t for _, t in hits[:5]]}
-    event_id, title = hits[0]
+    return hits[0]
+
+
+async def cancel_event(which: str) -> dict:
+    cal = service("calendar")
+    if cal is None:
+        return NOT_CONNECTED
+    if isinstance(picked := _one_event(which), dict):
+        return picked
+    event_id, title = picked
     await _run(cal.events().delete(calendarId="primary", eventId=event_id))
     _events["listed"] = [e for e in _events["listed"] if e[0] != event_id]
     if _events["last"] and _events["last"][0] == event_id:
         _events["last"] = None
     return {"cancelled_event": title}
+
+
+async def move_event(which: str, time: str, day: str = "") -> dict:
+    """Move an event to a new start time (and day), keeping how long it is."""
+    cal = service("calendar")
+    if cal is None:
+        return NOT_CONNECTED
+    if isinstance(picked := _one_event(which), dict):
+        return picked
+    event_id, title = picked
+    event = await _run(cal.events().get(calendarId="primary", eventId=event_id))
+    old_start, old_end = event.get("start", {}), event.get("end", {})
+    if "dateTime" not in old_start:
+        return {"error": f"{title} is an all-day event; I can only move events that have a time."}
+    try:
+        start = _when.resolve(time, day or datetime.fromisoformat(old_start["dateTime"]).date().isoformat(),
+                              now=datetime.now())
+    except _when.WhenError as exc:
+        return {"error": str(exc)}
+    length = (datetime.fromisoformat(old_end.get("dateTime", old_start["dateTime"]))
+              - datetime.fromisoformat(old_start["dateTime"]))
+    body = {"start": {"dateTime": _local(start)}, "end": {"dateTime": _local(start + length)}}
+    await _run(cal.events().patch(calendarId="primary", eventId=event_id, body=body))
+    return {"moved_event": title, "when": _when.spoken(start, datetime.now())}
 
 
 # ---- Gmail ----------------------------------------------------------------------
@@ -434,6 +465,12 @@ def get_tools() -> list[Tool]:
              "(as list_events read them out), or words from its title ('the dentist one').",
              params(["which"], which={"type": "string"}), cancel_event,
              confirm="Delete {which} from your calendar?"),
+        Tool("move_event",
+             "Move a calendar event to a new time (and day), keeping its length: 'move it to 5 pm', "
+             "'push the standup to tomorrow 11'. which works like cancel_event.",
+             params(["which", "time"], which={"type": "string"},
+                    time={"type": "string", "description": "new start time, e.g. '17:00'"}, day=day),
+             move_event),
         Tool("list_emails",
              "List emails in the owner's Gmail inbox (unread by default), with sender, subject and id. "
              "query takes Gmail search words, e.g. 'from:amazon'.",
