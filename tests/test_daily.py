@@ -760,6 +760,26 @@ async def _ps_answer(stdout):
     return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
 
 
+@pytest.mark.parametrize("said,minutes", [("snooze", 10), ("Snooze it for 5 minutes.", 5),
+                                           ("five more minutes", 5), ("snooze the alarm for ten minutes", 10),
+                                           ("remind me again", 10), ("20 more minutes", 20)])
+def test_offline_snooze(monkeypatch, said, minutes):
+    asked = []
+
+    async def snooze(m):
+        asked.append(m)
+        return {"snoozed": "check the oven", "when": "today at 21:05"}
+
+    monkeypatch.setattr(offline.reminders, "snooze_reminder", snooze)
+    assert run(offline.handle(said)) == "Okay, again today at 21:05."
+    assert asked == [minutes]
+
+
+def test_offline_snooze_with_nothing_to_snooze(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)
+    assert run(offline.handle("snooze")) == "Nothing went off just now. Say what to remind you about, and when."
+
+
 def test_offline_notes_todos_and_unknown(offline_tools):
     assert run(offline.handle("add a note: parking is on level 2")) == "Noted."
     assert run(offline.handle("add buy milk to my to-do list")) == "Added buy milk to your to-do list."

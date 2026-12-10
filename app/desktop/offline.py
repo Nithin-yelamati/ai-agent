@@ -184,6 +184,18 @@ async def _remind_at(m: re.Match) -> str:
     return _done(r, f"Okay, I'll remind you {r.get('when')}.")
 
 
+_FEW = {"a few": 5, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30}
+
+
+async def _snooze(m: re.Match) -> str:
+    said = (m["n"] or m["n2"] or "").lower()
+    minutes = int(said) if said.isdigit() else _FEW.get(said, 10)
+    r = await reminders.snooze_reminder(minutes)
+    if r.get("error", "").startswith("Nothing went off"):  # spoken straight to the owner
+        return "Nothing went off just now. Say what to remind you about, and when."
+    return _done(r, f"Okay, again {r.get('when')}.")
+
+
 async def _note(m: re.Match) -> str:
     return _done(await notes.add_note(m["text"] or m["text2"]), "Noted.")
 
@@ -201,6 +213,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time"), _time),
     (_p(r"what(?:'s| is) (?:the date|today'?s date)(?: today)?|what day is it(?: today)?"), _date),
     (_p(r"remind me in (?P<n>\d+) (?P<unit>minutes?|mins?|hours?|hrs?) to (?P<text>.+)"), _remind_in),
+    (_p(r"snooze(?: it| that| the alarm| the reminder)?(?: for (?P<n>\d+|a few|five|ten|fifteen|twenty|thirty)"
+        r" minutes?)?|(?P<n2>\d+|five|ten) more minutes|remind me again(?: later)?"), _snooze),
     (_p(r"remind me (?:(?P<day>today|tomorrow) )?at (?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?) "
         r"(?:(?:today|tomorrow) )?to (?P<text>.+)"), _remind_at),
     (_p(r"(?:add|take|make) (?:a )?note(?: that)?:? (?P<text>.+)|note:? (?P<text2>.+)"), _note),
