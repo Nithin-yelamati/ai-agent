@@ -122,6 +122,25 @@ def test_list_and_cancel(monkeypatch, windows):
     assert "No reminder" in run(reminders.cancel_reminder("nope"))["error"]
 
 
+def test_snooze_the_one_that_just_went_off(monkeypatch, windows):
+    monkeypatch.setattr(reminders, "_now", lambda: NOW)  # 21:00
+    ps = Recorder(done("ok"), done("ok"))
+    monkeypatch.setattr(reminders, "powershell", ps)
+    assert "Nothing went off" in run(reminders.snooze_reminder())["error"]
+    reminders.STORE.save({"items": {
+        "old": {"kind": "reminder", "text": "lunch", "at": "2026-12-01T13:00:00", "repeat": "none"},
+        "gym": {"kind": "alarm", "text": "Alarm", "at": "2026-11-01T20:40:00", "repeat": "daily"},
+        "oven": {"kind": "reminder", "text": "check the oven", "at": "2026-12-01T20:50:00", "repeat": "none"},
+        "later": {"kind": "reminder", "text": "call Amma", "at": "2026-12-01T21:30:00", "repeat": "none"},
+    }})
+    out = run(reminders.snooze_reminder(5))
+    assert out["snoozed"] == "check the oven" and out["when"] == "today at 21:05"
+    assert ps.calls[-1][1]["at"] == "2026-12-01T21:05:00"
+    items = reminders.STORE.load()["items"]
+    reminders.STORE.save({"items": {k: items[k] for k in ("old", "gym", "later")}})  # no oven this time
+    assert run(reminders.snooze_reminder())["snoozed"] == "Alarm"  # the daily 20:40 alarm went off last
+
+
 def test_next_time_of_repeating_reminders():
     first = datetime(2026, 11, 2, 22, 0)  # a Monday, 22:00; NOW is Tuesday 1 Dec 21:00
     assert reminders.next_time(first, "daily", NOW) == datetime(2026, 12, 1, 22, 0)  # still today

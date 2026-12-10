@@ -175,6 +175,32 @@ def upcoming(now: datetime | None = None) -> list[dict]:
     return items
 
 
+SNOOZE_WINDOW = timedelta(minutes=30)  # "snooze it" means one that went off in the last half hour
+
+
+def just_went_off(now: datetime | None = None) -> dict | None:
+    """The reminder or alarm that went off most recently, within SNOOZE_WINDOW; None if none did."""
+    now = now or _now()
+    latest = None
+    for item_id, item in STORE.load()["items"].items():
+        first = datetime.fromisoformat(item["at"])
+        when = first if item["repeat"] == "none" else next_time(first, item["repeat"], now - SNOOZE_WINDOW)
+        if now - SNOOZE_WINDOW <= when <= now and (latest is None or when > latest["_at"]):
+            latest = {"id": item_id, **item, "_at": when}
+    return latest
+
+
+async def snooze_reminder(minutes: float = 10) -> dict:
+    """'Snooze it' / 'remind me again in 10 minutes': the one that just went off, again in a while."""
+    went_off = just_went_off()
+    if went_off is None:
+        return {"error": "Nothing went off in the last half hour. Ask the owner what to remind them about."}
+    out = await _schedule(went_off["kind"], went_off["text"], "", "", max(1.0, float(minutes or 10)), "none")
+    if "error" in out:
+        return out
+    return {"snoozed": went_off["text"], "kind": went_off["kind"], "when": out["when"], "id": out["id"]}
+
+
 FINISHED_AFTER = timedelta(hours=1)  # notify.ps1 reads the text at the set time: leave it a while
 
 
@@ -254,6 +280,10 @@ def get_tools() -> list[Tool]:
                                                    "('call me at 6 to...'): their phone rings and it's read out"},
     )
     return [
+        Tool("snooze_reminder",
+             "Snooze the reminder or alarm that just went off: 'snooze it', 'remind me again in 10 "
+             "minutes', 'five more minutes'.",
+             params([], minutes={"type": "number", "description": "default 10"}), snooze_reminder),
         Tool("set_reminder",
              "Remind the owner about something at a time: a notification pops up on the laptop and is "
              "read aloud, and sent to the phone on Telegram. E.g. 'remind me at 5 pm to call Amma', 'in 20 "
