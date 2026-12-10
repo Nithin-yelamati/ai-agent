@@ -53,9 +53,14 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
   in and presses Enter **only if WhatsApp is the window in front**; otherwise it leaves the message unsent
   and says so. Reading WhatsApp messages isn't possible this way.
 - **Weather and news** use free sources with no keys: Open-Meteo, and Google News RSS in en/hi/te.
-- **Browser** tools open in the browser the owner names ("YouTube in Brave"), else the default one.
+- **Browser** tools open in the browser the owner names ("YouTube in Brave"), else the browser in front,
+  else the one opened last, else the default one. When that browser is in front they use the tab that's
+  open (Ctrl+L, the address, Enter), so "open Brave" then "open YouTube" stays in one tab; `new_tab`
+  only when asked. Chrome/Brave/Edge profiles are read from `Local State`; the one chosen is remembered
+  in `browser_profiles.json` and used the next time that browser opens.
   `play_youtube` plays the top result, or `result=2` for the second; with no query it reuses the last
-  search ("play the next one"). `browser_control` works in the owner's own open browser: new/close/
+  search, and with no result either it plays the one after the last ("play another video").
+  `youtube_choices` lists the top titles so the assistant can ask which song when several fit. `browser_control` works in the owner's own open browser: new/close/
   reopen tab, next/previous tab, go to tab N, back, forward, reload, scroll, zoom, fullscreen. It never
   sends keys to a different browser than the one named. `play_pause`, `next_track` and
   `previous_track` are media keys, so they also pause or skip Spotify and videos without a window.
