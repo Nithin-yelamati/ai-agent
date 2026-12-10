@@ -9,7 +9,7 @@ asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import ai_sites, apps, browser, documents, downloads, files, forms, keyboard, screen, system
+from app.tools import ai_sites, apps, browser, documents, downloads, files, forms, keyboard, screen, social, system
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
 Windows laptop: apps and windows, volume, brightness, Wi-Fi and Bluetooth, lock/sleep/shut down,
@@ -39,13 +39,24 @@ Rules:
   write?" first and wait; never make the words up. Only write them yourself when asked to ("write a
   nice comment", "write a leave letter"), and then say them back before posting.
   "Write in Notepad: ...": open_app Notepad, then type_text exactly what they said.
+- Social media on the video or post in front (YouTube, Instagram, Facebook, X, LinkedIn, Reddit, any
+  site): "like it", "subscribe", "follow him", "share this", "save it", "unlike", "unsubscribe" are
+  social_action; it presses the real button and checks it changed. Say what it says: "Liked", "It was
+  already liked", or that the site wants a sign-in. Never like, follow or subscribe unless asked.
+  "See / show / read the comments": social_action show_comments, then say the top three or four
+  comments briefly (who said what), skipping the page's buttons and menus.
+  "Do a comment" / "comment on this": if the owner didn't say the words, ask "What should I comment?"
+  and wait. Then social_action comment_box, type_text their words exactly, and send_now "Comment"
+  (or "Reply" / "Post" / "Enter", whatever that site's button says); the owner is asked first.
+  "Share it on WhatsApp": social_action share, then click_on_screen "WhatsApp".
+  Messages and email in other apps (Instagram or Facebook messages, Telegram, Outlook): the same
+  way, click_on_screen the person or the box, type_text, send_now.
 - Doing things on screen, in any app or page: click_on_screen the words you can see (a box such as
   "Add a comment" or "First name", a link, a tab), then type_text; press_shortcut next_field moves to
   the next box. If the words aren't on screen, browser_control scroll_down and try again, or
   read_screen to see what is there. To post or send, use send_now with the button's words
   ("Comment", "Post", "Send") or "Enter"; the owner is asked first.
-  Example, "comment 'awesome song' on this video": switch_to_app the browser, browser_control
-  scroll_down, click_on_screen "Add a comment", type_text "awesome song", send_now "Comment".
+  click_on_screen also finds icon buttons by their name (a heart, a bell, a "Search" magnifier).
   Several steps are fine: do them one after another, and stop and say so if one fails.
 - "Copy this", "paste it", "undo that", "save the file", "select everything": press_shortcut in the
   app in front. "What did I copy?": read_clipboard. "Copy that answer": copy_to_clipboard.
@@ -100,7 +111,7 @@ Rules:
 def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
-            + downloads.get_tools() + documents.get_tools())
+            + downloads.get_tools() + documents.get_tools() + social.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):
@@ -116,7 +127,9 @@ class LaptopAgent(ToolLoopAgent):
                         "on screen and "
                         "takes screenshots; types text and presses copy/paste/undo/save in the app in "
                         "front, copies and pastes, and clicks what it sees on screen (boxes, links, "
-                        "buttons) to comment, post and fill forms in any app; asks ChatGPT or other AI "
+                        "buttons) to comment, post and fill forms in any app; likes, subscribes, follows, "
+                        "shares and saves on YouTube, Instagram and other social media, and shows or reads "
+                        "the comments; asks ChatGPT or other AI "
                         "websites; searches the web, opens websites and plays YouTube; controls browser "
                         "tabs and pauses or skips music "
                         "and videos; fills in web forms (and remembers the owner's details for them).",

@@ -169,6 +169,24 @@ small or unusual font may not be read; then say a nearby label, or scroll and tr
   answer; `save_document` saves it (or any text) as a PDF or .txt in Documents, named from its first line.
   PDFs are printed by Chrome in the background, so Telugu and Hindi come out right.
 
+## Social media and WhatsApp by name
+
+Say these with the video or post in front:
+
+| Say | What happens |
+|---|---|
+| "like this video", "subscribe", "follow him", "save it", "share this" | Presses the real button (also icon-only ones) and checks it changed. "Like" never un-likes: if it's already liked it says so. If the site wants a sign-in, it says that instead of "done". |
+| "unlike", "unsubscribe", "unfollow" | Undoes it, answering YouTube's "are you sure?" box. |
+| "show / read the comments" | Scrolls to (or opens) the comments and reads the top few out. |
+| "do a comment" | Asks "What should I comment?", puts the cursor in the comment box, types your words, and asks before posting. |
+| "message Amma on WhatsApp: I'm on the way" | Finds the chat by name in the WhatsApp app (no number needed) and asks before sending. If several chats match, it asks which. |
+| "... on WhatsApp in Chrome" | Same, in WhatsApp Web in that browser (it must be logged in there once). |
+| "what did Ravi say on WhatsApp?" | Opens the chat and reads the latest messages. |
+
+Works on YouTube, Instagram, Facebook, X, LinkedIn, Reddit and other sites that name their buttons
+for screen readers (`app/tools/uia.py`, Windows UI Automation). WhatsApp is controlled only while it is
+the window in front: if you click somewhere else meanwhile, it stops and types nothing.
+
 ## Desktop app extras
 
 ```bash
