@@ -937,7 +937,8 @@ def test_daily_tools_follow_the_contract():
     tools = daily_tools()
     assert check_tools(tools) == []
     assert {t.name for t in tools if t.confirm} == {"delete_note", "remove_todo", "reply_email", "send_email",
-                                                  "send_whatsapp", "send_written_email", "cancel_event"}
+                                                  "send_whatsapp", "send_whatsapp_to", "send_written_email",
+                                                  "cancel_event"}
 
 
 def test_daily_agent_sets_a_reminder(monkeypatch, windows):
