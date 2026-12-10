@@ -145,7 +145,7 @@ async def list_events(day: str = "today") -> dict:
         singleEvents=True, orderBy="startTime", maxResults=15))
     items = result.get("items", [])
     _events["listed"] = [(e.get("id", ""), e.get("summary", "(no title)")) for e in items]
-    events = [_event_summary(e) for e in items]
+    events = [{"number": n, **_event_summary(e)} for n, e in enumerate(items, 1)]
     return {"day": f"{chosen:%A %d %B}", "events": events}
 
 

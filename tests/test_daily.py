@@ -113,7 +113,8 @@ def test_list_and_cancel(monkeypatch, windows):
     ps = Recorder(done("ok"))
     monkeypatch.setattr(reminders, "powershell", ps)
     listed = run(reminders.list_reminders())["reminders"]
-    assert [(r["id"], r["when"]) for r in listed] == [("gym", "daily at 06:00"), ("amma", "tomorrow at 17:00")]
+    assert [(r["number"], r["id"], r["when"]) for r in listed] == [(1, "gym", "daily at 06:00"),
+                                                                   (2, "amma", "tomorrow at 17:00")]
 
     assert run(reminders.cancel_reminder("amma")) == {"cancelled": "call Amma", "kind": "reminder"}
     assert ps.calls[-1][1]["name"] == "reminder-amma"
@@ -212,7 +213,8 @@ def test_delete_the_second_note_or_it():
     assert run(notes.find_notes("parking"))["total"] == 1
     assert run(notes.delete_note("that one"))["note"] == "parking level 2"  # the only one found
     run(notes.add_note("wifi is on the router"))
-    run(notes.find_notes())  # newest first: wifi, gate code
+    assert [(n["number"], n["text"]) for n in run(notes.find_notes())["notes"]] == [
+        (1, "wifi is on the router"), (2, "gate code 4521")]  # newest first, numbered as read out
     assert run(notes.delete_note("the second one"))["note"] == "gate code 4521"
     assert "Which note" in run(notes.delete_note("the third one"))["error"]
     assert "Which note" in run(notes.delete_note("nope"))["error"]
@@ -245,6 +247,7 @@ def test_todos_by_position_as_read_out_and_it():
     assert "No open to-do" in run(notes.complete_todo("it"))["error"]  # nothing added yet: no guessing
     for text in ("buy milk", "pay rent", "call the bank", "fix the item list"):
         run(notes.add_todo(text))
+    assert [t["number"] for t in run(notes.list_todos())["todos"]] == [1, 2, 3, 4]
     assert run(notes.complete_todo("it"))["completed"] == "fix the item list"  # the one just added
     assert run(notes.complete_todo("the second one"))["completed"] == "pay rent"
     assert run(notes.remove_todo("the last one"))["removed"] == "call the bank"
@@ -440,8 +443,8 @@ def test_calendar(monkeypatch):
         {"summary": "Holiday", "start": {"date": "2026-12-01"}}]}, "insert": {"id": "ev1"}})
     monkeypatch.setitem(google._services, "calendar", cal)
     out = run(google.list_events("today"))
-    assert out["events"] == [{"time": "10:00", "title": "Standup", "where": ""},
-                             {"time": "all day", "title": "Holiday", "where": ""}]
+    assert out["events"] == [{"number": 1, "time": "10:00", "title": "Standup", "where": ""},
+                             {"number": 2, "time": "all day", "title": "Holiday", "where": ""}]
     created = run(google.create_event("Team sync", "16:00", day="2030-01-07", duration_minutes=30))
     assert created["id"] == "ev1"
     body = cal.log[-1][1]["body"]

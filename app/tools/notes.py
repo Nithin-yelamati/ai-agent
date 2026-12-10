@@ -86,7 +86,7 @@ async def find_notes(query: str = "") -> dict:
     notes = [n for n in STORE.load()["notes"] if _has_words(n["text"], query)]
     notes.reverse()  # newest first
     _notes_seen["found"] = [n["id"] for n in notes[:SHOW]]
-    return {"notes": notes[:SHOW], "total": len(notes)}
+    return {"notes": [{"number": k, **n} for k, n in enumerate(notes[:SHOW], 1)], "total": len(notes)}
 
 
 async def delete_note(note_id: str) -> dict:
@@ -119,6 +119,8 @@ async def add_todo(text: str) -> dict:
 
 async def list_todos(include_done: bool = False) -> dict:
     todos = [t for t in STORE.load()["todos"] if include_done or not t["done"]]
+    if not include_done:  # the numbers "tick off the second one" goes by
+        todos = [{"number": k, **t} for k, t in enumerate(todos, 1)]
     return {"todos": todos[:SHOW * 2], "total": len(todos)}
 
 

@@ -200,9 +200,9 @@ async def list_reminders() -> dict:
         await clean_up_finished(now)
     items = upcoming(now)
     return {"reminders": [
-        {"id": i["id"], "kind": i["kind"], "text": i["text"],
+        {"number": n, "id": i["id"], "kind": i["kind"], "text": i["text"],
          "when": _when.spoken(i["_at"], now) if i["repeat"] == "none" else f"{i['repeat']} at {i['_at']:%H:%M}"}
-        for i in items[:15]
+        for n, i in enumerate(items[:15], 1)
     ]}
 
 
