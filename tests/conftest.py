@@ -44,3 +44,23 @@ def no_real_browser_in_front(monkeypatch):
     monkeypatch.setattr(browser, "_foreground_browser", lambda: None)
     monkeypatch.setattr(browser, "_last_browser", {"name": None})
     monkeypatch.setattr(browser, "_last_youtube", {"query": "", "browser": None, "result": 0})
+
+
+@pytest.fixture(autouse=True)
+def no_real_ui_automation(monkeypatch):
+    """UI Automation reads and presses the buttons of the real window in front: tests get no window
+    at all unless they give a fake one (patch uia.window_elements / uia.act themselves)."""
+    from app.tools import uia
+
+    async def no_window(hwnd=None):
+        return {"error": "There's no window in front."}
+
+    async def gone(element, do="press", hwnd=None, unless=""):
+        return uia.Result("gone")
+
+    async def no_click(element):
+        raise AssertionError("a test tried a real mouse click")
+
+    monkeypatch.setattr(uia, "window_elements", no_window)
+    monkeypatch.setattr(uia, "act", gone)
+    monkeypatch.setattr(uia, "click", no_click)

@@ -229,6 +229,7 @@ def profile(tmp_path, monkeypatch):
     monkeypatch.setattr(_shell, "home", lambda: tmp_path)
     monkeypatch.setattr(files, "home", lambda: tmp_path)
     monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    monkeypatch.setattr(files, "_clipboard", {"path": None, "cut": False})
 
     def make(rel: str, age_days: float = 0) -> str:
         path = tmp_path / rel
@@ -364,6 +365,95 @@ def test_move_file_says_when_the_file_is_in_use(profile, tmp_path, monkeypatch):
     assert os.path.exists(src)
 
 
+def test_list_folder_folders_first_then_newest(profile, tmp_path):
+    profile("Documents/old.txt", age_days=3)
+    profile("Documents/new.txt")
+    (tmp_path / "Documents/Projects").mkdir()
+    out = run(files.list_folder("documents"))
+    assert [i["name"] for i in out["items"]] == ["Projects", "new.txt", "old.txt"] and out["total"] == 3
+    assert "couldn't find" in run(files.list_folder("nowhere"))["error"]
+    assert files._recent["found"][1].name == "new.txt"  # "open the second one" next
+
+
+def test_copy_file_never_overwrites(profile, tmp_path):
+    src = profile("Downloads/photo.jpg")
+    (tmp_path / "Pictures").mkdir()
+    assert run(files.copy_file(src, "pictures"))["saved_as"] == "photo.jpg"
+    assert run(files.copy_file(src, "pictures"))["saved_as"] == "photo (2).jpg"
+    assert os.path.exists(src) and (tmp_path / "Pictures/photo (2).jpg").exists()
+    assert "no folder" in run(files.copy_file(src, "Nowhere"))["error"]
+    assert "no file" in run(files.copy_file(str(tmp_path / "gone.txt"), "pictures"))["error"]
+
+
+def test_copy_a_whole_folder(profile, tmp_path):
+    profile("Documents/Trip/a.jpg")
+    (tmp_path / "Desktop").mkdir()
+    run(files.copy_file(str(tmp_path / "Documents/Trip"), "desktop"))
+    assert (tmp_path / "Desktop/Trip/a.jpg").exists()
+
+
+def test_rename_keeps_the_extension_and_never_overwrites(profile, tmp_path):
+    src = profile("Documents/budget.xlsx")
+    profile("Documents/taken.xlsx")
+    assert run(files.rename_file(src, "budget 2025")) == {"renamed": "budget.xlsx", "to": "budget 2025.xlsx"}
+    assert (tmp_path / "Documents/budget 2025.xlsx").exists()
+    assert "already" in run(files.rename_file(str(tmp_path / "Documents/taken.xlsx"), "budget 2025"))["error"]
+    assert "can't be a file name" in run(files.rename_file(str(tmp_path / "Documents/taken.xlsx"), "a/b"))["error"]
+    assert run(files.rename_file("it", "final"))["to"] == "final.xlsx"  # "it" = the file just renamed
+
+
+def test_new_folder(profile, tmp_path):
+    (tmp_path / "Desktop").mkdir()
+    assert run(files.new_folder("Trip photos")) == {"made_folder": "Trip photos", "in": str(tmp_path / "Desktop")}
+    assert (tmp_path / "Desktop/Trip photos").is_dir()
+    assert "already" in run(files.new_folder("Trip photos"))["error"]
+    assert "can't be" in run(files.new_folder("a:b"))["error"]
+
+
+def test_delete_goes_to_the_recycle_bin(profile, tmp_path, monkeypatch):
+    src = profile("Downloads/junk.zip")
+
+    async def recycle(script, timeout=15, **args):
+        assert "SendToRecycleBin" in script and args == {"path": src}  # the path is never in the script
+        os.remove(args["path"])
+        return done()
+
+    monkeypatch.setattr(files, "powershell", recycle)
+    assert run(files.delete_file(src))["deleted"] == "junk.zip"
+    assert "no file" in run(files.delete_file(src))["error"]
+    (tmp_path / "Documents").mkdir()
+    assert "won't delete" in run(files.delete_file(str(tmp_path / "Documents")))["error"]
+
+
+def test_delete_that_fails(profile, monkeypatch):
+    src = profile("Downloads/open.docx")
+    monkeypatch.setattr(files, "powershell", Recorder(done("", 1)))
+    assert "couldn't delete" in run(files.delete_file(src))["error"] and os.path.exists(src)
+
+
+def test_cut_then_paste_moves_and_copy_then_paste_copies(profile, tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "_clipboard", {"path": None, "cut": False})
+    assert "Nothing to paste" in run(files.paste_file("documents"))["error"]
+    src = profile("Downloads/report.pdf")
+    (tmp_path / "Documents").mkdir()
+    assert run(files.cut_or_copy_file(src, cut=True))["cut"] == "report.pdf"
+    assert "already in" in run(files.paste_file("downloads"))["error"]
+    assert run(files.paste_file("documents"))["moved"] == "report.pdf"
+    assert not os.path.exists(src) and (tmp_path / "Documents/report.pdf").exists()
+    assert "Nothing to paste" in run(files.paste_file("desktop"))["error"]  # a cut is pasted once
+
+    run(files.cut_or_copy_file(str(tmp_path / "Documents/report.pdf")))
+    (tmp_path / "Desktop").mkdir()
+    assert run(files.paste_file("desktop"))["copied"] == "report.pdf"
+    assert run(files.paste_file("desktop"))["saved_as"] == "report (2).pdf"  # a copy can be pasted again
+
+
+def test_risky_file_tools_ask_first():
+    tools = {t.name: t for t in laptop_tools()}
+    assert tools["delete_file"].confirm and tools["rename_file"].confirm
+    assert not tools["copy_file"].confirm and not tools["list_folder"].confirm
+
+
 # ---- screen + keyboard ------------------------------------------------------------
 
 
@@ -376,6 +466,49 @@ def test_screenshot_saved_in_pictures(profile, tmp_path, monkeypatch):
     assert saved[0].name.startswith("assistant-") and saved[0].suffix == ".png"
 
 
+def test_screenshot_of_the_window_in_front(profile, tmp_path, monkeypatch):
+    (tmp_path / "Pictures").mkdir()
+    grabbed = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_grab_window", grabbed.append)
+    monkeypatch.setattr(screen, "_grab", lambda path: pytest.fail("not the whole screen"))
+    out = run(screen.take_screenshot("window"))
+    assert out["of"] == "window" and grabbed[0].suffix == ".png" and "copied" not in out
+
+
+def test_screenshot_with_no_window_in_front(profile, monkeypatch):
+    def nothing(path):
+        raise LookupError(screen.NO_WINDOW)
+
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_grab_window", nothing)
+    assert run(screen.take_screenshot("this window")) == {"error": screen.NO_WINDOW}
+
+
+def test_screenshot_of_an_area_opens_the_snipping_tool(monkeypatch):
+    sent = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    monkeypatch.setattr(screen, "_grab", lambda path: pytest.fail("Windows takes this one"))
+    out = run(screen.take_screenshot("snip"))
+    assert out["snipping"] and sent == [keyboard.chord((screen.VK_LWIN, keyboard.VK_SHIFT, ord("S")))]
+
+
+def test_screenshot_copied_to_paste(profile, tmp_path, monkeypatch):
+    (tmp_path / "Pictures").mkdir()
+    monkeypatch.setattr(screen, "_grab", lambda path: None)
+    ps = Recorder(done(), done("", 1))
+    monkeypatch.setattr(screen, "powershell", ps)
+    out = run(screen.take_screenshot(copy=True))
+    assert out["copied"] is True and ps.calls[0][1] == {"path": out["path"]}
+    out = run(screen.take_screenshot(copy=True))
+    assert out["copied"] is False and "didn't let me copy" in out["note"]
+
+
+def test_screenshot_of_something_unknown():
+    assert "not 'my bank'" in run(screen.take_screenshot("my bank"))["error"]
+
+
 def test_screen_tools_say_so_when_the_screen_cant_be_captured(profile, monkeypatch):
     def locked(path, all_screens=True):
         raise OSError("screen grab failed")  # what Pillow says on the lock screen
@@ -384,6 +517,106 @@ def test_screen_tools_say_so_when_the_screen_cant_be_captured(profile, monkeypat
     monkeypatch.setattr(screen, "is_windows", lambda: True)
     assert run(screen.take_screenshot()) == {"error": screen.NO_SCREEN}
     assert run(screen.read_screen()) == {"error": screen.NO_SCREEN}
+
+
+# A YouTube page as OCR sees it: line, x, y, width, height, word
+YOUTUBE_WORDS = "\n".join([
+    "0\t100\t50\t80\t20\t", "0\t100\t50\t80\t20\tComments",
+    "1\t100\t100\t40\t20\tAdd", "1\t145\t100\t10\t20\ta", "1\t160\t100\t90\t20\tcomment...",
+    "2\t600\t140\t60\t20\tCancel", "2\t700\t140\t80\t20\tComment",
+    "3\t100\t200\t60\t20\tGreat", "3\t165\t200\t60\t20\tsong!",
+    "garbage line", "4\tx\t1\t1\t1\tbad",
+])
+
+
+def test_parse_words_skips_bad_rows():
+    words = screen.parse_words(YOUTUBE_WORDS)
+    assert [w["text"] for w in words][:3] == ["Comments", "Add", "a"]  # the empty word is skipped
+    assert words[1] == {"line": 1, "x": 100, "y": 100, "w": 40, "h": 20, "text": "Add"}
+    assert len(words) == 8
+
+
+def test_find_text_on_one_line_any_case_and_punctuation():
+    words = screen.parse_words(YOUTUBE_WORDS)
+    [box] = screen.find_text(words, "add a COMMENT")
+    assert (box["x"], box["y"]) == ((100 + 250) // 2, 110) and box["whole_line"]
+    assert screen.find_text(words, "a comment great") == []  # not across lines
+    assert screen.find_text(words, "") == []
+    both = screen.find_text(words, "comment")  # in "Add a comment..." and the button
+    assert len(both) == 2
+    assert screen.best_match(both) == "several"
+    assert screen.best_match(both, 2)["line"] == "Cancel Comment"
+    assert "only see it 2" in screen.best_match(both, 3)
+    tel = [{"line": 0, "x": 0, "y": 0, "w": 10, "h": 10, "text": "పేరు"}]
+    assert screen.find_text(tel, "పేరు")
+
+
+def test_best_match_prefers_a_line_of_its_own():
+    found = [{"x": 1, "y": 1, "line": "Search the docs", "words_on_line": 3, "whole_line": False},
+             {"x": 1, "y": 9, "line": "Search", "words_on_line": 1, "whole_line": True}]
+    assert screen.best_match(found)["y"] == 9
+
+
+async def _async(value):
+    return value
+
+
+@pytest.fixture
+def ocr_screen(monkeypatch):
+    clicks = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_words", lambda: _async(screen.parse_words(YOUTUBE_WORDS)))
+    monkeypatch.setattr(screen, "_click", lambda x, y: clicks.append((x, y)))
+    monkeypatch.setattr(screen, "_window", lambda: "Song - YouTube")
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(screen.asyncio, "sleep", lambda s: real_sleep(0))
+    return clicks
+
+
+def test_click_on_screen(ocr_screen):
+    out = run(screen.click_on_screen("Add a comment"))
+    assert out == {"clicked": "Add a comment", "on_line": "Add a comment...", "window": "Song - YouTube"}
+    assert ocr_screen == [(175, 110)]
+    assert "can't see" in run(screen.click_on_screen("Subscribe"))["error"]
+    assert run(screen.click_on_screen("great song"))["clicked"] == "great song"
+    unclear = run(screen.click_on_screen("a"))  # only in "Add a comment..." once
+    assert unclear["clicked"] == "a"
+
+
+def test_click_on_screen_asks_which_when_unclear(monkeypatch, ocr_screen):
+    twice = YOUTUBE_WORDS + "\n5\t100\t300\t60\t20\tGreat\n5\t165\t300\t60\t20\tsong!\n5\t230\t300\t60\t20\tyes"
+    monkeypatch.setattr(screen, "_words", lambda: _async(screen.parse_words(twice)))
+    out = run(screen.click_on_screen("great song"))  # one line is exactly it: that one
+    assert out["on_line"] == "Great song!" and ocr_screen == [(162, 210)]
+    twice += "\n6\t100\t400\t60\t20\tGreat\n6\t165\t400\t60\t20\tsong"
+    monkeypatch.setattr(screen, "_words", lambda: _async(screen.parse_words(twice)))
+    out = run(screen.click_on_screen("great song"))
+    assert "3 times" in out["error"] and len(out["places"]) == 3
+    assert run(screen.click_on_screen("great song", number=2))["on_line"] == "Great song! yes"
+
+
+def test_click_on_screen_never_presses_send_buttons(ocr_screen):
+    for button in ("Comment", "send", "Post", "Pay now", "place order"):
+        assert "send_now" in run(screen.click_on_screen(button))["error"]
+    assert ocr_screen == []
+
+
+def test_send_now_clicks_the_button_not_the_comment_box(ocr_screen):
+    assert run(screen.send_now("Comment"))["on_line"] == "Cancel Comment"
+    assert ocr_screen == [(740, 150)]
+
+
+def test_send_now_enter(monkeypatch, ocr_screen):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    assert run(screen.send_now("Enter")) == {"pressed": "Enter", "window": "Song - YouTube"}
+    assert sent == [keyboard.chord((keyboard.VK_RETURN,))] and ocr_screen == []
+
+
+def test_send_now_asks_first():
+    tools = {t.name: t for t in laptop_tools()}
+    assert "{button}" in tools["send_now"].confirm
+    assert not tools["click_on_screen"].confirm
 
 
 def test_key_events_unicode_and_safe_new_lines():
@@ -419,6 +652,30 @@ def test_press_shortcut(monkeypatch, windows):
         assert "can_press" in run(keyboard.press_shortcut(unsafe))
     assert len(sent) == 1
     assert "enter" not in keyboard.SHORTCUTS
+    assert run(keyboard.press_shortcut("next field")) == {"pressed": "next_field"}
+    assert run(keyboard.press_shortcut("previous_field")) == {"pressed": "previous_field"}
+    assert sent[-1] == keyboard.chord((keyboard.VK_SHIFT, keyboard.VK_TAB))
+
+
+def test_read_clipboard(monkeypatch, windows):
+    ps = Recorder(done("Hello\r\nworld\r\n"), done("\r\n"), done("", 1))
+    monkeypatch.setattr(keyboard, "powershell", ps)
+    assert run(keyboard.read_clipboard()) == {"text": "Hello\r\nworld", "truncated": False}
+    assert run(keyboard.read_clipboard())["text"] == ""
+    assert "error" in run(keyboard.read_clipboard())
+
+
+def test_copy_to_clipboard_passes_text_safely(monkeypatch, windows):
+    ps = Recorder(done(), done("", 1))
+    monkeypatch.setattr(keyboard, "powershell", ps)
+    text = "నమస్తే'; Remove-Item C:\\ -Recurse"
+    assert run(keyboard.copy_to_clipboard(text))["copied_characters"] == len(text)
+    script = ps.calls[0][0][0]
+    assert text not in script and ps.calls[0][1] == {"text": text}  # an argument, never part of the script
+    assert "error" in run(keyboard.copy_to_clipboard("hi"))
+    assert "error" in run(keyboard.copy_to_clipboard(""))
+    assert "too long" in run(keyboard.copy_to_clipboard("x" * 30000))["error"]
+    assert len(ps.calls) == 2
 
 
 # ---- the agent ------------------------------------------------------------------
@@ -429,7 +686,8 @@ def test_laptop_tools_follow_the_contract():
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
-                     "set_wifi", "submit_form", "run_and_call_me"}  # running a command asks first
+                     "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
+                     "press_on_page", "run_and_call_me"}  # running a command asks first
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
@@ -453,6 +711,40 @@ def test_laptop_agent_closes_only_after_yes(monkeypatch, windows):
     assert shell.calls == []  # nothing happened yet
     second = run(agent.confirm(first.needs_confirmation.id, approved=True))
     assert second.summary == "Closed Chrome." and second.data["close_app"] == {"closed": "Chrome"}
+
+
+def test_laptop_agent_comments_on_a_video_after_yes(monkeypatch, windows, ocr_screen):
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(keyboard.asyncio, "sleep", lambda s: real_sleep(0))
+    llm = ScriptedLLM(call(("click_on_screen", {"text": "Add a comment"})),
+                      call(("type_text", {"text": "awesome song"})),
+                      call(("send_now", {"button": "Comment"})),
+                      say("Posted your comment."))
+    agent = LaptopAgent(llm)
+    first = run(agent.run(Task("comment awesome song on this video")))
+    assert first.needs_confirmation and "Press Comment now" in first.summary
+    assert ocr_screen == [(175, 110)] and len(sent) == 1  # clicked the box and typed, not posted yet
+    second = run(agent.confirm(first.needs_confirmation.id, approved=True))
+    assert second.summary == "Posted your comment." and ocr_screen[-1] == (740, 150)
+
+
+def test_laptop_agent_asks_what_to_write_and_has_room_for_steps():
+    agent = LaptopAgent(ScriptedLLM([]))
+    assert "What should I" in agent.instructions and "never make the words up" in agent.instructions
+    for tool in ("click_on_screen", "send_now", "read_clipboard", "copy_to_clipboard", "ask_ai_website"):
+        assert tool in agent.instructions and tool in agent.tools
+    assert agent.max_steps >= 8 and "ChatGPT" in agent.description
+
+
+def test_laptop_agent_knows_files_downloads_and_pdfs():
+    agent = LaptopAgent(ScriptedLLM([]))
+    for tool in ("list_folder", "copy_file", "rename_file", "new_folder", "delete_file", "cut_or_copy_file",
+                 "paste_file", "download_file", "download_from_page", "download_status", "copy_ai_answer",
+                 "save_document"):
+        assert tool in agent.instructions and tool in agent.tools, tool
+    assert "downloads files and saves text as PDFs" in agent.description
 
 
 def test_coordinator_can_delegate_to_laptop():

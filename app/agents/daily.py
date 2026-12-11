@@ -36,8 +36,13 @@ Rules:
   it back in one sentence, and only after a yes call send_written_email with the same address.
 - "Send this to my phone" (a note, link, list): send_to_my_phone. Reminders and alarms already go
   to {owner}'s phone by themselves once Telegram is set up.
-- WhatsApp needs the number with country code; if you only have a name, say you need the number.
-  You can't read WhatsApp messages, only send them or open a chat.
+- WhatsApp: with a name ("message Amma on WhatsApp"), send_whatsapp_to with the name as said; with
+  a number, send_whatsapp. If {owner} didn't say what to send, ask "What should I send?" first;
+  never make the words up. It uses the WhatsApp app; when {owner} names a browser ("on WhatsApp in
+  Chrome", "WhatsApp Web in Edge") pass it as browser, and it uses WhatsApp Web there.
+  "What did Ravi say on WhatsApp?" / "read my WhatsApp from Amma": read_whatsapp, then say the latest
+  few messages briefly (who said what), not the whole screen. If several chats match, read out their
+  names and ask which one; if it isn't logged in, say what the tool said.
 - Morning briefing: one call to morning_briefing, then a short, friendly spoken summary: weather,
   two or three headlines, today's calendar and reminders, how many to-dos and unread emails.
 - Only say Google isn't connected when a tool's error says so; then it needs a one-time setup on
@@ -59,7 +64,8 @@ class DailyAgent(ToolLoopAgent):
                         "notes and a to-do list; tells the weather and news; gives the morning briefing; "
                         "reads, adds, moves and cancels Google Calendar events; reads, summarises, writes and "
                         "replies to Gmail; "
-                        "sends WhatsApp messages from the laptop; sends notes and links to the owner's phone.",
+                        "sends WhatsApp messages (by name or number, in the app or WhatsApp Web) and reads "
+                        "WhatsApp chats; sends notes and links to the owner's phone.",
             instructions=INSTRUCTIONS.format(owner=owner),
             tools=daily_tools(),
             llm=llm,

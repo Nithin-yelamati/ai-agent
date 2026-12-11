@@ -1,5 +1,5 @@
-"""Keyboard tools (Jai Surya): type text into whatever app is in front, and press safe shortcuts
-(copy, paste, undo, save...).
+"""Keyboard tools (Jai Surya): type text into whatever app is in front, press safe shortcuts
+(copy, paste, undo, save, next field...), and read or set the clipboard.
 
 Uses Windows SendInput with Unicode key events, so Telugu, Hindi and emoji type correctly
 in any app, with no extra packages.
@@ -11,9 +11,11 @@ import asyncio
 
 from app.agents.base import Tool, params
 from app.tools import _shell
-from app.tools._shell import NOT_WINDOWS, is_windows
+from app.tools._shell import NOT_WINDOWS, is_windows, powershell
 
 MAX_CHARS = 2000
+MAX_CLIPBOARD = 20000  # set by copy_to_clipboard
+MAX_READ = 4000  # returned by read_clipboard
 VK_RETURN = 0x0D
 VK_SHIFT = 0x10
 VK_TAB = 0x09
@@ -29,7 +31,11 @@ SHORTCUTS: dict[str, tuple[int, ...]] = {
     "copy": (VK_CONTROL, ord("C")), "paste": (VK_CONTROL, ord("V")), "cut": (VK_CONTROL, ord("X")),
     "undo": (VK_CONTROL, ord("Z")), "redo": (VK_CONTROL, ord("Y")), "select_all": (VK_CONTROL, ord("A")),
     "save": (VK_CONTROL, ord("S")), "find": (VK_CONTROL, ord("F")), "escape": (VK_ESCAPE,),
+    # moving between the boxes of a form in any app or page
+    "next_field": (VK_TAB,), "previous_field": (VK_SHIFT, VK_TAB),
 }
+GET_CLIPBOARD = "Get-Clipboard -Raw"
+SET_CLIPBOARD = "Set-Clipboard -Value $env:ARG_TEXT"
 
 
 def chord(keys: tuple[int, ...]) -> list[KeyEvent]:
@@ -129,6 +135,31 @@ async def press_shortcut(shortcut: str) -> dict:
     return _done({"pressed": name})
 
 
+async def read_clipboard() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    out = await powershell(GET_CLIPBOARD)
+    if out.returncode != 0:
+        return {"error": "Windows didn't let me read the clipboard."}
+    text = (out.stdout or "").rstrip("\r\n")
+    if not text.strip():
+        return {"text": "", "note": "Nothing is copied (or it's a picture, not text)."}
+    return {"text": text[:MAX_READ], "truncated": len(text) > MAX_READ}
+
+
+async def copy_to_clipboard(text: str) -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    if not text:
+        return {"error": "Nothing to copy."}
+    if len(text) > MAX_CLIPBOARD:
+        return {"error": f"That's too long to copy (max {MAX_CLIPBOARD} characters)."}
+    out = await powershell(SET_CLIPBOARD, text=text)
+    if out.returncode != 0:
+        return {"error": "Windows didn't let me use the clipboard."}
+    return {"copied_characters": len(text), "note": "Paste it with press_shortcut paste."}
+
+
 def get_tools() -> list[Tool]:
     return [
         Tool("type_text",
@@ -138,6 +169,12 @@ def get_tools() -> list[Tool]:
              type_text),
         Tool("press_shortcut",
              "Press a common shortcut in the app in front: copy, paste, cut, undo, redo, select_all, save, "
-             "find or escape (e.g. 'copy this', 'undo that', 'save the file').",
+             "find, escape, or next_field / previous_field (Tab / Shift+Tab, to move between form boxes).",
              params(["shortcut"], shortcut={"type": "string", "enum": list(SHORTCUTS)}), press_shortcut),
+        Tool("read_clipboard",
+             "Read the text the owner copied ('what did I copy?', 'summarise what I copied', or to move it on).",
+             params(), read_clipboard),
+        Tool("copy_to_clipboard",
+             "Put text on the clipboard, e.g. an answer to paste somewhere else ('copy that answer').",
+             params(["text"], text={"type": "string"}), copy_to_clipboard),
     ]

@@ -123,6 +123,85 @@ Limits: dropdowns built from custom widgets (not a real `<select>`) and file upl
 and CAPTCHAs are for you to solve. For a multi-page form, say "next" and it submits the page (after a yes)
 and reads the next one.
 
+## Doing things on screen: comment, write, copy, ask an AI
+
+> "Comment 'awesome song' on this video." "Write in Notepad: buy milk." "Ask ChatGPT for a leave letter and
+> put it in Notepad." "Fill this form" (already open in your own browser).
+
+- **`click_on_screen`** (`app/tools/screen.py`) clicks words it can see, in any app or page: a box ("Add a
+  comment", "First name"), a link or a button. It reads the screen with Windows OCR, finds the words on one
+  line, and clicks their middle. Display scaling (125%, 150%) is handled. If the words show up several
+  times it asks which one (a line that is exactly those words, like a button, wins).
+- **`send_now`** is the only way to press **Send / Post / Comment / Reply / Pay** or **Enter**, and the owner
+  is asked first ("Press Comment now to send or post it?"). `click_on_screen` refuses those buttons.
+- **`read_clipboard`** / **`copy_to_clipboard`** (`app/tools/keyboard.py`) read and set copied text;
+  `press_shortcut` also has `next_field` / `previous_field` (Tab / Shift+Tab) to move between form boxes.
+- **`ask_ai_website`** (`app/tools/ai_sites.py`) types the question into ChatGPT, Gemini, Claude, Copilot,
+  Perplexity, DeepSeek or Grok in the assistant's own browser window, waits until the answer stops growing,
+  and returns it, so the assistant can say it, copy it or type it into another app. If a site wants a
+  login, log in once in that window.
+- **`take_screenshot`** captures the whole screen, just the window in front ("screenshot of this window"),
+  or an area you drag over ("snip", opens Windows+Shift+S). With `copy` ("take a screenshot and copy it")
+  the picture also goes on the clipboard, ready to paste in a chat or email. All of these work offline too.
+- The Laptop agent chains these (up to 10 steps), and when you ask it to write, comment or post without
+  saying the words, it asks "What should I write?" instead of making them up.
+
+Limits: it only sees the main screen, and only text (an icon with no words can't be clicked). Words in a
+small or unusual font may not be read; then say a nearby label, or scroll and try again.
+
+## Files, downloads and PDFs
+
+> "What's in my downloads?" "Rename it to budget 2025." "Cut this file... paste it in documents."
+> "Download it." "Ask ChatGPT for a leave letter, then save it as a PDF." "Copy it."
+
+- **Files** (`app/tools/files.py`): `list_folder`, `copy_file`, `rename_file` (keeps the extension; asks
+  first), `new_folder`, `delete_file` (to the Recycle Bin, so it can be restored; asks first, and never a
+  whole Documents/Downloads folder), and `cut_or_copy_file` then `paste_file` (a cut file moves once, a
+  copied one can be pasted again). Nothing ever overwrites a file: a second copy is "name (2).ext".
+- **Downloads** (`app/tools/downloads.py`): `download_file` saves any file link (PDF, ZIP, APK, installer,
+  video file...) into Downloads. Small files finish before the reply; big ones keep going in the background
+  and a Windows notification says when they're done (`download_status` for progress). Links to web pages
+  are refused instead of saving HTML; videos inside YouTube, Instagram and other apps can't be saved this way
+  (use the app's own Download button where there is one: `click_on_screen`). Downloaded programs are never
+  run. `download_from_page` clicks the download link on the page in the assistant's browser window, e.g. a
+  file ChatGPT made.
+- **AI answers** (`app/tools/ai_sites.py`, `app/tools/documents.py`): `copy_ai_answer` copies the last
+  answer; `save_document` saves it (or any text) as a PDF or .txt in Documents, named from its first line.
+  PDFs are printed by Chrome in the background, so Telugu and Hindi come out right.
+
+## Social media and WhatsApp by name
+
+Say these with the video or post in front:
+
+| Say | What happens |
+|---|---|
+| "like this video", "subscribe", "follow him", "save it", "share this" | Presses the real button (also icon-only ones) and checks it changed. "Like" never un-likes: if it's already liked it says so. If the site wants a sign-in, it says that instead of "done". |
+| "unlike", "unsubscribe", "unfollow" | Undoes it, answering YouTube's "are you sure?" box. |
+| "show / read the comments" | Scrolls to (or opens) the comments and reads the top few out. |
+| "do a comment" | Asks "What should I comment?", puts the cursor in the comment box, types your words, and asks before posting. |
+| "message Amma on WhatsApp: I'm on the way" | Finds the chat by name in the WhatsApp app (no number needed) and asks before sending. If several chats match, it asks which. |
+| "... on WhatsApp in Chrome" | Same, in WhatsApp Web in that browser (it must be logged in there once). |
+| "what did Ravi say on WhatsApp?" | Opens the chat and reads the latest messages. |
+
+Works on YouTube, Instagram, Facebook, X, LinkedIn, Reddit and other sites that name their buttons
+for screen readers (`app/tools/uia.py`, Windows UI Automation). WhatsApp is controlled only while it is
+the window in front: if you click somewhere else meanwhile, it stops and types nothing.
+
+## Jobs: search, sign up, log in and apply
+
+All in the assistant's own browser window (it keeps its own saved logins: log in or sign up once per site).
+
+| Say | What happens |
+|---|---|
+| "find Python developer jobs for freshers on Naukri in Hyderabad" | Searches the site and reads out the top jobs, then asks which one. Naukri, LinkedIn and Indeed. |
+| "log in to Naukri" / "sign up on LinkedIn" | Opens the page and fills your saved email, name and phone. You type the password or OTP in that window, then say "done". "Continue with Google" works too. |
+| "apply for the first one" / "apply for the Acme data analyst job" | Opens it, asks before pressing Apply, then fills each page from your saved details: resume upload, dropdowns, radio buttons, checkboxes, question boxes. It asks you for anything it doesn't know (notice period, expected salary) and offers to remember it. Before "Submit application" it asks again. |
+| "my resume is in Documents, Jai_Resume.pdf" | Saves the resume's place for every application. |
+
+It never guesses an answer, never types passwords, OTPs or card details, and applies one job at a time
+with your yes for each. There is no "apply to everything" mode on purpose: job sites ban accounts that
+apply by bot.
+
 ## Desktop app extras
 
 ```bash

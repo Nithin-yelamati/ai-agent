@@ -23,15 +23,15 @@ from datetime import datetime
 from typing import AsyncIterator
 
 from app.contracts import BrainOutput, CallContext, CallResult, Turn
-from app.tools import apps, files, notes, reminders, screen, system
+from app.tools import apps, files, notes, reminders, screen, social, system
 from app.tools._shell import known_folder
 
 log = logging.getLogger(__name__)
 
 AI_HOST = ("generativelanguage.googleapis.com", 443)
 OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app or a website, change "
-                "the volume or brightness, pause or skip a song, lock the laptop, take a screenshot, set a "
-                "quick reminder, or add a note or to-do.")
+                "the volume or brightness, pause or skip a song, like or subscribe, show the comments, lock the "
+                "laptop, take a screenshot, set a quick reminder, or add a note or to-do.")
 
 Handler = Callable[[re.Match], Awaitable[str]]
 
@@ -152,6 +152,22 @@ async def _screenshot(m: re.Match) -> str:
     return _done(r, f"Screenshot saved in {r.get('folder')}.")
 
 
+async def _window_screenshot(m: re.Match) -> str:
+    r = await screen.take_screenshot("window")
+    return _done(r, f"Screenshot of the window saved in {r.get('folder')}.")
+
+
+async def _snip(m: re.Match) -> str:
+    return _done(await screen.take_screenshot("area"), "Drag over the part you want.")
+
+
+async def _copied_screenshot(m: re.Match) -> str:
+    r = await screen.take_screenshot(copy=True)
+    if r.get("copied"):
+        return "Screenshot taken and copied. Paste it anywhere."
+    return _done(r, f"Screenshot saved in {r.get('folder')}.")
+
+
 async def _bluetooth(m: re.Match) -> str:
     state = (m["state"] or m["state2"]).lower()
     return _done(await system.set_bluetooth(state == "on"), f"Bluetooth is {state}.")
@@ -204,6 +220,24 @@ async def _todo(m: re.Match) -> str:
     return _done(await notes.add_todo(m["text"]), f"Added {m['text']} to your to-do list.")
 
 
+ALREADY = {"not liked": "It isn't liked.", "not subscribed": "You aren't subscribed.",
+           "not following": "You aren't following them."}
+
+
+async def _social(m: re.Match) -> str:
+    action = (m["action"] or m["action2"]).lower()
+    r = await social.social_action(action)
+    if "already" in r:
+        return ALREADY.get(r["already"], f"It's already {r['already']}.")
+    if "done" in r:
+        return r["done"][0].upper() + r["done"][1:] + "."
+    return r.get("error") or r.get("note") or "I pressed it."
+
+
+async def _comments(m: re.Match) -> str:
+    return _done(await social.social_action("show_comments"), "Here are the comments.")
+
+
 def _p(pattern: str) -> re.Pattern:
     return re.compile(rf"^(?:{pattern})$", re.IGNORECASE)  # group it: "a|b" must match whole too
 
@@ -242,9 +276,20 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:make )?(?:the )?screen dimmer"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
+    (_p(r"(?:take a )?screen ?shot of (?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
+     _window_screenshot),
+    (_p(r"(?:take a )?screen ?shot of (?:a|an|the) (?:area|part|region|selection)(?: of the screen)?|"
+        r"snip(?: the screen)?|(?:take a )?snip"), _snip),
+    (_p(r"(?:take a )?screen ?shot and copy(?: it)?|copy (?:a )?screen ?shot"), _copied_screenshot),
     (_p(r"(?:turn|switch) (?P<state>on|off) (?:the )?bluetooth|bluetooth (?P<state2>on|off)"), _bluetooth),
     (_p(r"(?:turn|switch) on (?:the )?wi-?fi|wi-?fi on"), _wifi_on),
     (_p(r"cancel (?:the )?(?:shutdown|shut down|restart)"), _cancel_shutdown),
+    (_p(r"(?P<action>like|unlike|dislike|subscribe|unsubscribe|follow|unfollow|share|save|upvote)"
+        r"(?: (?:to )?(?:this|the|it|that|him|her|them|my))?"
+        r"(?: (?:video|post|reel|short|channel|page|tweet|photo|song|account))?"
+        r"|(?P<action2>subscribe|follow) (?:to )?(?:this|the) (?:channel|page|account)"), _social),
+    (_p(r"(?:show|see|open|read)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
+     _comments),
     (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
     (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
         r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),

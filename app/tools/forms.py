@@ -28,6 +28,12 @@ log = logging.getLogger(__name__)
 PROFILE = JsonStore("profile.json", {"details": {}})
 MAX_FIELDS = 40
 MAX_OPTIONS = 15
+MAX_CLICKABLE = 60
+MAX_PAGE_TEXT = 2500
+RESUME_TYPES = {".pdf", ".doc", ".docx", ".rtf", ".txt"}
+# Pressing these sends something (an application, a sign-up, a payment): only press_on_page, which asks first.
+SENDS = re.compile(r"^(easy apply|apply|submit|send|post|pay|place order|buy|register|sign ?up|create account|"
+                   r"join now|agree (&|and) join|confirm|finish|done)\b", re.I)
 PAGE_SETTLE_MS = 5000
 
 _SECRET_AUTOCOMPLETE = {"current-password", "new-password", "one-time-code", "cc-number", "cc-csc",
@@ -73,11 +79,18 @@ SCAN_JS = r"""
   const required = el => el.required || el.getAttribute('aria-required') === 'true'
     || !!el.closest('[aria-required=true]');
   const fields = [], groups = {};
-  const skip = new Set(['hidden', 'submit', 'button', 'image', 'reset', 'file']);
+  const skip = new Set(['hidden', 'submit', 'button', 'image', 'reset']);
 
   for (const el of document.querySelectorAll('input, select, textarea')) {
     const type = el.tagName === 'INPUT' ? (el.type || 'text').toLowerCase() : el.tagName.toLowerCase();
-    if (skip.has(type) || el.disabled || el.readOnly || !visible(el)) continue;
+    if (skip.has(type) || el.disabled || el.readOnly) continue;
+    if (type === 'file') {  // resume uploads are often a hidden input behind an "Upload" button
+      fields.push({id: tag(el), kind: 'file', label: labelOf(el) || 'Upload file', required: required(el),
+                   name: el.name || '', autocomplete: '', value: el.files && el.files.length ? el.files[0].name : '',
+                   accept: el.accept || ''});
+      continue;
+    }
+    if (!visible(el)) continue;
     if (type === 'radio') {
       const key = 'n:' + (el.name || tag(el));
       if (!groups[key]) {
@@ -122,7 +135,44 @@ SCAN_JS = r"""
     groups[key].options.push({id: tag(el), text});
     if (el.getAttribute('aria-checked') === 'true') groups[key].value = text;
   }
+  for (const el of document.querySelectorAll('[contenteditable=true], [contenteditable=""]')) {
+    if (!visible(el) || (el.parentElement && el.parentElement.closest('[contenteditable=true], [contenteditable=""]')))
+      continue;  // only the outer box of nested editors
+    fields.push({id: tag(el), kind: 'text', label: labelOf(el) || 'Type here', required: required(el), name: '',
+                 autocomplete: '', value: clean(el.innerText), editable: true});
+  }
   return {title: document.title, url: location.href, fields};
+}
+"""
+
+# Runs inside the page: what it says and what can be clicked (buttons, links, job cards), each
+# tagged data-agent-click="cN" so click_on_page can find it again.
+PAGE_JS = r"""
+(max) => {
+  window.__agentC = window.__agentC || 0;
+  const clean = t => (t || '').replace(/\s+/g, ' ').trim();
+  const visible = el => {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const items = [], seen = new Set();
+  const sel = 'a[href], button, [role=button], [role=link], [role=tab], [role=option], [role=menuitem], '
+            + 'input[type=submit], input[type=button], label.chip, [class*=chip], [class*=Chip]';
+  for (const el of document.querySelectorAll(sel)) {
+    if (!visible(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    const text = clean(el.innerText || el.value || el.getAttribute('aria-label') || el.title).slice(0, 120);
+    if (!text || seen.has(el)) continue;
+    seen.add(el);
+    el.dataset.agentClick = el.dataset.agentClick || ('c' + (window.__agentC++));
+    const kind = el.tagName === 'A' || el.getAttribute('role') === 'link' ? 'link' : 'button';
+    items.push({id: el.dataset.agentClick, text, kind});
+    if (items.length >= max) break;
+  }
+  const shown = [...document.querySelectorAll('[role=dialog], [aria-modal=true], dialog[open]')]
+    .filter(d => visible(d) && d.getAttribute('aria-hidden') !== 'true');
+  const main = shown[shown.length - 1] || [...document.querySelectorAll('main')].find(visible) || document.body;
+  return {title: document.title, url: location.href, text: clean(main ? main.innerText : '').slice(0, 3000),
+          dialog: main && main.getAttribute('role') === 'dialog', clickable: items};
 }
 """
 
@@ -205,6 +255,55 @@ def wants_ticked(value: str) -> bool:
     return v in _YES or v.split(" ")[0] in _YES - {"1", "on", "y"} or v in {"tick it", "check it"}
 
 
+def resume_path(value: str) -> str:
+    """'resume' / 'my CV' -> the saved resume file; or a path that was said. '!reason' if there's none."""
+    from pathlib import Path
+
+    said = value.strip().strip('"')
+    if _norm(said) in {"", "resume", "my resume", "cv", "my cv", "the resume", "biodata"}:
+        said = PROFILE.load()["details"].get("resume", "")
+        if not said:
+            return "!no resume saved: ask the owner where it is, then save_my_details resume <path>"
+    path = Path(said).expanduser()
+    if not path.is_file():
+        return f"!{path.name or said!r} isn't a file on this laptop"
+    if path.suffix.lower() not in RESUME_TYPES:
+        return f"!{path.name} isn't a document (pdf, doc, docx)"
+    return str(path)
+
+
+def find_clickable(items: list[dict], ref: str, number: int = 0) -> dict | list[dict] | None:
+    """A button or link by id ('c4') or its words: exact, then starts with, then contains. Several that
+    contain it and no number: all of them, to ask which."""
+    for item in items:
+        if item["id"] == ref:
+            return item
+    r = _norm(ref)
+    if not r:
+        return None
+    for test in (lambda t: t == r, lambda t: t.startswith(r), lambda t: _has_words(t, r)):
+        hits = [i for i in items if test(_norm(i["text"]))]
+        if not hits:
+            continue
+        if number:
+            return hits[number - 1] if 0 < number <= len(hits) else None
+        if len(hits) == 1:
+            return hits[0]
+        else:
+            exact_buttons = [i for i in hits if i["kind"] == "button"]
+            return exact_buttons[0] if len(exact_buttons) == 1 else hits
+    return None
+
+
+def page_for_llm(info: dict) -> dict:
+    out = {"title": info["title"], "url": info["url"], "text": info["text"][:MAX_PAGE_TEXT],
+           "clickable": [f'{i["id"]}: {i["text"][:70]}' + (" (link)" if i["kind"] == "link" else "")
+                         for i in info["clickable"]]}
+    if info.get("dialog"):
+        out["note"] = "A popup is open (e.g. Easy Apply): text and buttons are from it."
+    return out
+
+
 def find_field(fields: list[dict], ref: str) -> dict | None:
     """A field by id ('f3') or by its label ('Email address')."""
     for f in fields:
@@ -230,6 +329,7 @@ class FormBrowser:
         self._pw = None
         self._ctx = None
         self.fields: list[dict] = []  # from the last scan, for fill_form
+        self.clickable: list[dict] = []  # from the last read_page, for click_on_page
         self._lock = asyncio.Lock()
 
     async def _context(self):
@@ -307,6 +407,15 @@ class FormBrowser:
             if option is None:
                 return f"no option like {value!r} (options: {', '.join(o['text'] for o in field['options'][:8])})"
             await el.select_option(label=option["text"])
+        elif kind == "file":
+            path = resume_path(value)
+            if isinstance(path, str) and path.startswith("!"):
+                return path[1:]
+            await el.set_input_files(path)
+        elif field.get("editable"):  # a chat-style box (Naukri's questions): click it, then type
+            await el.click()
+            await page.keyboard.press("Control+A")
+            await page.keyboard.insert_text(value)
         elif kind == "checkbox":
             want = wants_ticked(value)
             if field.get("aria"):
@@ -317,6 +426,24 @@ class FormBrowser:
         else:
             await el.fill(value)
         return None
+
+    async def read_page(self) -> dict:
+        page = await self.page()
+        info = await page.evaluate(PAGE_JS, MAX_CLICKABLE)
+        self.clickable = info["clickable"]
+        return info
+
+    async def click(self, item: dict) -> dict:
+        page = await self.page()
+        pages_before = len(page.context.pages)
+        await page.locator(f'[data-agent-click="{item["id"]}"]').first.click(timeout=10000)
+        await self.settle(page)
+        newest = await self.page()
+        if len(newest.context.pages) > pages_before:  # the job opened in a new tab: follow it
+            await newest.bring_to_front()
+            await self.settle(newest)
+        self.fields = []
+        return {"clicked": item["text"][:80], "title": await newest.title(), "url": newest.url}
 
     async def submit(self) -> dict:
         page = await self.page()
@@ -415,6 +542,43 @@ async def submit_form() -> dict:
     return await _guard(go())
 
 
+async def read_page() -> dict:
+    async def go():
+        async with BROWSER._lock:
+            return page_for_llm(await BROWSER.read_page())
+
+    return await _guard(go())
+
+
+async def _click(ref: str, number: int, may_send: bool) -> dict:
+    async with BROWSER._lock:
+        if not BROWSER.clickable or not find_clickable(BROWSER.clickable, ref, number):
+            await BROWSER.read_page()
+        found = find_clickable(BROWSER.clickable, ref, number)
+        if found is None:
+            return {"error": f"There's no button or link like {ref!r} on the page.",
+                    "clickable": [i["text"][:60] for i in BROWSER.clickable[:25]]}
+        if isinstance(found, list):
+            return {"error": f"Several match {ref!r}. Which one? Pass number (1 = first).",
+                    "matches": [i["text"][:70] for i in found[:8]]}
+        if SENDS.search(found["text"].strip()) and not may_send:
+            return {"error": f"{found['text'][:40]!r} sends it: use press_on_page, which asks the owner first."}
+        try:
+            out = await BROWSER.click(found)
+        except Exception as exc:
+            return {"error": f"Couldn't click {found['text'][:40]!r}: {str(exc).splitlines()[0][:120]}"}
+        out["page"] = page_for_llm(await BROWSER.read_page())
+        return out
+
+
+async def click_on_page(target: str, number: int = 0) -> dict:
+    return await _guard(_click(target, int(number or 0), may_send=False))
+
+
+async def press_on_page(button: str, number: int = 0) -> dict:
+    return await _guard(_click(button, int(number or 0), may_send=True))
+
+
 async def get_my_details() -> dict:
     details = PROFILE.load()["details"]
     return {"details": details} if details else {"details": {}, "note": "No details saved yet."}
@@ -431,6 +595,12 @@ async def save_my_details(name: str, value: str) -> dict:
         return {"error": "Give a name and a value, e.g. name='email', value='me@example.com'."}
     if _SECRET_WORDS.search(name) or _DONT_SAVE.search(name):
         return {"error": f"I don't save {name}: passwords, card details and ID numbers stay with you."}
+    if key in {"resume", "cv"}:
+        key = "resume"
+        path = resume_path(value)
+        if path.startswith("!"):
+            return {"error": path[1:]}
+        value = path
     data = PROFILE.load()
     data["details"][key] = value.strip()
     PROFILE.save(data)
@@ -449,7 +619,8 @@ async def forget_my_detail(name: str) -> dict:
 def get_tools() -> list[Tool]:
     entry = {"type": "object", "properties": {
         "field": {"type": "string", "description": "field id from read_form (e.g. 'f3'), or its label"},
-        "value": {"type": "string", "description": "text; for choices the option text; for checkboxes yes/no"},
+        "value": {"type": "string", "description": "text; for choices the option text; for checkboxes yes/no; "
+                                                   "for a file upload 'resume' (the saved one) or a path"},
     }, "required": ["field", "value"]}
     return [
         Tool("open_form_page",
@@ -467,12 +638,30 @@ def get_tools() -> list[Tool]:
         Tool("submit_form",
              "Press the form's submit / next button in the assistant's browser and report what the page says.",
              params(), submit_form, confirm="Submit the form now?", timeout=60),
+        Tool("read_page",
+             "What the page in the assistant's browser says and what can be clicked on it (job lists, "
+             "buttons, links, an Easy Apply popup), with ids for click_on_page.",
+             params(), read_page, timeout=30),
+        Tool("click_on_page",
+             "Click a button, link, tab or job on the page in the assistant's browser, by its words or id from "
+             "read_page: 'Login', 'Continue with Google', 'Next', 'Review', a job title. Not for buttons that "
+             "send (Apply, Submit, Register): use press_on_page. Returns the new page.",
+             params(["target"], target={"type": "string"},
+                    number={"type": "integer", "description": "which match, if several (1 = first)"}),
+             click_on_page, timeout=60),
+        Tool("press_on_page",
+             "Press a button that sends something on the page in the assistant's browser: 'Apply', 'Easy "
+             "Apply', 'Submit application', 'Register', 'Sign up'. The owner is asked first.",
+             params(["button"], button={"type": "string"},
+                    number={"type": "integer", "description": "which match, if several (1 = first)"}),
+             press_on_page, confirm='Press "{button}" on the page now?', timeout=60),
         Tool("get_my_details",
              "The owner's saved details for forms: name, email, phone, address, date of birth, etc.",
              params(), get_my_details),
         Tool("save_my_details",
-             "Save one of the owner's details for future forms, e.g. name='email', value='me@example.com'. "
-             "Never for passwords, card details or ID numbers.",
+             "Save one of the owner's details for future forms, e.g. name='email', value='me@example.com', or "
+             "answers job forms ask (notice_period, expected_salary, skills, degree, college, graduation_year, "
+             "resume = the path of the resume file). Never for passwords, card details or ID numbers.",
              params(["name", "value"], name={"type": "string"}, value={"type": "string"}), save_my_details),
         Tool("forget_my_detail", "Delete one saved detail, e.g. 'address'.",
              params(["name"], name={"type": "string"}), forget_my_detail),
