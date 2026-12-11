@@ -686,7 +686,8 @@ def test_laptop_tools_follow_the_contract():
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
-                     "set_wifi", "submit_form", "send_now", "rename_file", "delete_file"}
+                     "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
+                     "press_on_page"}
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):

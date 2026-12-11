@@ -9,7 +9,20 @@ asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import ai_sites, apps, browser, documents, downloads, files, forms, keyboard, screen, social, system
+from app.tools import (
+    ai_sites,
+    apps,
+    browser,
+    documents,
+    downloads,
+    files,
+    forms,
+    jobs,
+    keyboard,
+    screen,
+    social,
+    system,
+)
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
 Windows laptop: apps and windows, volume, brightness, Wi-Fi and Bluetooth, lock/sleep/shut down,
@@ -103,6 +116,23 @@ Rules:
   A form already open in the owner's own window or an app: click_on_screen each box's label, then
   type_text, using get_my_details; ask for anything you don't know; send_now to submit. Never type
   passwords, OTPs or card details there: the owner types those.
+- Jobs (Naukri, LinkedIn, Indeed, or any careers page), all in your own browser window:
+  "Find Python developer jobs for freshers on Naukri in Hyderabad": search_jobs, then say the top three
+  to five (title, company, place) and ask which one. If the owner named the post, click_on_page it.
+  Logging in: when a page asks for it, open_job_site login; if already_logged_in, go on. Fill the
+  email or phone from get_my_details; the owner types the password or OTP in that window, then says
+  "done" and you read_page. "Sign up on Naukri": open_job_site signup, fill_form everything you know,
+  ask for what's missing, and press_on_page the sign-up button ("Register") once it's filled; a
+  "Continue with Google" button (click_on_page) is quicker if the owner prefers it.
+  Applying for one job: click_on_page the job, press_on_page "Apply" / "Easy Apply", then on each
+  page of the form: read_form, get_my_details, fill_form everything you know in one call (resume
+  uploads take value "resume"; tick the boxes the form needs, like agreeing to terms; leave "follow
+  the company" and newsletters unticked unless asked), click_on_page "Next" / "Continue" / "Review".
+  Ask the owner, in one short question, for anything you don't know (notice period, expected salary,
+  years with a skill); never guess or invent an answer, and offer to save_my_details it for next time.
+  At the end press_on_page "Submit application" (the owner is asked), read_page, and say if it went
+  through. For several jobs, do them one at a time, each with its own yes. If the site needs a
+  login or a captcha, ask the owner to do it in that window.
 - Reply in one or two short sentences that can be read aloud. No lists, no markdown, and no
   full file paths unless asked; say the file name instead.
 - Say clearly what you did, or what went wrong."""
@@ -111,11 +141,11 @@ Rules:
 def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
-            + downloads.get_tools() + documents.get_tools() + social.get_tools())
+            + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):
-    max_steps = 10  # "comment on this video" is ~6 steps: switch, scroll, click, type, send, reply
+    max_steps = 24  # a job application: open, apply, read, fill and next on each form page, submit
 
     def __init__(self, llm: LLM, usage: UsageTracker | None = None, owner: str = "the owner") -> None:
         super().__init__(
@@ -129,7 +159,8 @@ class LaptopAgent(ToolLoopAgent):
                         "front, copies and pastes, and clicks what it sees on screen (boxes, links, "
                         "buttons) to comment, post and fill forms in any app; likes, subscribes, follows, "
                         "shares and saves on YouTube, Instagram and other social media, and shows or reads "
-                        "the comments; asks ChatGPT or other AI "
+                        "the comments; searches Naukri, LinkedIn and Indeed, signs up, logs in and "
+                        "applies for jobs with the owner's saved details; asks ChatGPT or other AI "
                         "websites; searches the web, opens websites and plays YouTube; controls browser "
                         "tabs and pauses or skips music "
                         "and videos; fills in web forms (and remembers the owner's details for them).",

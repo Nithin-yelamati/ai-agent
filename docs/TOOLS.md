@@ -187,6 +187,21 @@ Works on YouTube, Instagram, Facebook, X, LinkedIn, Reddit and other sites that 
 for screen readers (`app/tools/uia.py`, Windows UI Automation). WhatsApp is controlled only while it is
 the window in front: if you click somewhere else meanwhile, it stops and types nothing.
 
+## Jobs: search, sign up, log in and apply
+
+All in the assistant's own browser window (it keeps its own saved logins: log in or sign up once per site).
+
+| Say | What happens |
+|---|---|
+| "find Python developer jobs for freshers on Naukri in Hyderabad" | Searches the site and reads out the top jobs, then asks which one. Naukri, LinkedIn and Indeed. |
+| "log in to Naukri" / "sign up on LinkedIn" | Opens the page and fills your saved email, name and phone. You type the password or OTP in that window, then say "done". "Continue with Google" works too. |
+| "apply for the first one" / "apply for the Acme data analyst job" | Opens it, asks before pressing Apply, then fills each page from your saved details: resume upload, dropdowns, radio buttons, checkboxes, question boxes. It asks you for anything it doesn't know (notice period, expected salary) and offers to remember it. Before "Submit application" it asks again. |
+| "my resume is in Documents, Jai_Resume.pdf" | Saves the resume's place for every application. |
+
+It never guesses an answer, never types passwords, OTPs or card details, and applies one job at a time
+with your yes for each. There is no "apply to everything" mode on purpose: job sites ban accounts that
+apply by bot.
+
 ## Desktop app extras
 
 ```bash
