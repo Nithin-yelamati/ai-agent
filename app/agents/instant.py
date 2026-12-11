@@ -1,4 +1,4 @@
-"""Instant replies: skip the second Gemini call for simple commands.
+"""Instant replies: skip the second Gemini call for simple commands (in English, Telugu and Hindi).
 
 A command like "open YouTube" normally costs two LLM round-trips: one to pick the tool, one to turn
 the tool's result into a sentence ("Opening YouTube."). For the simple tools below the sentence is
@@ -42,10 +42,33 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "set_alarm": lambda a, r: f"Alarm set for {r['when']}." if r.get("when") else None,
     "open_email": lambda a, r: "Opening that email." if r.get("opened_email") else None,
     "send_to_my_phone": lambda a, r: "Sent to your phone." if r.get("sent_to_phone") else None,
+    "open_browser_profile": lambda a, r: f"Opening {r['opened'].title()} in the {r['profile']} profile."
+    if r.get("opened") and r.get("profile") else None,
 }
 
+# Telugu / Hindi (Jai Surya): a short fixed sentence too, so a command said in Telugu doesn't wait
+# for one more Gemini call. Names stay as said ("YouTube ఓపెన్ చేశాను"); anything else is "done".
+OPENED = {"te-IN": "{} ఓపెన్ చేశాను.", "hi-IN": "{} खोल दिया।"}
+PLAYING = {"te-IN": "YouTube లో {} ప్లే చేస్తున్నాను.", "hi-IN": "YouTube पर {} चला रहा हूँ।"}
+DONE = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+
+
+def _localized(call: Any, result: dict, language: str) -> str:
+    a = call.args or {}
+    if call.name == "open_website" and a.get("site"):
+        return OPENED[language].format(a["site"])
+    if call.name == "open_app" and result.get("opened"):
+        return OPENED[language].format(result["opened"])
+    if call.name == "open_browser_profile":
+        return OPENED[language].format(f"{result['opened'].title()} ({result['profile']})")
+    if call.name == "play_youtube" and a.get("query"):
+        return PLAYING[language].format(a["query"])
+    return DONE[language]
+
 # Words that mean the owner asked for more than one thing: then the LLM must plan the rest.
-MULTI_STEP = (" and ", " then ", " also ", " after ", " before ", " if ", " when ", " but ")
+MULTI_STEP = (" and ", " then ", " also ", " after ", " before ", " if ", " when ", " but ",
+              " aur ", " phir ", " tarvatha ", " taruvatha ",  # Hindi / Telugu typed in English letters
+              " और ", " फिर ", " बाद ", " మరియు ", "తర్వాత", "తరువాత", " కూడా ")
 
 
 def single_request(text: str) -> bool:
@@ -53,8 +76,11 @@ def single_request(text: str) -> bool:
     return not any(w in t for w in MULTI_STEP)
 
 
-def instant_reply(calls: list[tuple[Any, dict]]) -> str | None:
+def instant_reply(calls: list[tuple[Any, dict]], language: str = "en-IN") -> str | None:
     """One sentence for these (call, result) pairs, or None if the LLM should reply."""
+    localized = language in DONE
+    if not language.startswith("en") and not localized:
+        return None
     parts = []
     for call, result in calls:
         make = INSTANT_REPLIES.get(call.name)
@@ -66,5 +92,7 @@ def instant_reply(calls: list[tuple[Any, dict]]) -> str | None:
             return None
         if not sentence:
             return None
-        parts.append(sentence)
+        parts.append(_localized(call, result, language) if localized else sentence)
+    if localized:
+        parts = list(dict.fromkeys(parts))  # "done. done." -> "done."
     return " ".join(parts) if parts else None

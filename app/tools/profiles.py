@@ -65,12 +65,14 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
-FILLER = {"my", "the", "profile", "account", "one", "a", "use", "open", "with", "in", "chrome", "brave", "edge"}
+FILLER = {"my", "the", "profile", "account", "one", "a", "use", "open", "with", "in", "chrome", "brave", "edge",
+          "google", "gmail", "com", "at", "dot", "email", "id"}
 
 
 def match(found: list[dict], said: str) -> list[dict]:
     """Profiles that fit what the owner said: the exact picker name first ("Work"); else every word
-    said starts a word of its name, account or email ("surya", "vignan" for vignanits.ac.in)."""
+    said starts a word of its name, account or email ("surya", "vignan" for vignanits.ac.in); else
+    the words said run together start its email ("surya kunchala 0505" for suryakunchala0505@...)."""
     asked = [w for w in _words(said) if w not in FILLER] or _words(said)
     if not asked:
         return []
@@ -82,7 +84,10 @@ def match(found: list[dict], said: str) -> list[dict]:
         words = _words(f"{p['name']} {p['account']} {p['email']}")
         if all(any(w.startswith(a) for w in words) for a in asked):
             hits.append(p)
-    return hits
+    if hits or len(asked) < 2:
+        return hits
+    joined = "".join(asked)  # a spoken email: "surya kunchala zero five" -> suryakunchala05...
+    return [p for p in found if p["email"] and "".join(_words(p["email"].split("@")[0])).startswith(joined)]
 
 
 def describe(p: dict, same_name: bool = False) -> str:

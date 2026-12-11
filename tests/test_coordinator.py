@@ -582,7 +582,8 @@ def test_multi_step_error_or_other_language_still_use_the_llm():
         ("open YouTube and then text Ravi", {"opened": "https://www.youtube.com"}, local()),
         ("open YouTube", {"error": "not a web address"}, local()),
         ("open YouTube", {"opened": "https://www.youtube.com", "note": "Brave isn't installed"}, local()),
-        ("YouTube open cheyyi", {"opened": "https://www.youtube.com"}, local(language="te-IN")),
+        ("YouTube open cheyyi", {"opened": "https://www.youtube.com"}, local(language="ta-IN")),
+        ("YouTube ఓపెన్ చేసి తర్వాత పాట ప్లే చేయి", {"opened": "https://www.youtube.com"}, local(language="te-IN")),
     ]:
         llm = ScriptedLLM(call("open_website", site="YouTube"), say("LLM reply"))
         b = brain(llm, [OpenerAgent(result)])
@@ -606,6 +607,33 @@ def test_instant_reply_sentences():
     assert instant_reply([(c("find_file", name="cv"), {"files": []})]) is None  # not a simple tool
     assert instant_reply([(c("open_app", name="x"), {"error": "no app"})]) is None
     assert single_request("Jarvis, open YouTube") and not single_request("open YouTube and play lofi")
+    assert instant_reply([(c("open_browser_profile", profile="surya"), {"opened": "chrome", "profile": "Surya"})]) \
+        == "Opening Chrome in the Surya profile."
+
+
+def test_instant_reply_in_telugu_and_hindi():
+    from app.agents.instant import instant_reply, single_request
+
+    def c(tool, **args):
+        return ToolCall(id="x", name=tool, args=args)
+
+    assert instant_reply([(c("open_website", site="YouTube"), {"opened": "u"})], "te-IN") == "YouTube ఓపెన్ చేశాను."
+    assert instant_reply([(c("open_app", name="chrome"), {"opened": "Chrome"})], "hi-IN") == "Chrome खोल दिया।"
+    assert instant_reply([(c("play_youtube", query="lofi"), {"playing": "x"})], "te-IN") == \
+        "YouTube లో lofi ప్లే చేస్తున్నాను."
+    assert instant_reply([(c("set_volume", level=3), {"volume": 3}), (c("toggle_mute"), {"toggled_mute": True})],
+                         "te-IN") == "సరే, అయిపోయింది."
+    assert instant_reply([(c("open_app", name="x"), {"error": "no app"})], "te-IN") is None
+    assert instant_reply([(c("open_app", name="x"), {"opened": "X"})], "ta-IN") is None  # no fixed Tamil yet
+    assert not single_request("YouTube ఓపెన్ చేసి తర్వాత పాట ప్లే చేయి")
+    assert not single_request("YouTube kholo aur gaana chalao")
+
+
+def test_telugu_command_replies_without_a_second_llm_call():
+    llm = ScriptedLLM(call("open_website", site="YouTube"))
+    b = brain(llm, [OpenerAgent({"opened": "https://www.youtube.com"})])
+    assert collect(b.respond(local(language="te-IN"), [], "YouTube ఓపెన్ చేయి")) == ["YouTube ఓపెన్ చేశాను."]
+    assert len(llm.requests) == 1
 
 
 def test_owner_is_addressed_as_sir():

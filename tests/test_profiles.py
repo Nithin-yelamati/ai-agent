@@ -11,20 +11,26 @@ STATE = {"profile": {"last_used": "Profile 12", "info_cache": {
     "Profile 16": {"name": "dash", "gaia_name": "Dash Two", "user_name": "dash.two@gmail.com"},
     "Profile 17": {"name": "surya vignanits.ac.in", "gaia_name": "Surya K", "user_name": "surya@vignanits.ac.in"},
     "Profile 3": {"name": "Work", "gaia_name": "", "user_name": ""},
+    "Profile 6": {"name": "Surya", "gaia_name": "Surya Kunchala", "user_name": "suryak0505@gmail.com"},
     "Default": {"name": "Person 1"},
 }}}
 
 
 def test_read_profiles_in_order():
     found = profiles.read_profiles(STATE)
-    assert [p["folder"] for p in found] == ["Default", "Profile 3", "Profile 12", "Profile 16", "Profile 17"]
+    assert [p["folder"] for p in found] == [
+        "Default", "Profile 3", "Profile 6", "Profile 12", "Profile 16", "Profile 17"]
     assert found[1] == {"folder": "Profile 3", "name": "Work", "account": "", "email": ""}
     assert profiles.read_profiles({}) == []
 
 
 @pytest.mark.parametrize("said,folders", [
     ("Work", ["Profile 3"]), ("my work profile", ["Profile 3"]), ("use the Work one", ["Profile 3"]),
-    ("vignan", ["Profile 17"]), ("surya", ["Profile 17"]), ("dash", ["Profile 12", "Profile 16"]),
+    ("vignan", ["Profile 17"]), ("surya", ["Profile 6"]), ("surya k", ["Profile 6", "Profile 17"]),
+    ("dash", ["Profile 12", "Profile 16"]), ("Surya Kunchala", ["Profile 6"]),
+    # a Google account said aloud: the words run together start the email
+    ("surya k 0505", ["Profile 6"]), ("suryak0505 google account", ["Profile 6"]),
+    ("suryak0505@gmail.com", ["Profile 6"]), ("surya k 0606", []),
     ("dash two", ["Profile 16"]), ("college", []), ("", []),
 ])
 def test_match(said, folders):
@@ -43,7 +49,7 @@ def test_profiles_from_disk_and_remembered(tmp_path, monkeypatch):
     data = tmp_path / "Google/Chrome/User Data"
     data.mkdir(parents=True)
     (data / "Local State").write_text(json.dumps(STATE), encoding="utf-8")
-    assert len(profiles.profiles("chrome")) == 5
+    assert len(profiles.profiles("chrome")) == 6
     assert profiles.remembered("chrome") is None
     profiles.remember("chrome", "Profile 3")
     assert profiles.remembered("chrome") == "Profile 3"

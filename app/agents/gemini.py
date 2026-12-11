@@ -35,8 +35,8 @@ class GeminiLLM:
     except a small cache of thought signatures, keyed by tool-call id)."""
 
     max_signatures = 1024
-    server_error_retries = 1  # one quick retry on a 5xx
-    retry_delay = 0.5
+    server_error_retries = 2  # "high demand" 503s usually pass within a few seconds
+    retry_delay = 1.0  # then 2s: waits grow, so a short spike doesn't fail the request
 
     def __init__(
         self,
@@ -86,8 +86,8 @@ class GeminiLLM:
             except genai_errors.ServerError:  # 5xx: Google had a hiccup. Not 429: retrying burns quota.
                 if attempt == self.server_error_retries:
                     raise
-                log.warning("Gemini server error, retrying once")
-                await asyncio.sleep(self.retry_delay)
+                log.warning("Gemini server error, retry %d of %d", attempt + 1, self.server_error_retries)
+                await asyncio.sleep(self.retry_delay * (attempt + 1))
         return self._parse(response)
 
     # ---- framework -> Gemini -------------------------------------------------
