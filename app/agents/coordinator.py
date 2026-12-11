@@ -300,6 +300,7 @@ class InboxLLM:
 # What a specialist really did. Its reply is its own words ("I clicked Enable Editing"), so the
 # Coordinator also gets the tools it called and can tell when the words claim more than that.
 _TOOLS_USED: contextvars.ContextVar[list | None] = contextvars.ContextVar("tools_used", default=None)
+_REPLY_LANGUAGE: contextvars.ContextVar[str] = contextvars.ContextVar("reply_language", default="en-IN")
 
 # type_text only types characters. Asked to "close the tab" or "click Enable Editing", models send
 # shortcut syntax ("^w", "{F6}", "%fe", "{Alt}e", "ctrl+w") that gets typed as plain text.
@@ -395,16 +396,22 @@ class Coordinator(ToolLoopAgent):
 
         self.tools["confirm_action"] = replace(self.tools["confirm_action"], handler=confirm_action)
 
-    async def chat(self, messages: list[LLMMessage], *, instant: bool = False) -> AgentResult:
+    async def chat(self, messages: list[LLMMessage], *, instant: bool = False,
+                   language: str = "en-IN") -> AgentResult:
         """Like run(), but with the whole conversation instead of one instruction.
 
         instant=True: if the first step only used simple tools (open an app, volume...) and they
-        worked, reply with a fixed sentence instead of a second LLM call (app/agents/instant.py).
+        worked, reply with a fixed sentence in `language` instead of a second LLM call
+        (app/agents/instant.py).
         """
-        return await self._loop(messages, self.max_steps, instant=instant)
+        token = _REPLY_LANGUAGE.set(language)
+        try:
+            return await self._loop(messages, self.max_steps, instant=instant)
+        finally:
+            _REPLY_LANGUAGE.reset(token)
 
     def instant_reply(self, done):
-        return instant_reply(done)
+        return instant_reply(done, _REPLY_LANGUAGE.get())
 
 
 def address_rule(owner: str, address: str) -> str:
@@ -766,9 +773,9 @@ class CoordinatorBrain:
                                    + json.dumps(context, ensure_ascii=False)))
 
         coordinator = self.coordinator if on_laptop else self.phone_coordinator
-        # Fixed English sentences: only for a one-thing English request on the laptop.
-        instant = on_laptop and (ctx.language or "en").startswith("en") and single_request(user_text)
-        result = await coordinator.chat(messages, instant=instant)
+        # Fixed sentences (English, Telugu, Hindi): only for a one-thing request on the laptop.
+        instant = on_laptop and single_request(user_text)
+        result = await coordinator.chat(messages, instant=instant, language=ctx.language or "en-IN")
         if inbox is not None:
             result = await self._finish_inbox(ctx.call_id, coordinator, messages, result, inbox)
         log.info("timing turn=%.2fs", time.monotonic() - started)
