@@ -232,3 +232,11 @@ def test_rule_says_to_act_with_a_tool_not_just_say_it():
     system = llm.requests[0]["system"]
     assert "call its tool now" in system and "does nothing" in system
     assert "most-used tools" not in system
+
+
+def test_coordinator_opens_browser_profiles_itself():
+    """'Chrome with the Surya profile' must not go through open_app/open_website or a specialist."""
+    import app.agents.coordinator as coord
+
+    assert {"open_browser_profile", "list_browser_profiles"} <= coord.FAST_TOOLS
+    assert "open_browser_profile" in coord.COORDINATOR_INSTRUCTIONS

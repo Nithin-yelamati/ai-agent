@@ -86,6 +86,10 @@ How to work:
   brightness, Wi-Fi, reminders, notes, to-dos, calendar, news, emails, reading the screen, finding
   or opening a file...), call it yourself: that is much faster than asking an agent. Ask an agent
   only for what none of your tools does. If {owner} names a browser ("in Brave"), pass it as browser.
+- A browser profile or Google account ("Chrome with the Surya profile", "use my suryakunchala0505
+  account", "which Chrome profiles are there") is open_browser_profile / list_browser_profiles, never
+  open_app or open_website. Pass the name or email as said (spoken digits as digits), and the site if
+  one was asked for. If several match, read them out and ask which one.
 - Use web_search only when {owner} asks you to search or look something up online. Never open a
   search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
 - "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
@@ -431,6 +435,7 @@ FAST_TOOLS = frozenset({
     "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
+    "open_browser_profile", "list_browser_profiles",
 })
 
 

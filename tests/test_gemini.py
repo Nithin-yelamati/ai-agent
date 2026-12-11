@@ -228,10 +228,13 @@ def test_retries_once_on_server_error():
     assert len(llm.client.models.requests) == 2
 
 
-def test_gives_up_after_one_retry():
-    llm = flaky([server_error(), server_error()], reply(types.Part(text="never")))
+def test_retries_twice_then_gives_up():
+    llm = flaky([server_error(), server_error()], reply(types.Part(text="ok")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "ok"
+    llm = flaky([server_error(), server_error(), server_error()], reply(types.Part(text="never")))
     with pytest.raises(genai_errors.ServerError):
         generate(llm, [LLMMessage(role="user", content="x")])
+    assert len(llm.client.models.requests) == 3
 
 
 def test_never_retries_rate_limits():
