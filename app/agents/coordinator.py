@@ -663,9 +663,9 @@ class CoordinatorBrain:
             yield out
 
     # A reply is waited for (no "On it, sir") unless it takes longer than this: then "On it" is said and the
-    # job finishes in the background. Long enough for any normal answer, even a slow Gemini one; only
-    # long jobs (the web agent going through a site) get "On it".
-    quick_seconds = 20.0
+    # job finishes in the background. Normal answers take 1-6 s; 20 s of silence felt broken (Jai Surya),
+    # so after 8 s the owner hears "On it" and the result is announced when it's done.
+    quick_seconds = 8.0
 
     def _address(self) -> str:
         return f", {self.owner_address}" if self.owner_address else ""

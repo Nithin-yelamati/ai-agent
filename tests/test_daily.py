@@ -859,6 +859,45 @@ def test_fallback_brain(offline_tools):
     assert run(collect(down.respond(CTX, [], "write me a poem"))) == [UNAVAILABLE["en-IN"]]
 
 
+class CountingBrain(EchoBrain):
+    def __init__(self, reply):
+        super().__init__(reply)
+        self.asked = []
+
+    async def respond(self, ctx, history, user_text):
+        self.asked.append(user_text)
+        yield self.reply
+
+
+def test_plain_commands_skip_the_ai(offline_tools, monkeypatch):
+    """'volume up' / 'go back' run at once (no 2-20 s AI call); anything else still goes to the AI."""
+    from app.tools import browser
+
+    pressed = []
+
+    async def browser_control(action, browser=None, number=None):
+        pressed.append(action)
+        return {"done": action}
+
+    monkeypatch.setattr(browser, "browser_control", browser_control)
+
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    for said, reply in [("Jarvis, volume up.", "Turned it up."), ("Go back, Jarvis.", "Gone back."),
+                        ("refresh the page", "Reloaded."), ("open a new tab", "New tab open."),
+                        ("next song", "Next one."), ("go forward", "Gone forward.")]:
+        assert run(collect(brain.respond(CTX, [], said))) == [reply], said
+    assert ai.asked == []
+    assert pressed == ["go_back", "reload", "new_tab", "next_track", "go_forward"]
+    for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop", "close this tab",
+                  "వాల్యూమ్ పెంచు", "save", "like this video", "go back and open Gmail"):
+        assert run(collect(brain.respond(CTX, [], to_ai))) == ["From the AI."], to_ai
+    assert len(ai.asked) == 9
+
+
 # ---- widget ----------------------------------------------------------------------------------
 
 

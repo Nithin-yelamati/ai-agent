@@ -243,3 +243,59 @@ def test_never_retries_rate_limits():
     with pytest.raises(genai_errors.ClientError):
         generate(llm, [LLMMessage(role="user", content="x")])
     assert len(llm.client.models.requests) == 1
+
+
+class SlowFirstModels(FakeModels):
+    """The first request hangs (or fails after a while); later ones answer at once."""
+
+    def __init__(self, *responses, first_error=None, all_fail=False):
+        super().__init__(*responses)
+        self.first_error, self.all_fail = first_error, all_fail
+        self.cancelled = 0
+
+    async def generate_content(self, *, model, contents, config):
+        self.requests.append({"model": model})
+        if len(self.requests) == 1 or self.all_fail:
+            try:
+                await asyncio.sleep(0.2 if (self.first_error or self.all_fail) else 30)
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+            raise self.first_error or genai_errors.ServerError(
+                503, {"error": {"code": 503, "message": "x", "status": "UNAVAILABLE"}})
+        return self.responses.pop(0)
+
+
+def hedged(models) -> GeminiLLM:
+    client = FakeClient()
+    client.models = models
+    llm = GeminiLLM(model="m", client=client)
+    llm.hedge_after, llm.retry_delay = 0.05, 0
+    return llm
+
+
+def test_a_hanging_call_is_asked_again_and_the_quick_answer_wins():
+    llm = hedged(SlowFirstModels(reply(types.Part(text="fast"))))
+    assert generate(llm, [LLMMessage(role="user", content="go back")]).text == "fast"
+    assert len(llm.client.models.requests) == 2 and llm.client.models.cancelled == 1  # the slow one is dropped
+
+
+def test_hedged_call_waits_for_the_other_when_one_fails():
+    err = genai_errors.ServerError(503, {"error": {"code": 503, "message": "x", "status": "UNAVAILABLE"}})
+    llm = hedged(SlowFirstModels(reply(types.Part(text="second")), first_error=err))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "second"
+
+
+def test_hedged_call_fails_only_when_every_try_fails():
+    llm = hedged(SlowFirstModels(all_fail=True))
+    with pytest.raises(genai_errors.ServerError):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    assert len(llm.client.models.requests) == 6  # 3 tries, each with a second request alongside
+
+
+def test_a_quick_call_is_sent_once():
+    llm = hedged(SlowFirstModels())
+    llm.client.models.requests.append({"model": "already"})  # not the first: answers at once
+    llm.client.models.responses.append(reply(types.Part(text="ok")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "ok"
+    assert len(llm.client.models.requests) == 2

@@ -1,4 +1,8 @@
-"""Offline fallback for basic commands (Jai Surya).
+"""Offline fallback for basic commands (Jai Surya), and the fast path for the plainest ones.
+
+Fast path: a few commands are so plain that asking the AI only adds 2-20 s (volume, brightness,
+mute, pause / next song, scrolling, "go back" / "reload" / tabs in the browser, the time). They run
+at once, online or not, without an AI call (FAST below). Everything else goes to the AI first.
 
 Wraps the real brain in the laptop app. When the AI service can't be reached (no internet,
 Gemini down, or out of quota) simple commands still work, matched by patterns and run
@@ -97,6 +101,23 @@ async def _scroll(m: re.Match) -> str:
         return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
     action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
     return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
+
+
+# What the owner says -> browser_control action (keys in the browser in front).
+_BROWSER_SAID = [("back", "go_back"), ("previous page", "go_back"), ("forward", "go_forward"),
+                 ("reload", "reload"), ("refresh", "reload"), ("new tab", "new_tab"), ("next tab", "next_tab"),
+                 ("previous tab", "previous_tab"), ("zoom in", "zoom_in"), ("zoom out", "zoom_out")]
+_BROWSER_OK = {"go_back": "Gone back.", "go_forward": "Gone forward.", "reload": "Reloaded.",
+               "new_tab": "New tab open.", "next_tab": "Next tab.", "previous_tab": "Previous tab.",
+               "zoom_in": "Zoomed in.", "zoom_out": "Zoomed out."}
+
+
+async def _browser_key(m: re.Match) -> str:
+    from app.tools import browser
+
+    said = m.group(0).lower()
+    action = next(a for words, a in _BROWSER_SAID if words in said)
+    return _done(await browser.browser_control(action), _BROWSER_OK[action])
 
 
 async def _site_in_browser(m: re.Match) -> str:
@@ -266,6 +287,10 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
     (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
+        r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
+        r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
+     _browser_key),
     (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
      _shortcut),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
@@ -299,20 +324,29 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 ]
 
 
+# Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
+FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
+                             _browser_key, _brightness, _brighter, _dimmer})
+
+
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
     for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
         t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you|will you)[,.!? ]+", "", t,
                    flags=re.I)
-    return re.sub(r"[, ]+please$", "", t, flags=re.I).strip()
+    for _ in range(2):  # "go back, Jarvis, please" -> "go back"
+        t = re.sub(r"[,.!? ]+(?:please|jarvis)$", "", t, flags=re.I)
+    return t.strip()
 
 
-async def handle(text: str) -> str | None:
-    """Run a basic command; None if it isn't one."""
+async def handle(text: str, fast_only: bool = False) -> str | None:
+    """Run a basic command; None if it isn't one (with fast_only: if it isn't one of FAST)."""
     t = clean(text)
     for pattern, handler in COMMANDS:
         m = pattern.match(t)
         if m:
+            if fast_only and handler not in FAST:
+                return None
             try:
                 return await handler(m)
             except Exception as exc:
@@ -388,6 +422,11 @@ class OfflineFallbackBrain:
             if callable(stop_running):
                 stop_running(ctx.call_id)  # a request running in the background stops too
             yield STOPPED.get(ctx.language, STOPPED["en-IN"])
+            return
+        fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
+        if fast is not None:
+            log.info("fast command, no AI call: %s", user_text)
+            yield fast
             return
         if not await self.is_online():
             yield await handle(user_text) or OFFLINE_HELP
