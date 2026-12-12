@@ -253,9 +253,52 @@ async def battery_status() -> dict:
         return {"error": "Windows didn't say how the battery is."}
 
 
+def _fixed_drives() -> list[str]:
+    """C:\\, D:\\... (internal disks only: no USB sticks, DVDs or network drives)."""
+    import ctypes
+    import string
+
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    roots = [f"{letter}:\\" for i, letter in enumerate(string.ascii_uppercase) if mask >> i & 1]
+    return [r for r in roots if ctypes.windll.kernel32.GetDriveTypeW(r) == 3]  # DRIVE_FIXED
+
+
+def _gb(n: int) -> float:
+    return round(n / 1024 ** 3, 1)
+
+
+def describe_disk(root: str, total: int, free: int) -> dict:
+    out = {"drive": root.rstrip("\\"), "free_gb": _gb(free), "total_gb": _gb(total),
+           "free_percent": round(100 * free / total) if total else 0}
+    if total and free / total < 0.1:
+        out["note"] = "Less than 10% free: Windows slows down and updates can fail. Clearing Downloads helps."
+    return out
+
+
+async def disk_space() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    import shutil
+
+    def read() -> list[dict]:
+        drives = []
+        for root in _fixed_drives():
+            try:
+                usage = shutil.disk_usage(root)
+            except OSError:
+                continue
+            drives.append(describe_disk(root, usage.total, usage.free))
+        return drives
+
+    drives = await asyncio.to_thread(read)
+    return {"drives": drives} if drives else {"error": "Windows didn't list any drives."}
+
+
 def get_tools() -> list[Tool]:
     percent = {"type": "integer", "description": "0 to 100"}
     return [
+        Tool("disk_space", "Free space on each of the laptop's drives ('how much space is left?', 'is my C drive "
+             "full?').", params(), disk_space),
         Tool("battery_status", "How much battery is left, whether it's charging, and about how long it lasts "
              "('how much charge do I have?').", params(), battery_status),
         Tool("set_volume", "Set the speaker volume to a level from 0 to 100, e.g. 'volume 30'.",

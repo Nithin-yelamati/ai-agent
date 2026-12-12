@@ -442,7 +442,7 @@ FAST_TOOLS = frozenset({
     "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
-    "open_browser_profile", "list_browser_profiles", "battery_status",
+    "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
 })
 
 

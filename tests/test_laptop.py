@@ -874,3 +874,25 @@ def test_battery_status(raw, expect):
 def test_battery_status_tool(monkeypatch, windows):
     monkeypatch.setattr(system, "_power_status", lambda: (0, 1, 55, 3600))
     assert run(system.battery_status())["time_left"] == "1 h 0 min"
+
+
+def test_disk_space(monkeypatch, windows):
+    from collections import namedtuple
+
+    gb = 1024 ** 3
+    usage = namedtuple("usage", "total used free")
+    sizes = {"C:\\": usage(500 * gb, 470 * gb, 30 * gb), "D:\\": usage(1000 * gb, 100 * gb, 900 * gb)}
+    monkeypatch.setattr(system, "_fixed_drives", lambda: ["C:\\", "D:\\", "E:\\"])
+    import shutil
+
+    def disk_usage(root):
+        if root not in sizes:
+            raise OSError("not ready")
+        return sizes[root]
+
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+    out = run(system.disk_space())["drives"]
+    assert out[0] == {"drive": "C:", "free_gb": 30.0, "total_gb": 500.0, "free_percent": 6,
+                      "note": "Less than 10% free: Windows slows down and updates can fail. Clearing Downloads helps."}
+    assert out[1] == {"drive": "D:", "free_gb": 900.0, "total_gb": 1000.0, "free_percent": 90}
+    assert len(out) == 2  # E: wasn't ready: skipped
