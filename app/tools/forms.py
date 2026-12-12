@@ -573,10 +573,18 @@ async def _click(ref: str, number: int, may_send: bool) -> dict:
                     "matches": [i["text"][:70] for i in found[:8]]}
         if is_final(found["text"]) and not may_send:
             return {"error": f"{found['text'][:40]!r} sends it: use press_on_page, which asks the owner first."}
+        from app.tools import jobs
+
+        page = await BROWSER.page()
+        before = {"title": await page.title(), "url": page.url}
         try:
             out = await BROWSER.click(found)
         except Exception as exc:
             return {"error": f"Couldn't click {found['text'][:40]!r}: {str(exc).splitlines()[0][:120]}"}
+        if may_send and jobs.is_job_page(before["url"]):
+            jobs.note_application(before["title"], before["url"], found["text"])  # "which jobs did I apply to?"
+        elif (seen := jobs.applied_before(out.get("url", ""))) is not None:
+            out["already_applied"] = f"The owner applied to this job on {seen['when'].replace('T', ' ')}."
         out["page"] = page_for_llm(await BROWSER.read_page())
         return out
 
