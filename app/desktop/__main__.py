@@ -372,15 +372,40 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
     if args.mode == "always":
         await assistant.on_wake()
 
-    while True:
-        frame = await mic.queue.get()
-        if controls is not None and controls.muted.is_set() and assistant.state is State.IDLE:
-            continue  # muted from the tray: ignore the wake word
-        if detector is not None and assistant.state is not State.LISTENING:
-            if await asyncio.to_thread(detector.process, frame):
-                await assistant.on_wake()
-                continue
-        await assistant.on_audio(frame)
+    try:
+        while True:
+            frame = await next_frame(mic)
+            await _handle_frame(frame, assistant, args, controls, detector)
+    finally:
+        mic.close()
+
+
+class MicStopped(RuntimeError):
+    """The microphone sent nothing for MIC_SILENT_LIMIT seconds (sleep, a headset gone): start again."""
+
+
+# A working mic sends a frame every 80 ms, even in a silent room. Nothing for this long means the audio device
+# is gone (laptop woke from sleep, Bluetooth headset dropped): Jarvis would wait forever, deaf. Instead it
+# raises MicStopped, and Jarvis mode starts the assistant again with the microphone that's there now.
+MIC_SILENT_LIMIT = 15.0
+
+
+async def next_frame(mic, limit: float | None = None) -> bytes:
+    try:
+        return await asyncio.wait_for(mic.queue.get(), limit or MIC_SILENT_LIMIT)
+    except TimeoutError:
+        log.warning("the microphone sent nothing for %.0f s; restarting it", limit or MIC_SILENT_LIMIT)
+        raise MicStopped("the microphone stopped sending sound") from None
+
+
+async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.Namespace, controls, detector):
+    if controls is not None and controls.muted.is_set() and assistant.state is State.IDLE:
+        return  # muted from the tray: ignore the wake word
+    if detector is not None and assistant.state is not State.LISTENING:
+        if await asyncio.to_thread(detector.process, frame):
+            await assistant.on_wake()
+            return
+    await assistant.on_audio(frame)
 
 
 async def run_background(args: argparse.Namespace, settings: Settings, log_file) -> int:

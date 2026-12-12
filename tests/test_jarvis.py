@@ -241,3 +241,55 @@ def test_ready_only_after_the_wake_word_model_is_loaded(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(desktop.run(args, settings))
     assert events == ["wake model loaded", "ready", "listening with det"]
+
+
+def test_a_silent_microphone_restarts_jarvis_instead_of_leaving_it_deaf():
+    """After sleep or a headset dropping, PortAudio stops calling back: no frames, ever. Raise, so Jarvis
+    mode starts again with the microphone that's there now (it used to wait forever)."""
+    import asyncio
+
+    import pytest
+
+    from app.desktop import __main__ as desktop
+
+    class Mic:
+        def __init__(self, frames):
+            self.queue = asyncio.Queue()
+            for f in frames:
+                self.queue.put_nowait(f)
+
+    async def go():
+        assert await desktop.next_frame(Mic([b"x"]), limit=0.05) == b"x"
+        with pytest.raises(desktop.MicStopped):
+            await desktop.next_frame(Mic([]), limit=0.05)
+
+    asyncio.run(go())
+
+
+def test_the_voice_loop_closes_the_mic_when_it_stops(monkeypatch):
+    import argparse
+    import asyncio
+
+    import pytest
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import audio
+
+    closed = []
+
+    class FakeMic:
+        def __init__(self, loop, device=None):
+            self.queue = asyncio.Queue()
+
+        def start(self):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(audio, "MicInput", FakeMic)
+    monkeypatch.setattr(desktop, "MIC_SILENT_LIMIT", 0.05)
+    args = argparse.Namespace(input_device=None, mode="push-none")
+    with pytest.raises(desktop.MicStopped):
+        asyncio.run(desktop._voice_loop(object(), args, None, detector=object()))
+    assert closed == [True]
