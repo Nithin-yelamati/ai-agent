@@ -39,7 +39,12 @@ SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "AppData", 
 # Opening these would run a program: apps go through open_app instead.
 RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi",
             ".scr", ".pif", ".reg", ".hta", ".cpl",
-            ".lnk", ".url", ".appref-ms", ".jar", ".msc", ".psm1", ".application"}  # these start programs too
+            ".lnk", ".url", ".appref-ms", ".jar", ".msc", ".psm1", ".application",  # these start programs too
+            # ...and these run code when opened, or are how malware gets past Windows' download warning
+            ".psd1", ".ps1xml", ".vb", ".ws", ".wsh", ".wsc", ".sct", ".msp", ".mst", ".msix", ".msixbundle",
+            ".appx", ".appxbundle", ".appinstaller", ".xbap", ".gadget", ".inf", ".scf", ".chm", ".diagcab",
+            ".settingcontent-ms", ".search-ms", ".library-ms", ".xll", ".iqy", ".slk", ".py", ".pyw", ".pyz",
+            ".iso", ".img", ".vhd", ".vhdx"}
 
 
 def search_roots(folder: str = "") -> list[Path]:
