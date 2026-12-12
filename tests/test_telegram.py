@@ -113,3 +113,37 @@ def test_long_text_goes_in_parts_cut_at_lines(tg):
     assert "\n".join(sent).splitlines() == lines  # nothing lost, no line cut in half
     assert len(telegram.split_text("x" * 100_000)) == telegram.MAX_PARTS
     assert telegram.split_text("short") == ["short"]
+
+
+def test_send_a_file_to_my_phone(tg, monkeypatch, tmp_path):
+    """Photos go as photos, other files as documents, only to the owner's chat; no real network."""
+    import httpx
+
+    from app.tools import files
+
+    telegram.CONFIG.save({"token": "123:abc", "chat_id": "4242"})
+    sent = []
+
+    def handler(request):
+        sent.append((request.url.path, request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    shot = tmp_path / "assistant-1.png"
+    shot.write_bytes(b"\x89PNG..")
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": shot})
+    assert run(telegram.send_file_to_my_phone("it")) == {"sent_to_phone": "assistant-1.png"}
+    assert sent[-1][0] == "/bot123:abc/sendPhoto" and b'name="chat_id"' in sent[-1][1] and b"4242" in sent[-1][1]
+    pdf = tmp_path / "plan.pdf"
+    pdf.write_bytes(b"%PDF")
+    assert run(telegram.send_file_to_my_phone(str(pdf))) == {"sent_to_phone": "plan.pdf"}
+    assert sent[-1][0].endswith("/sendDocument")
+    assert "no file like" in run(telegram.send_file_to_my_phone(str(tmp_path / "nope.pdf")))["error"]
+    monkeypatch.setattr(telegram, "MAX_FILE_BYTES", 2)
+    assert "up to 50 MB" in run(telegram.send_file_to_my_phone(str(pdf)))["error"]
+    assert len(sent) == 2
+
+
+def test_send_a_file_needs_setup(tg, tmp_path):
+    assert "one-time setup" in run(telegram.send_file_to_my_phone(str(tmp_path)))["error"]

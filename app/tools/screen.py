@@ -137,6 +137,9 @@ async def take_screenshot(what: str = "screen", copy: bool = False) -> dict:
     except OSError:  # Pillow's "screen grab failed": locked, sign-in screen, or a secure desktop
         return {"error": NO_SCREEN}
     out = {"saved": path.name, "folder": str(path.parent), "path": str(path), "of": kind}
+    from app.tools import files
+
+    files._recent["last"] = path  # "send it to my phone", "open it" next
     if copy:
         done = await powershell(COPY_IMAGE, path=str(path))
         out["copied"] = done.returncode == 0
