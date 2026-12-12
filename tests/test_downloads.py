@@ -61,6 +61,23 @@ def test_download_a_small_file(web, tmp_path):
     assert not list((tmp_path / "Downloads").glob("*.part"))
 
 
+@pytest.mark.skipif(not downloads.is_windows(), reason="Zone.Identifier streams are an NTFS thing")
+def test_downloads_carry_the_mark_of_the_web(web, tmp_path):
+    """SmartScreen / Office Protected View only work if the file says it came from the internet."""
+    web["/tool.zip"] = (200, {"content-type": "application/zip"}, b"PK..")
+    run(downloads.download_file("https://example.com/tool.zip#frag"))
+    with open(f"{tmp_path / 'Downloads/tool.zip'}:Zone.Identifier", encoding="utf-8") as stream:
+        mark = stream.read()
+    assert "ZoneId=3" in mark and "HostUrl=https://example.com/tool.zip" in mark and "#frag" not in mark
+
+
+def test_marking_never_breaks_a_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(downloads, "is_windows", lambda: True)
+    assert downloads.mark_from_internet(tmp_path / "no-such-folder" / "x.pdf", "https://e.com") is False
+    monkeypatch.setattr(downloads, "is_windows", lambda: False)
+    assert downloads.mark_from_internet(tmp_path / "x.pdf") is False
+
+
 def test_web_pages_and_errors_are_refused(web, tmp_path):
     web["/watch"] = (200, {"content-type": "text/html; charset=utf-8"}, b"<html></html>")
     assert "web page, not a file" in run(downloads.download_file("https://youtube.com/watch"))["error"]
