@@ -149,3 +149,18 @@ def test_a_download_stops_before_the_disk_fills_up(web, tmp_path, monkeypatch):
     assert out["status"] == "failed" and "almost full" in out["error"]
     assert not list((tmp_path / "Downloads").iterdir())
     assert web["toasts"][-1] == ("Download failed", "big.bin")
+
+
+@pytest.mark.parametrize("name,pretends", [("invoice.pdf.exe", "a PDF"), ("Photo.JPG.scr", "a photo"),
+                                           ("salary.xlsx.js", "an Excel file"), ("song.mp3.lnk", "a song"),
+                                           ("report.pdf", None), ("setup.exe", None), ("v1.2.exe", None),
+                                           ("archive.tar.gz", None)])
+def test_disguised_programs_are_spotted(name, pretends):
+    assert downloads.disguised(name) == pretends
+
+
+def test_a_disguised_download_gets_a_warning(web):
+    web["/bill"] = (200, {"content-type": "application/octet-stream",
+                          "content-disposition": 'attachment; filename="bill.pdf.exe"'}, b"MZ")
+    out = run(downloads.download_file("https://example.com/bill"))
+    assert "looks like a PDF but is a program" in out["warning"] and "note" not in out

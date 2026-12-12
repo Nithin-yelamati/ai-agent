@@ -116,13 +116,30 @@ def file_name(url: str, disposition: str = "", content_type: str = "", wanted: s
     return name
 
 
+_LOOKS_LIKE = {".pdf": "a PDF", ".doc": "a Word file", ".docx": "a Word file", ".xls": "an Excel file",
+               ".xlsx": "an Excel file", ".jpg": "a photo", ".jpeg": "a photo", ".png": "a picture",
+               ".mp4": "a video", ".mp3": "a song", ".txt": "a text file", ".zip": "a ZIP file", ".ppt": "slides",
+               ".pptx": "slides", ".csv": "a sheet"}
+
+
+def disguised(name: str) -> str | None:
+    """'invoice.pdf.exe' (Windows hides the .exe): what it pretends to be, or None."""
+    suffixes = [s.lower() for s in Path(name.rstrip(" .")).suffixes]
+    if len(suffixes) >= 2 and suffixes[-1] in APP_FILES and suffixes[-2] in _LOOKS_LIKE:
+        return _LOOKS_LIKE[suffixes[-2]]
+    return None
+
+
 def _job_view(job: dict) -> dict:
     out = {"name": job["name"], "status": job["status"]}
     if job["status"] == "downloading" and job.get("total_bytes"):
         out["percent"] = int(100 * job["done_bytes"] / job["total_bytes"])
     if job.get("error"):
         out["error"] = job["error"]
-    if Path(job["name"]).suffix.lower() in APP_FILES:
+    if pretends := disguised(job["name"]):
+        out["warning"] = (f"Careful: {job['name']} looks like {pretends} but is a program, a common trick in scam "
+                          "downloads. I won't open it; it's safest to delete it.")
+    elif Path(job["name"]).suffix.lower() in APP_FILES:
         out["note"] = "It's an app installer: I won't run it. Open it yourself only if you trust where it came from."
     return out
 
