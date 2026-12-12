@@ -289,7 +289,9 @@ class ToolLoopAgent:
             return {"error": f"{call.name} failed: {exc}"}
         finally:
             log.info("tool agent=%s tool=%s took=%.2fs", self.name, call.name, time.monotonic() - started)
-        return out if isinstance(out, dict) else {"result": out}
+        from app.agents.outside_text import label
+
+        return label(call.name, out if isinstance(out, dict) else {"result": out})  # where outside text came from
 
     def _purge(self) -> None:
         now = time.monotonic()
