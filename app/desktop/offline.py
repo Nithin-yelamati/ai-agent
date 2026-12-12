@@ -112,6 +112,24 @@ _BROWSER_OK = {"go_back": "Gone back.", "go_forward": "Gone forward.", "reload":
                "zoom_in": "Zoomed in.", "zoom_out": "Zoomed out."}
 
 
+async def _battery(m: re.Match) -> str:
+    r = await system.battery_status()
+    if "error" in r or not r.get("battery"):
+        return r.get("error") or r.get("note", "")
+    said = f"Battery is at {r['percent']}%"
+    said += ", charging." if r.get("charging") else (f", about {r['time_left']} left." if r.get("time_left") else ".")
+    return said + (f" {r['note']}" if r.get("note") else "")
+
+
+async def _battery_in(language: str) -> str:
+    from app.agents.instant import BATTERY
+
+    r = await system.battery_status()
+    if "error" in r or not r.get("battery"):
+        return r.get("error") or r.get("note", "")
+    return BATTERY[language].format(r["percent"])
+
+
 async def _browser_key(m: re.Match) -> str:
     from app.tools import browser
 
@@ -287,6 +305,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
     (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:how much |what(?:'s| is) (?:the |my )?)?(?:battery|charge)(?: (?:left|level|percentage|status))?|"
+        r"how much (?:battery|charge) (?:do i have|is left)(?: now)?|(?:is it|am i) charging"), _battery),
     (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
         r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
         r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
@@ -329,7 +349,7 @@ _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous 
             "Scrolling. Say stop when you want me to stop."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
-                             _browser_key, _brightness, _brighter, _dimmer})
+                             _browser_key, _brightness, _brighter, _dimmer, _battery})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -346,6 +366,7 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
      "previous song"),
     (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం)", "go back"),
     (r"(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
+    (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
     (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
     (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
     (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
@@ -357,6 +378,7 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"पिछला (?:गाना|वीडियो)(?: (?:चलाओ|लगाओ))?", "previous song"),
     (r"(?:पीछे|वापस) (?:जाओ|चलो)", "go back"),
     (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
+    (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
 ]]
 _SPOKEN_FILLER = re.compile(r"^(?:జార్విస్|जार्विस|jarvis)[,.!? ]*|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
                             re.I)
@@ -480,7 +502,9 @@ class OfflineFallbackBrain:
             return
         fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
         english = None if fast is not None else spoken_fast(user_text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
-        if english:
+        if english == "battery" and ctx.language in DONE_IN:  # the number, in their language
+            fast = await _battery_in(ctx.language)
+        elif english:
             fast = await handle(english, fast_only=True)
             if fast in _FAST_OK:
                 fast = DONE_IN.get(ctx.language, fast)

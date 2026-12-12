@@ -940,6 +940,26 @@ def test_offline_commands_on_a_locked_laptop_are_only_the_harmless_ones(offline_
     assert run(collect(brain.respond(phone, [], "open chrome"))) == ["Opening chrome."]  # not the laptop's mic
 
 
+def test_battery_is_a_fast_command_in_three_languages(monkeypatch):
+    async def battery():
+        return {"battery": True, "percent": 36, "plugged_in": False, "charging": False}
+
+    monkeypatch.setattr(offline.system, "battery_status", battery)
+
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    for said in ("how much battery do I have", "Jarvis, battery?", "what's the battery level", "is it charging"):
+        assert run(collect(brain.respond(CTX, [], said))) == ["Battery is at 36%."], said
+    te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
+    hi = CallContext(call_id="c", direction="local", language="hi-IN", from_number="local", to_number="local")
+    assert run(collect(brain.respond(te, [], "బ్యాటరీ ఎంత ఉంది"))) == ["బ్యాటరీ 36% ఉంది."]
+    assert run(collect(brain.respond(hi, [], "बैटरी कितनी है"))) == ["बैटरी 36% है।"]
+    assert ai.asked == []
+
+
 # ---- widget ----------------------------------------------------------------------------------
 
 
