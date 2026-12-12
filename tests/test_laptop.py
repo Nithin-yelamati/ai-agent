@@ -39,6 +39,7 @@ def windows(monkeypatch):
     for module in (apps, system, keyboard):
         monkeypatch.setattr(module, "is_windows", lambda: True)
     monkeypatch.setattr(_shell, "foreground_title", lambda: "")  # not the real window running the tests
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "Code.exe")
 
 
 # ---- apps ---------------------------------------------------------------------
@@ -642,6 +643,19 @@ def test_type_text(monkeypatch, windows):
     monkeypatch.setattr(_shell, "foreground_title", lambda: "Untitled - Notepad")
     assert run(keyboard.type_text("hi")) == {"typed_characters": 2, "window": "Untitled - Notepad"}
     assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
+
+
+def test_type_text_never_runs_a_command_in_a_terminal(monkeypatch, windows):
+    """In cmd / PowerShell / Windows Terminal, Shift+Enter is Enter: a typed new line would run it."""
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    for exe in ("WindowsTerminal.exe", "cmd.exe", "powershell.exe"):
+        monkeypatch.setattr(_shell, "foreground_exe", lambda exe=exe: exe)
+        assert "command line" in run(keyboard.type_text("del /s *\nexit"))["error"]
+        assert run(keyboard.type_text("git status"))["typed_characters"] == 10  # one line, no Enter: fine
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "WhatsApp.exe")
+    assert run(keyboard.type_text("line one\nline two"))["typed_characters"] == 17
+    assert len(sent) == 4
 
 
 def test_press_shortcut(monkeypatch, windows):
