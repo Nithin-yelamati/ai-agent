@@ -739,7 +739,8 @@ def test_laptop_tools_follow_the_contract():
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
                      "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
-                     "press_on_page", "run_and_call_me"}  # running a command asks first
+                     "press_on_page", "run_and_call_me",  # running a command asks first
+                     "empty_recycle_bin"}  # files gone for good: asks first
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
@@ -962,3 +963,28 @@ def test_largest_files(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "BIG_SCAN_FILES", 1)
     assert "part of it" in run(files.largest_files(str(root)))["note"]
     assert "no folder" in run(files.largest_files(str(tmp_path / "nope")))["error"]
+
+
+def test_recycle_bin(monkeypatch, windows):
+    import subprocess
+
+    from app.tools import _shell
+
+    scripts = []
+    state = {"size": "3 112197632"}
+
+    async def ps(script, **kw):
+        scripts.append(script)
+        if "Clear-RecycleBin" in script:
+            state["size"] = "0 0"
+            return subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+        return subprocess.CompletedProcess([], 0, stdout=state["size"], stderr="")
+
+    monkeypatch.setattr(_shell, "powershell", ps)
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    assert run(files.recycle_bin()) == {"items": 3, "size": "107 MB"}
+    assert run(files.empty_recycle_bin()) == {"emptied": True, "freed": "107 MB"}
+    assert run(files.empty_recycle_bin()) == {"emptied": False, "note": "The Recycle Bin is already empty."}
+    assert sum("Clear-RecycleBin" in s for s in scripts) == 1
+    tool = {t.name: t for t in files.get_tools()}["empty_recycle_bin"]
+    assert tool.confirm and "for good" in tool.confirm

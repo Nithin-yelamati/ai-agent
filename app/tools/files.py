@@ -308,6 +308,44 @@ async def largest_files(folder: str = "downloads", count: int = 10) -> dict:
     return out
 
 
+RECYCLE_SIZE = r"""
+$bin = (New-Object -ComObject Shell.Application).NameSpace(10)
+$items = @($bin.Items())
+$bytes = 0
+foreach ($i in $items) { try { $bytes += [int64]$i.ExtendedProperty('System.Size') } catch {} }
+"$($items.Count) $bytes"
+"""
+EMPTY_RECYCLE = "Clear-RecycleBin -Force -ErrorAction Stop; 'ok'"
+
+
+async def recycle_bin() -> dict:
+    from app.tools._shell import NOT_WINDOWS, is_windows, powershell
+
+    if not is_windows():
+        return NOT_WINDOWS
+    out = await powershell(RECYCLE_SIZE, timeout=30)
+    try:
+        count, size = (int(x) for x in out.stdout.split()[-2:])
+    except ValueError:
+        return {"error": "Windows didn't say what's in the Recycle Bin."}
+    return {"items": count, "size": _size(size) if size else "0 MB"}
+
+
+async def empty_recycle_bin() -> dict:
+    """Delete everything in the Recycle Bin for good (the tool asks the owner first)."""
+    from app.tools._shell import NOT_WINDOWS, is_windows, powershell
+
+    if not is_windows():
+        return NOT_WINDOWS
+    before = await recycle_bin()
+    if before.get("items") == 0:
+        return {"emptied": False, "note": "The Recycle Bin is already empty."}
+    out = await powershell(EMPTY_RECYCLE, timeout=90)
+    if out.returncode != 0 or "ok" not in out.stdout:
+        return {"error": "Windows didn't empty the Recycle Bin (a file may be in use). Try again later."}
+    return {"emptied": True, "freed": before.get("size", "")}
+
+
 def free_name(folder: Path, name: str) -> Path:
     """folder/name, or 'name (2).ext', 'name (3).ext'... if that's taken: never overwrite."""
     dest = folder / name
@@ -508,6 +546,11 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              move_file, confirm="Move {path} to {to_folder}?"),
+        Tool("recycle_bin", "How many files are in the Recycle Bin and how much space they take. Read-only.",
+             params(), recycle_bin, timeout=40),
+        Tool("empty_recycle_bin", "Empty the Recycle Bin for good, to free disk space. The owner is asked first; "
+             "it can't be undone.", params(), empty_recycle_bin, timeout=100,
+             confirm="Empty the Recycle Bin? Those files will be gone for good."),
         Tool("largest_files",
              "The biggest files in a folder and its sub-folders, largest first, with the folder's total size "
              "('what's taking space in Downloads?', 'my disk is full'). Read-only; then the owner can say "
