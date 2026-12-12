@@ -101,9 +101,23 @@ def _cached(value):
 
 def test_call_app_has_only_the_call_routes():
     pytest.importorskip("fastapi")
-    paths = set(cs.call_app().openapi()["paths"])  # the public HTTP routes, whatever FastAPI's version
+    from fastapi.openapi.utils import get_openapi
+
+    app = cs.call_app()  # its /openapi.json is off, so build the same description directly
+    paths = set(get_openapi(title="x", version="1", routes=app.routes)["paths"])
     assert "/voice/answer" in paths and "/voice/status" in paths
     assert not any(p.startswith("/brain") for p in paths)  # contacts/memories never go on the internet
+    assert all(p.startswith("/voice/") for p in paths), paths  # not /calls, /messages, /owner/status
+
+
+def test_the_tunnel_shows_no_docs_and_no_api_routes():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    client = TestClient(cs.call_app())
+    for path in ("/docs", "/redoc", "/openapi.json", "/calls/x", "/owner/status", "/messages"):
+        assert client.get(path, headers={"x-api-key": "anything"}).status_code == 404, path
+    assert client.post("/voice/status").status_code in (403, 422)  # Twilio's routes are there (and checked)
 
 
 def test_jarvis_starts_it_once(monkeypatch):
