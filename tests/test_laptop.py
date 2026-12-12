@@ -857,3 +857,20 @@ def test_open_an_app_that_is_already_open_brings_it_to_front(monkeypatch, window
     run(apps.open_app("File Explorer"))  # always a new window, even though explorer.exe runs
     run(apps.open_app("Spotify"))  # not running: started as usual
     assert launched == ["VS Code.lnk", "File Explorer.lnk", "Spotify.lnk"] and switched == ["VS Code"]
+
+
+@pytest.mark.parametrize("raw,expect", [
+    ((1, 8, 64, -1), {"battery": True, "percent": 64, "plugged_in": True, "charging": True}),
+    ((0, 1, 80, 9000), {"battery": True, "percent": 80, "plugged_in": False, "charging": False,
+                        "time_left": "2 h 30 min"}),
+    ((0, 2, 12, 1500), {"battery": True, "percent": 12, "plugged_in": False, "charging": False,
+                        "time_left": "25 min", "note": "The battery is low: plug in the charger soon."}),
+    ((1, 128, 255, -1), {"battery": False, "note": "This computer has no battery; it runs on mains power."}),
+])
+def test_battery_status(raw, expect):
+    assert system.describe_power(*raw) == expect
+
+
+def test_battery_status_tool(monkeypatch, windows):
+    monkeypatch.setattr(system, "_power_status", lambda: (0, 1, 55, 3600))
+    assert run(system.battery_status())["time_left"] == "1 h 0 min"

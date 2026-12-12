@@ -216,9 +216,48 @@ async def radio_status() -> dict:
     return {"wifi": wifi.lower(), "bluetooth": bluetooth.lower()}
 
 
+def _power_status() -> tuple[int, int, int, int]:
+    """(AC line 0/1/255, battery flag, percent 0-100/255, seconds left or -1) from Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SystemPowerStatus(ctypes.Structure):
+        _fields_ = [("ac", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("percent", ctypes.c_ubyte),
+                    ("saver", ctypes.c_ubyte), ("seconds", wintypes.DWORD), ("full_seconds", wintypes.DWORD)]
+
+    st = SystemPowerStatus()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+        raise OSError("GetSystemPowerStatus failed")
+    seconds = -1 if st.seconds == 0xFFFFFFFF else int(st.seconds)
+    return st.ac, st.flag, st.percent, seconds
+
+
+def describe_power(ac: int, flag: int, percent: int, seconds: int) -> dict:
+    if flag == 128 or percent == 255:  # no system battery: a desktop PC
+        return {"battery": False, "note": "This computer has no battery; it runs on mains power."}
+    out = {"battery": True, "percent": int(percent), "plugged_in": ac == 1, "charging": bool(flag & 8)}
+    if ac != 1 and seconds > 0:
+        h, m = divmod(seconds // 60, 60)
+        out["time_left"] = f"{h} h {m} min" if h else f"{m} min"
+    if ac != 1 and percent <= 20:
+        out["note"] = "The battery is low: plug in the charger soon."
+    return out
+
+
+async def battery_status() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    try:
+        return describe_power(*await asyncio.to_thread(_power_status))
+    except OSError:
+        return {"error": "Windows didn't say how the battery is."}
+
+
 def get_tools() -> list[Tool]:
     percent = {"type": "integer", "description": "0 to 100"}
     return [
+        Tool("battery_status", "How much battery is left, whether it's charging, and about how long it lasts "
+             "('how much charge do I have?').", params(), battery_status),
         Tool("set_volume", "Set the speaker volume to a level from 0 to 100, e.g. 'volume 30'.",
              params(["level"], level=percent), set_volume),
         Tool("change_volume",
