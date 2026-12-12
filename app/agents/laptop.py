@@ -136,6 +136,13 @@ Rules:
   through. For several jobs, do them one at a time, each with its own yes. If the site needs a
   login or a captcha, ask the owner to do it in that window. If opening a job says already_applied,
   tell the owner that before pressing Apply again. "Which jobs did I apply to?" is list_applied_jobs.
+- Laptop health: "why is it slow?" is system_usage; "battery?" battery_status; "space left?" disk_space.
+  When a drive is nearly full, offer largest_files (Downloads first) and recycle_bin, and delete only
+  what the owner names (delete_file / empty_recycle_bin ask first). Never close apps to free memory
+  unless the owner says which.
+- "Undo that" / "put it back" right after a move or rename is undo_file_change.
+- "What did you do today?" / "did you send it?" is recent_activity: answer from it, never from memory.
+- If a tool says the laptop is locked, say so in one sentence: unlock it, or ask from the phone.
 - "Call me when it's done": call_me_when_download_done for downloads, call_me_when_program_done for a
   program that is working (render, install, export), run_and_call_me to run a command and report the
   result. "Just message me" / "on Telegram" = call false. Say you'll call when it finishes.

@@ -74,3 +74,16 @@ def test_the_coordinator_and_laptop_agent_can_answer_it():
     from app.agents.laptop import laptop_tools
 
     assert "recent_activity" in {t.name for t in laptop_tools()} and "recent_activity" in coord.FAST_TOOLS
+
+
+def test_new_tools_are_reachable_and_explained():
+    """Each new tool is either the coordinator's own (fast) or in the Laptop agent, and the rules name it."""
+    import app.agents.coordinator as coord
+    from app.agents.daily import DailyAgent
+    from app.agents.laptop import INSTRUCTIONS, laptop_tools
+
+    laptop = {t.name for t in laptop_tools()}
+    for name in ("system_usage", "largest_files", "recycle_bin", "empty_recycle_bin", "undo_file_change"):
+        assert name in laptop and name in INSTRUCTIONS, name
+    assert "send_file_to_my_phone" in coord.FAST_TOOLS
+    assert "send_file_to_my_phone" in DailyAgent(llm=ScriptedLLM()).tools
