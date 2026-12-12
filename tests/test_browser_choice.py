@@ -316,3 +316,16 @@ def test_default_browser_errors_are_a_no_not_a_crash(monkeypatch):
 
     monkeypatch.setattr(browser.webbrowser, "open", broken)
     assert browser._open("https://github.com") is False
+
+
+def test_addresses_cannot_add_browser_flags():
+    """A crafted address (say, from a web page) must stay one argument on the browser's command line."""
+    evil = 'https://evil.example/" --load-extension=C:\\x --remote-debugging-port=9222 "'
+    url = browser.site_url(evil)
+    assert url is not None and " " not in url and '"' not in url and "\\" not in url
+    assert url.startswith("https://evil.example/%22%20--load-extension")
+    assert browser.site_url("https://example.com/a b\r\nc") == "https://example.com/a%20b%0D%0Ac"
+    assert browser.site_url("https://x.com/search?q=a%20b&x=1#top") == "https://x.com/search?q=a%20b&x=1#top"
+    assert browser.site_url("https://te.wikipedia.org/wiki/తెలుగు").startswith("https://te.wikipedia.org/wiki/%E0")
+    with pytest.raises(ValueError):
+        browser.launch_arguments('https://x.com" --flag', None)

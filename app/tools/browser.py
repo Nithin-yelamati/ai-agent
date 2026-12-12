@@ -11,7 +11,7 @@ import logging
 import os
 import re
 import webbrowser
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote, quote_plus, urlparse
 
 import httpx
 
@@ -84,7 +84,10 @@ def _open(url: str) -> bool:
 
 
 def launch_arguments(url: str, profile_folder: str | None) -> str:
-    """Command-line arguments for a browser: the profile to use (if any), then the address."""
+    """Command-line arguments for a browser: the profile to use (if any), then the address.
+    The address must be one argument: a space or quote in it could add browser flags."""
+    if url and re.search(r'[\s"]', url):
+        raise ValueError(f"unsafe address for a command line: {url[:80]!r}")
     parts = [f'--profile-directory="{profile_folder}"'] if profile_folder else []
     return " ".join([*parts, url] if url else parts)
 
@@ -158,6 +161,11 @@ def _result(out: dict, browser: str | None, used: str) -> dict:
     return out
 
 
+# Characters a URL may keep as they are; everything else (space, ", \\, <, >, control characters, non-ASCII) is
+# percent-encoded, so an address is always one clean argument when a browser is started with it.
+_URL_SAFE = ":/?#[]@!$&'()*+,;=%~-._"
+
+
 def site_url(site: str) -> str | None:
     """'github.com' / 'https://x.org/a' -> a safe http(s) URL; anything else -> None."""
     s = site.strip()
@@ -167,6 +175,7 @@ def site_url(site: str) -> str | None:
         if not _DOMAIN.match(s):
             return None
         s = "https://" + s
+    s = quote(s, safe=_URL_SAFE)  # spaces, quotes, backslashes, control characters -> %XX
     parsed = urlparse(s)
     return s if parsed.scheme in ("http", "https") and parsed.netloc else None
 
