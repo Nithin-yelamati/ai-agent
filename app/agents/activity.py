@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -85,3 +85,36 @@ def entries(since: datetime) -> list[dict]:
 
 def is_action(tool: str) -> bool:
     return not tool.startswith(READ_ONLY_PREFIXES)
+
+
+async def recent_activity(hours: float = 24, include_reading: bool = False) -> dict:
+    """What the assistant did lately, newest first: actions only unless include_reading."""
+    hours = min(max(float(hours or 24), 0.1), 24 * 30)
+    items = entries(datetime.now() - timedelta(hours=hours))
+    done = [i for i in items if include_reading or is_action(i.get("tool", ""))]
+    if not done:
+        return {"activity": [], "note": f"I didn't do anything in the last {hours:g} hours."}
+    out = []
+    for i in reversed(done[-MAX_SHOWN:]):
+        item = {"when": i["when"].replace("T", " ")[:16], "tool": i["tool"], "worked": i.get("ok", True)}
+        if i.get("args"):
+            item["details"] = i["args"]
+        if not i.get("ok", True):
+            item["problem"] = i.get("error", "")
+        out.append(item)
+    return {"activity": out, "total": len(done), "shown": len(out)}
+
+
+MAX_SHOWN = 15
+
+
+def get_tools() -> list:
+    from app.agents.base import Tool, params
+
+    return [Tool("recent_activity",
+                 "What the assistant itself did lately, from its own log on this laptop: 'what did you do today?', "
+                 "'did you send that message?', 'what happened while I was away?'. Actions only, unless "
+                 "include_reading.",
+                 params([], hours={"type": "number", "description": "how far back, default 24"},
+                        include_reading={"type": "boolean"}),
+                 recent_activity)]

@@ -8,6 +8,7 @@ asks the user first.
 
 from __future__ import annotations
 
+from app.agents import activity
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
 from app.tools import (
     ai_sites,
@@ -147,7 +148,7 @@ def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
-            + when_done.get_tools())
+            + when_done.get_tools() + activity.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

@@ -50,3 +50,27 @@ def test_a_broken_log_never_breaks_a_tool(monkeypatch):
 def test_actions_and_reads():
     assert activity.is_action("send_email") and activity.is_action("delete_file")
     assert not activity.is_action("read_email") and not activity.is_action("list_folder")
+
+
+def test_what_did_you_do_today():
+    now = datetime.now()
+    activity.record("laptop", "open_website", {"site": "YouTube"}, {"opened": "x"})
+    activity.record("daily", "read_email", {"id": "1"}, {"body": "hi"})
+    activity.record("daily", "send_email", {"to": "ravi@x.com"}, {"error": "no internet"})
+    out = asyncio.run(activity.recent_activity(hours=1))
+    assert out["total"] == 2 and [i["tool"] for i in out["activity"]] == ["send_email", "open_website"]
+    assert out["activity"][0]["worked"] is False and out["activity"][0]["problem"] == "no internet"
+    assert out["activity"][1]["details"] == {"site": "YouTube"} and out["activity"][1]["when"].startswith(
+        now.strftime("%Y-%m-%d"))
+    assert asyncio.run(activity.recent_activity(hours=1, include_reading=True))["total"] == 3
+
+
+def test_nothing_done_yet():
+    assert asyncio.run(activity.recent_activity())["activity"] == []
+
+
+def test_the_coordinator_and_laptop_agent_can_answer_it():
+    import app.agents.coordinator as coord
+    from app.agents.laptop import laptop_tools
+
+    assert "recent_activity" in {t.name for t in laptop_tools()} and "recent_activity" in coord.FAST_TOOLS
