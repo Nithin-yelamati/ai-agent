@@ -324,9 +324,49 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 ]
 
 
+# What the fast commands say when they worked (anything else is a problem, said as it is).
+_FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
+            "Scrolling. Say stop when you want me to stop."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _browser_key, _brightness, _brighter, _dimmer})
+
+
+# The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
+# "వాల్యూమ్", "म्यूट"). Whole sentence -> the English command FAST understands. Replies: a short "done".
+_TE_DO = r"(?:చేయి|చేయండి|చెయ్యి|చెయ్యండి|చేయ్)"
+_HI_DO = r"(?:करो|कर दो|कीजिए|करिए)"
+SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
+    (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
+    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "volume down"),
+    (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
+    (r"(?:పాజ్|ప్లే) " + _TE_DO, "pause"),
+    (r"(?:నెక్స్ట్|తర్వాతి|తరువాతి) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?", "next song"),
+    (r"(?:ముందు|ముందటి|ప్రీవియస్) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?",
+     "previous song"),
+    (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం)", "go back"),
+    (r"(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
+    (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
+    (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
+    (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
+     "volume up"),
+    (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:कम " + _HI_DO + "|धीमी " + _HI_DO + "|घटाओ)", "volume down"),
+    (r"म्यूट " + _HI_DO, "mute"),
+    (r"(?:गाना|वीडियो) (?:रोको|पॉज़ " + _HI_DO + "|पॉज " + _HI_DO + ")", "pause"),
+    (r"अगला (?:गाना|वीडियो)(?: (?:चलाओ|लगाओ))?", "next song"),
+    (r"पिछला (?:गाना|वीडियो)(?: (?:चलाओ|लगाओ))?", "previous song"),
+    (r"(?:पीछे|वापस) (?:जाओ|चलो)", "go back"),
+    (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
+]]
+_SPOKEN_FILLER = re.compile(r"^(?:జార్విస్|जार्विस|jarvis)[,.!? ]*|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
+                            re.I)
+DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+
+
+def spoken_fast(text: str) -> str | None:
+    """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands)."""
+    said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
+    return next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
 
 
 def clean(text: str) -> str:
@@ -424,6 +464,11 @@ class OfflineFallbackBrain:
             yield STOPPED.get(ctx.language, STOPPED["en-IN"])
             return
         fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
+        english = None if fast is not None else spoken_fast(user_text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
+        if english:
+            fast = await handle(english, fast_only=True)
+            if fast in _FAST_OK:
+                fast = DONE_IN.get(ctx.language, fast)
         if fast is not None:
             log.info("fast command, no AI call: %s", user_text)
             yield fast

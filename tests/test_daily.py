@@ -893,9 +893,33 @@ def test_plain_commands_skip_the_ai(offline_tools, monkeypatch):
     assert ai.asked == []
     assert pressed == ["go_back", "reload", "new_tab", "next_track", "go_forward"]
     for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop", "close this tab",
-                  "వాల్యూమ్ పెంచు", "save", "like this video", "go back and open Gmail"):
+                  "యూట్యూబ్ ఓపెన్ చేయి", "save", "like this video", "go back and open Gmail"):
         assert run(collect(brain.respond(CTX, [], to_ai))) == ["From the AI."], to_ai
     assert len(ai.asked) == 9
+
+
+@pytest.mark.parametrize("said,english", [
+    ("వాల్యూమ్ పెంచు", "volume up"), ("జార్విస్, సౌండ్ తగ్గించండి.", "volume down"), ("మ్యూట్ చేయి", "mute"),
+    ("నెక్స్ట్ సాంగ్ పెట్టు", "next song"), ("వెనక్కి వెళ్ళు", "go back"), ("స్క్రోల్ డౌన్ చేయండి", "scroll down"),
+    ("आवाज़ बढ़ाओ", "volume up"), ("वॉल्यूम कम करो", "volume down"), ("अगला गाना चलाओ", "next song"),
+    ("पीछे जाओ", "go back"), ("Jarvis, म्यूट कर दो।", "mute"),
+    ("వాల్యూమ్ పెంచి యూట్యూబ్ ఓపెన్ చేయి", None), ("కొత్త టాప్ అది కూడా సూర్య ప్రొఫైల్తో ఓపెన్ చేయండి", None),
+    ("आवाज़ बढ़ाओ और गाना बदलो", None), ("ఆపు", None),
+])
+def test_spoken_fast_commands_in_telugu_and_hindi(said, english):
+    assert offline.spoken_fast(said) == english
+
+
+def test_telugu_volume_up_skips_the_ai_and_answers_in_telugu(offline_tools):
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
+    assert run(collect(brain.respond(te, [], "వాల్యూమ్ పెంచు"))) == ["సరే, అయిపోయింది."]
+    assert offline_tools[-1][0] == "change_volume" and ai.asked == []
+    assert run(collect(brain.respond(te, [], "యూట్యూబ్ ఓపెన్ చేయి"))) == ["From the AI."]
 
 
 # ---- widget ----------------------------------------------------------------------------------
