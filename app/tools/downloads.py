@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 
 WAIT_BEFORE_REPLY = 8.0  # small files finish before the reply; big ones carry on in the background
 CHUNK = 1 << 16
+KEEP_FREE = 500 * 1024 * 1024  # stop a download before it leaves Windows less than this
+CHECK_SPACE_EVERY = 64  # chunks (4 MB) between free-space checks
 MAX_JOBS = 20
 APP_FILES = files.RUNNABLE | {".apk", ".dmg", ".deb", ".rpm"}  # "I won't run it" note for these
 _jobs: dict[str, dict] = {}  # id -> {"name", "path", "status", "done_bytes", "total_bytes", "error"}
@@ -139,9 +141,15 @@ async def _toast(title: str, body: str) -> None:
 async def _save(job: dict, response, client, part: Path, dest: Path) -> None:
     try:
         with part.open("wb") as out:
+            chunks = 0
             async for chunk in response.aiter_bytes(CHUNK):
                 out.write(chunk)
                 job["done_bytes"] += len(chunk)
+                chunks += 1
+                if chunks % CHECK_SPACE_EVERY == 0 and shutil.disk_usage(part.parent).free < KEEP_FREE:
+                    raise OSError("stopped: the disk is almost full")  # many sites send no size up front
+                if job["total_bytes"] and job["done_bytes"] > job["total_bytes"] + CHUNK:
+                    raise OSError("stopped: the file is bigger than the site said")
         part.replace(dest)
         mark_from_internet(dest, job.get("url", ""))
         job["status"] = "done"

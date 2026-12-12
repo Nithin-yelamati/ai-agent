@@ -134,3 +134,18 @@ def test_download_from_page_without_a_link(monkeypatch):
     monkeypatch.setattr(forms.BROWSER, "page", page)
     out = run(downloads.download_from_page("letter"))
     assert "don't see a download link" in out["error"] and "letter" in out["error"]
+
+
+def test_a_download_stops_before_the_disk_fills_up(web, tmp_path, monkeypatch):
+    """No size from the server, so only the free space can stop it; the half file is removed."""
+    import shutil
+    from collections import namedtuple
+
+    web["/big.bin"] = (200, {"content-type": "application/octet-stream"}, b"x" * (downloads.CHUNK * 3))
+    monkeypatch.setattr(downloads, "CHECK_SPACE_EVERY", 1)
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(10**12, 10**12, 10 * 1024 * 1024))
+    out = run(downloads.download_file("https://example.com/big.bin"))
+    assert out["status"] == "failed" and "almost full" in out["error"]
+    assert not list((tmp_path / "Downloads").iterdir())
+    assert web["toasts"][-1] == ("Download failed", "big.bin")
