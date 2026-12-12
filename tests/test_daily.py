@@ -960,6 +960,31 @@ def test_battery_is_a_fast_command_in_three_languages(monkeypatch):
     assert ai.asked == []
 
 
+def test_stop_listening_for_a_while(monkeypatch):
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    offline.take_pause_request()
+    for said, minutes in (("stop listening", offline.PAUSE_DEFAULT), ("Jarvis, stop listening for 20 minutes", 20),
+                          ("don't listen for ten minutes", 10), ("stop listening for an hour", 60),
+                          ("stop listening for 2 hours", 120), ("stop listening for 500 minutes", 120)):
+        reply = run(collect(brain.respond(CTX, [], said)))
+        assert reply == [f"Okay, I won't listen for {minutes} minutes. Unmute me from the tray icon to start sooner."]
+        assert offline.take_pause_request() == minutes, said
+        assert offline.take_pause_request() == 0  # taken once
+    te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
+    hi = CallContext(call_id="c", direction="local", language="hi-IN", from_number="local", to_number="local")
+    assert run(collect(brain.respond(te, [], "వినడం ఆపు"))) == ["సరే, 10 నిమిషాలు వినను."]
+    assert offline.take_pause_request() == 10
+    assert run(collect(brain.respond(hi, [], "सुनना बंद करो"))) == ["ठीक है, 10 मिनट तक नहीं सुनूँगा।"]
+    assert offline.take_pause_request() == 10
+    assert run(collect(brain.respond(CTX, [], "what are you listening to"))) == ["From the AI."]
+    assert offline.take_pause_request() == 0
+    assert len(ai.asked) == 1
+
+
 # ---- widget ----------------------------------------------------------------------------------
 
 

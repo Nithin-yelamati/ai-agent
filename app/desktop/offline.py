@@ -112,6 +112,29 @@ _BROWSER_OK = {"go_back": "Gone back.", "go_forward": "Gone forward.", "reload":
                "zoom_in": "Zoomed in.", "zoom_out": "Zoomed out."}
 
 
+# "Stop listening for 10 minutes": a private talk or a meeting. The voice loop picks the request up
+# (take_pause_request) and mutes the wake word, like the tray's Mute; Unmute there ends it sooner.
+_pause = {"minutes": 0}
+PAUSE_DEFAULT, PAUSE_MAX = 10, 120
+_PAUSE_WORDS = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "half an hour": 30,
+                "an hour": 60, "one hour": 60, "a few": 5}
+
+
+def take_pause_request() -> int:
+    minutes, _pause["minutes"] = _pause["minutes"], 0
+    return minutes
+
+
+async def _pause_listening(m: re.Match) -> str:
+    said = (m["n"] or "").lower()
+    minutes = int(said) if said.isdigit() else _PAUSE_WORDS.get(said, PAUSE_DEFAULT)
+    if "hour" in (m.group(0) or "").lower() and said.isdigit():
+        minutes *= 60
+    minutes = min(max(minutes, 1), PAUSE_MAX)
+    _pause["minutes"] = minutes
+    return (f"Okay, I won't listen for {minutes} minutes. Unmute me from the tray icon to start sooner.")
+
+
 async def _battery(m: re.Match) -> str:
     r = await system.battery_status()
     if "error" in r or not r.get("battery"):
@@ -305,6 +328,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
     (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:(?:stop|quit) listening|(?:don't|do not) listen(?:ing)?)(?: to (?:me|us))?(?: for (?P<n>\d+|five|"
+        r"ten|fifteen|twenty|thirty|a few|half an hour|an hour|one hour)(?: ?(?:minutes?|mins?|hours?))?)?"),
+     _pause_listening),
     (_p(r"(?:how much |what(?:'s| is) (?:the |my )?)?(?:battery|charge)(?: (?:left|level|percentage|status))?|"
         r"how much (?:battery|charge) (?:do i have|is left)(?: now)?|(?:is it|am i) charging"), _battery),
     (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
@@ -349,7 +375,7 @@ _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous 
             "Scrolling. Say stop when you want me to stop."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
-                             _browser_key, _brightness, _brighter, _dimmer, _battery})
+                             _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -379,10 +405,13 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:पीछे|वापस) (?:जाओ|चलो)", "go back"),
     (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
     (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
+    (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
+    (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),
 ]]
 _SPOKEN_FILLER = re.compile(r"^(?:జార్విస్|जार्विस|jarvis)[,.!? ]*|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
                             re.I)
 DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+PAUSED_IN = {"te-IN": "సరే, {n} నిమిషాలు వినను.", "hi-IN": "ठीक है, {n} मिनट तक नहीं सुनूँगा।"}
 
 
 def spoken_fast(text: str) -> str | None:
@@ -508,6 +537,8 @@ class OfflineFallbackBrain:
             fast = await handle(english, fast_only=True)
             if fast in _FAST_OK:
                 fast = DONE_IN.get(ctx.language, fast)
+            elif english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
+                fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
         if fast is not None:
             log.info("fast command, no AI call: %s", user_text)
             yield fast

@@ -398,9 +398,40 @@ async def next_frame(mic, limit: float | None = None) -> bytes:
         raise MicStopped("the microphone stopped sending sound") from None
 
 
+# "stop listening for 20 minutes": muted until this time.monotonic() deadline (0 = no pause).
+_paused = {"until": 0.0}
+
+
+def _apply_pause(controls) -> bool:
+    """Start a pause the offline brain asked for, end one that ran out; True while paused."""
+    import time
+
+    from app.desktop import offline
+
+    now = time.monotonic()
+    minutes = offline.take_pause_request()
+    if minutes > 0:
+        _paused["until"] = now + minutes * 60
+        if controls is not None:
+            controls.muted.set()
+    if not _paused["until"]:
+        return False
+    if controls is not None and not controls.muted.is_set():
+        _paused["until"] = 0.0  # unmuted from the tray: the pause is over
+        return False
+    if now >= _paused["until"]:
+        _paused["until"] = 0.0
+        if controls is not None:
+            controls.muted.clear()
+        log.info("Listening again after the pause")
+        return False
+    return True
+
+
 async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.Namespace, controls, detector):
-    if controls is not None and controls.muted.is_set() and assistant.state is State.IDLE:
-        return  # muted from the tray: ignore the wake word
+    paused = _apply_pause(controls)
+    if assistant.state is State.IDLE and (paused or (controls is not None and controls.muted.is_set())):
+        return  # muted from the tray or paused by voice: ignore the wake word
     if detector is not None and assistant.state is not State.LISTENING:
         if await asyncio.to_thread(detector.process, frame):
             await assistant.on_wake()

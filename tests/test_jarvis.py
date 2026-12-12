@@ -293,3 +293,52 @@ def test_the_voice_loop_closes_the_mic_when_it_stops(monkeypatch):
     with pytest.raises(desktop.MicStopped):
         asyncio.run(desktop._voice_loop(object(), args, None, detector=object()))
     assert closed == [True]
+
+
+def test_a_voice_pause_mutes_the_wake_word_then_ends(monkeypatch):
+    import asyncio
+    import time
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import offline
+    from app.desktop.assistant import State
+
+    class Assistant:
+        state = State.IDLE
+        heard = 0
+
+        async def on_wake(self):
+            pass
+
+        async def on_audio(self, frame):
+            self.heard += 1
+
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setitem(desktop._paused, "until", 0.0)
+    controls, assistant = Controls(), Assistant()
+    frame = lambda: asyncio.run(desktop._handle_frame(b"x", assistant, None, controls, None))  # noqa: E731
+
+    offline._pause["minutes"] = 20
+    frame()
+    assert controls.muted.is_set() and assistant.heard == 0
+    clock[0] += 19 * 60
+    frame()
+    assert assistant.heard == 0
+    clock[0] += 2 * 60
+    frame()
+    assert not controls.muted.is_set() and assistant.heard == 1  # listening again
+
+    offline._pause["minutes"] = 20
+    frame()
+    controls.toggle_mute()  # Unmute from the tray ends it sooner
+    frame()
+    assert desktop._paused["until"] == 0.0 and assistant.heard == 2
+
+    offline._pause["minutes"] = 5  # no tray (plain wake mode): still paused, then back
+    monkeypatch.setitem(desktop._paused, "until", 0.0)
+    asyncio.run(desktop._handle_frame(b"x", assistant, None, None, None))
+    assert assistant.heard == 2
+    clock[0] += 6 * 60
+    asyncio.run(desktop._handle_frame(b"x", assistant, None, None, None))
+    assert assistant.heard == 3
