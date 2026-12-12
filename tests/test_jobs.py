@@ -73,6 +73,17 @@ def test_find_clickable():
                                              ("Applied jobs", False)])
 def test_which_buttons_send(text, sends):
     assert bool(forms.SENDS.search(text)) is sends
+    assert forms.is_final(text) is sends
+
+
+@pytest.mark.parametrize(("text", "final"), [
+    ("Proceed to pay", True), ("Yes, delete", True), ("Delete account", True), ("Checkout", True),
+    ("Book now", True), ("Remove", True), ("Confirm and transfer", True), ("Place your order", True),
+    ("Senior Payments Engineer at Razorpay, Bengaluru, 0-2 years", False),
+    ("Python developer - remove bugs, ship features, review code daily", False),
+    ("Comments", False), ("Next", False), ("Save and continue", False)])
+def test_click_on_page_catches_final_buttons_anywhere_in_short_texts(text, final):
+    assert forms.is_final(text) is final
 
 
 def test_laptop_agent_knows_jobs():
