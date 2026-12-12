@@ -69,6 +69,17 @@ def test_find_app_unknown_name_uses_start_menu_then_path(monkeypatch):
     assert apps.find_app("Nothing Here") is None
 
 
+@pytest.mark.parametrize("name", [r"C:\Users\me\Downloads\setup.exe", "../evil.exe", r"\\server\share\x.exe",
+                                  "ms-msdt:", "search-ms:query=x", "file:///C:/x.exe", ".\\tool.exe"])
+def test_open_app_never_runs_paths_or_links(monkeypatch, name):
+    """open_app is for app names; a path would run a downloaded program, a link a Windows handler."""
+    monkeypatch.setattr(apps, "_app_paths", lambda exe: exe)
+    monkeypatch.setattr(apps, "_start_menu", lambda n: n)
+    monkeypatch.setattr(apps.shutil, "which", lambda n: n)
+    assert apps.find_app(name) is None
+    assert apps.find_app("Settings") == "ms-settings:"  # known apps keep their own links
+
+
 def test_open_app(monkeypatch, windows):
     launched = []
     monkeypatch.setattr(apps, "find_app", lambda n: r"C:\chrome.exe" if n == "Chrome" else None)
