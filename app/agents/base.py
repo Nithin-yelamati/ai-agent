@@ -274,6 +274,10 @@ class ToolLoopAgent:
         tool = self.tools.get(call.name)
         if tool is None:
             return {"error": f"unknown tool {call.name!r}; available: {sorted(self.tools)}"}
+        from app.agents.locked import refusal
+
+        if (refused := refusal(call.name)) is not None:  # a voice at the locked laptop: harmless tools only
+            return refused
         args, problem = _check_args(tool, call.args or {})
         if problem:
             return {"error": problem}

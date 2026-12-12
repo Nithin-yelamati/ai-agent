@@ -749,6 +749,25 @@ class CoordinatorBrain:
 
     async def _owner_reply(self, ctx: CallContext, history: list[Turn], user_text: str,
                            inbox: Inbox | None = None) -> str:
+        """_reply, with LOCKED set for this request when it was heard by the locked laptop's own mic."""
+        from app.agents.locked import LOCKED
+
+        locked = False
+        if ctx.direction == "local" and ctx.from_number == "local":  # not Telegram, not a phone call
+            from app.tools._shell import session_locked
+
+            try:
+                locked = await asyncio.to_thread(session_locked)
+            except Exception:  # can't tell: behave as before
+                log.debug("couldn't check the lock screen", exc_info=True)
+        token = LOCKED.set(locked)
+        try:
+            return await self._reply(ctx, history, user_text, inbox)
+        finally:
+            LOCKED.reset(token)
+
+    async def _reply(self, ctx: CallContext, history: list[Turn], user_text: str,
+                     inbox: Inbox | None = None) -> str:
         if inbox is not None:
             _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
         context: dict = {
