@@ -189,6 +189,10 @@ class ToolLoopAgent:
         self.usage = usage or UsageTracker()
         self.tools = {t.name: t for t in tools}
         self._pending: dict[str, _Pending] = {}
+        from app.agents.outside_text import OUTSIDE_TEXT_RULE, wants_rule
+
+        if wants_rule(self.tools):  # it reads pages / emails / the screen: that text is never an order
+            self.instructions = self.instructions.rstrip() + "\n" + OUTSIDE_TEXT_RULE
 
     # public -----------------------------------------------------------------
 
