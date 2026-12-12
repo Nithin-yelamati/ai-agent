@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 MAX_RESULTS = 10
 _recent: dict = {"found": [], "last": None}  # the last find_file list, and the file opened last
+_last_change: dict = {}  # the last move / rename, for "undo that": {"kind", "from", "to", "at"}
+UNDO_SECONDS = 600
 _clipboard: dict = {"path": None, "cut": False}  # "cut this file" / "copy it", then "paste it in documents"
 LIST_LIMIT = 30
 BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -231,6 +233,7 @@ async def move_file(path: str, to_folder: str) -> dict:
     except OSError as exc:  # disk full, drive gone...
         log.warning("couldn't move %s to %s", source, dest_dir, exc_info=True)
         return {"error": f"I couldn't move {source.name}: {exc.strerror or exc}"}
+    _remember_change("moved", source, dest)
     return {"moved": source.name, "to": str(dest_dir)}
 
 
@@ -327,7 +330,37 @@ async def rename_file(path: str, new_name: str) -> dict:
         return _couldnt("rename", source, exc)
     _recent["last"] = dest
     _recent["found"] = [dest if p == source else p for p in _recent["found"]]
+    _remember_change("renamed", source, dest)
     return {"renamed": source.name, "to": dest.name}
+
+
+def _remember_change(kind: str, source: Path, dest: Path) -> None:
+    import time
+
+    _last_change.clear()
+    _last_change.update(kind=kind, **{"from": source, "to": dest, "at": time.monotonic()})
+
+
+async def undo_file_change() -> dict:
+    """Put back the last file moved or renamed (within UNDO_SECONDS), if nothing has taken its place."""
+    import time
+
+    if not _last_change or time.monotonic() - _last_change["at"] > UNDO_SECONDS:
+        return {"error": "There's no recent move or rename of mine to undo (I can undo one for 10 minutes)."}
+    source, dest = _last_change["from"], _last_change["to"]
+    if not dest.exists():
+        return {"error": f"{dest.name} isn't where I put it any more, so I left things as they are."}
+    if source.exists():
+        return {"error": f"Something called {source.name} is already back in {source.parent.name}; I didn't "
+                         "overwrite it."}
+    try:
+        await asyncio.to_thread(shutil.move, str(dest), str(source))
+    except OSError as exc:
+        return _couldnt("move back", dest, exc)
+    kind = _last_change["kind"]
+    _last_change.clear()
+    _recent["last"] = source
+    return {"undone": kind, "name": source.name, "back_in": source.parent.name}
 
 
 async def new_folder(name: str, in_folder: str = "desktop") -> dict:
@@ -432,6 +465,8 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              copy_file, timeout=120),
+        Tool("undo_file_change", "Undo the last move or rename the assistant did ('undo that', 'put it back'), "
+             "within 10 minutes. Never deletes or overwrites anything.", params(), undo_file_change),
         Tool("rename_file",
              "Rename a file or folder. Without an extension in new_name the old one is kept "
              "('rename it to budget 2025' keeps .xlsx).",

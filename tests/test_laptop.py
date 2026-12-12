@@ -920,3 +920,26 @@ def test_system_usage(monkeypatch, windows):
 
     monkeypatch.setattr(system, "powershell", broken)
     assert "error" in run(system.system_usage())
+
+
+def test_undo_the_last_move_or_rename(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(files, "_last_change", {})
+    docs, desk = tmp_path / "Documents", tmp_path / "Desktop"
+    docs.mkdir()
+    desk.mkdir()
+    (desk / "plan.pdf").write_text("x")
+    assert "no recent move" in run(files.undo_file_change())["error"]
+    assert run(files.rename_file(str(desk / "plan.pdf"), "budget")) == {"renamed": "plan.pdf", "to": "budget.pdf"}
+    assert run(files.undo_file_change()) == {"undone": "renamed", "name": "plan.pdf", "back_in": "Desktop"}
+    assert (desk / "plan.pdf").exists() and not (desk / "budget.pdf").exists()
+    assert "no recent move" in run(files.undo_file_change())["error"]  # only once
+
+    assert run(files.move_file(str(desk / "plan.pdf"), str(docs)))["moved"] == "plan.pdf"
+    (desk / "plan.pdf").write_text("a new one")  # something took its place: never overwrite
+    assert "already back" in run(files.undo_file_change())["error"]
+    (desk / "plan.pdf").unlink()
+    files._last_change["at"] = time.monotonic() - files.UNDO_SECONDS - 1  # too late
+    assert "no recent move" in run(files.undo_file_change())["error"]
+    assert (docs / "plan.pdf").exists()
