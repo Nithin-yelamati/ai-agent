@@ -922,6 +922,24 @@ def test_telugu_volume_up_skips_the_ai_and_answers_in_telugu(offline_tools):
     assert run(collect(brain.respond(te, [], "యూట్యూబ్ ఓపెన్ చేయి"))) == ["From the AI."]
 
 
+def test_offline_commands_on_a_locked_laptop_are_only_the_harmless_ones(offline_tools, monkeypatch):
+    from app.tools import _shell
+
+    monkeypatch.setattr(_shell, "session_locked", lambda: True)
+
+    async def offline_now():
+        return False
+
+    laptop = CallContext(call_id="c", direction="local", language="en-IN", from_number="local", to_number="local")
+    brain = offline.OfflineFallbackBrain(EchoBrain("From the AI."), is_online=offline_now)
+    assert run(collect(brain.respond(laptop, [], "add a note: bank pin is 1234"))) == [offline.LOCKED_HELP]
+    assert run(collect(brain.respond(laptop, [], "open chrome"))) == [offline.LOCKED_HELP]
+    assert run(collect(brain.respond(laptop, [], "volume 40"))) == ["Volume set to 40."]
+    assert [name for name, *_ in offline_tools] == ["set_volume"]
+    phone = CallContext(call_id="p", direction="inbound", language="en-IN", from_number="+91", to_number="x")
+    assert run(collect(brain.respond(phone, [], "open chrome"))) == ["Opening chrome."]  # not the laptop's mic
+
+
 # ---- widget ----------------------------------------------------------------------------------
 
 

@@ -440,6 +440,21 @@ def _stops_what_we_started(text: str) -> bool:
     return browser.stop_scrolling()
 
 
+LOCKED_HELP = "The laptop is locked, so I can only change the volume or brightness, or pause or skip a song."
+
+
+async def _locked_laptop(ctx: CallContext) -> bool:
+    """Heard by the laptop's own mic while Windows is locked (see app/agents/locked.py)."""
+    if ctx.direction != "local" or ctx.from_number != "local":
+        return False
+    from app.tools._shell import session_locked
+
+    try:
+        return await asyncio.to_thread(session_locked)
+    except Exception:
+        return False
+
+
 class OfflineFallbackBrain:
     """Brain wrapper: the real brain when it works, basic commands when it can't."""
 
@@ -473,13 +488,14 @@ class OfflineFallbackBrain:
             log.info("fast command, no AI call: %s", user_text)
             yield fast
             return
+        locked = await _locked_laptop(ctx)  # notes, apps, screenshots: not for a voice at the locked laptop
         if not await self.is_online():
-            yield await handle(user_text) or OFFLINE_HELP
+            yield await handle(user_text, fast_only=locked) or (LOCKED_HELP if locked else OFFLINE_HELP)
             return
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):
             if first and isinstance(chunk, str) and chunk.strip() in self.ai_down:
-                local = await handle(user_text)  # AI is down: maybe we can do it ourselves
+                local = await handle(user_text, fast_only=locked)  # AI is down: maybe we can do it ourselves
                 yield local or chunk
                 return
             first = False
