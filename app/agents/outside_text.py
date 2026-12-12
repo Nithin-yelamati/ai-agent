@@ -23,7 +23,7 @@ OUTSIDE_TEXT_TOOLS: dict[str, str] = {
     "list_emails": "emails", "read_email": "an email", "read_whatsapp": "a WhatsApp chat",
     "read_clipboard": "the clipboard", "ask_ai_website": "an AI website", "copy_ai_answer": "an AI website",
     "social_action": "a social media page", "search_jobs": "a job site", "open_job_site": "a job site",
-    "find_file": "file names", "list_folder": "file names", "recent_files": "file names",
+    "find_file": "file names", "list_folder": "file names", "recent_files": "file names", "largest_files": "file names",
 }
 
 OUTSIDE_TEXT_RULE = """

@@ -943,3 +943,22 @@ def test_undo_the_last_move_or_rename(tmp_path, monkeypatch):
     files._last_change["at"] = time.monotonic() - files.UNDO_SECONDS - 1  # too late
     assert "no recent move" in run(files.undo_file_change())["error"]
     assert (docs / "plan.pdf").exists()
+
+
+def test_largest_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    root = tmp_path / "Downloads"
+    (root / "sub").mkdir(parents=True)
+    (root / ".git").mkdir()
+    (root / "big.iso").write_bytes(b"x" * 3_000_000)
+    (root / "sub" / "video.mp4").write_bytes(b"x" * 2_000_000)
+    (root / "small.txt").write_bytes(b"x" * 10)
+    (root / ".git" / "pack").write_bytes(b"x" * 9_000_000)  # hidden folders are skipped
+    out = run(files.largest_files(str(root), count=2))
+    assert out["folder"] == "Downloads" and out["total"] == "5 MB"
+    assert out["files"] == [{"number": 1, "name": "big.iso", "size": "3 MB", "in": "Downloads"},
+                            {"number": 2, "name": "video.mp4", "size": "2 MB", "in": "sub"}]
+    assert files._recent["found"][0].name == "big.iso"  # "delete the first one" next
+    monkeypatch.setattr(files, "BIG_SCAN_FILES", 1)
+    assert "part of it" in run(files.largest_files(str(root)))["note"]
+    assert "no folder" in run(files.largest_files(str(tmp_path / "nope")))["error"]

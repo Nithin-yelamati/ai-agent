@@ -253,6 +253,61 @@ def _folder(name: str) -> Path | None:
     return folder if folder.is_dir() else None
 
 
+BIG_SCAN_FILES = 50_000  # stop after this many files: a whole drive would take too long
+BIG_SCAN_SECONDS = 20.0
+
+
+def _biggest(folder: Path, count: int) -> tuple[list[tuple[int, Path]], int, bool]:
+    """The `count` biggest files under folder (largest first), the total size, and whether it stopped early."""
+    import heapq
+    import os
+    import time
+
+    started, seen, total, heap, partial = time.monotonic(), 0, 0, [], False
+    for root, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith((".", "$")) and d not in {"node_modules", "AppData"}]
+        for name in names:
+            try:
+                size = os.stat(os.path.join(root, name), follow_symlinks=False).st_size
+            except OSError:
+                continue
+            seen += 1
+            total += size
+            item = (size, os.path.join(root, name))
+            if len(heap) < count:
+                heapq.heappush(heap, item)
+            elif size > heap[0][0]:
+                heapq.heapreplace(heap, item)
+            if seen >= BIG_SCAN_FILES or time.monotonic() - started > BIG_SCAN_SECONDS:
+                partial = True
+                break
+        if partial:
+            break
+    return [(size, Path(p)) for size, p in sorted(heap, reverse=True)], total, partial
+
+
+def _size(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{max(1, round(n / 1024 ** 2))} MB"
+
+
+async def largest_files(folder: str = "downloads", count: int = 10) -> dict:
+    """Read-only: what takes the space in a folder, so the owner can decide what to delete."""
+    where = _folder(folder or "downloads")
+    if where is None:
+        return {"error": f"There's no folder called {folder}."}
+    count = min(max(int(count or 10), 1), 25)
+    biggest, total, partial = await asyncio.to_thread(_biggest, where, count)
+    if not biggest:
+        return {"folder": where.name, "files": [], "note": "It's empty."}
+    _recent["found"] = [p for _, p in biggest]  # "delete the first one", "open the second one"
+    out = {"folder": where.name, "total": _size(total),
+           "files": [{"number": n, "name": p.name, "size": _size(size), "in": p.parent.name}
+                     for n, (size, p) in enumerate(biggest, 1)]}
+    if partial:
+        out["note"] = "It's a big folder, so I looked at part of it."
+    return out
+
+
 def free_name(folder: Path, name: str) -> Path:
     """folder/name, or 'name (2).ext', 'name (3).ext'... if that's taken: never overwrite."""
     dest = folder / name
@@ -453,6 +508,13 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              move_file, confirm="Move {path} to {to_folder}?"),
+        Tool("largest_files",
+             "The biggest files in a folder and its sub-folders, largest first, with the folder's total size "
+             "('what's taking space in Downloads?', 'my disk is full'). Read-only; then the owner can say "
+             "'delete the first one'.",
+             params([], folder={"type": "string", "description": folder_hint},
+                    count={"type": "integer", "description": "how many, at most 25 (10)"}),
+             largest_files, timeout=40),
         Tool("list_folder",
              "List what's in a folder (sub-folders first, then the newest files): 'what's in my documents', "
              "'show my downloads'. Then open_file, copy_file... take 'the third one'.",
