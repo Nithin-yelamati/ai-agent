@@ -136,10 +136,17 @@ def _resolve(candidate: str) -> str | None:
     return _start_menu(candidate) or shutil.which(candidate)
 
 
+# An app is asked for by name. Folders or a colon mean a file path or a link (ms-msdt:, search-ms:...): those are
+# how a downloaded program or a Windows handler would get started, so only known apps may use links.
+_NOT_A_NAME = re.compile(r"[\\/:]|^\.|\.\.")
+
+
 def find_app(name: str) -> str | None:
     """Spoken name -> something os.startfile can open (exe path, shortcut or URI), or None."""
     key = normalize(name)
     known = KNOWN_APPS.get(key)
+    if known is None and _NOT_A_NAME.search(name.strip()):
+        return None  # a path ("C:\\...\\Downloads\\setup.exe") or a link ("ms-msdt:"): never run as an app
     candidates = list(known.launch) if known else [name.strip(), f"{key.replace(' ', '')}.exe"]
     for candidate in candidates:
         target = _resolve(candidate)

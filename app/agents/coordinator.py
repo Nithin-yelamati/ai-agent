@@ -442,7 +442,8 @@ FAST_TOOLS = frozenset({
     "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
-    "open_browser_profile", "list_browser_profiles",
+    "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
+    "recent_activity", "send_file_to_my_phone",
 })
 
 
@@ -663,9 +664,9 @@ class CoordinatorBrain:
             yield out
 
     # A reply is waited for (no "On it, sir") unless it takes longer than this: then "On it" is said and the
-    # job finishes in the background. Long enough for any normal answer, even a slow Gemini one; only
-    # long jobs (the web agent going through a site) get "On it".
-    quick_seconds = 20.0
+    # job finishes in the background. Normal answers take 1-6 s; 20 s of silence felt broken (Jai Surya),
+    # so after 8 s the owner hears "On it" and the result is announced when it's done.
+    quick_seconds = 8.0
 
     def _address(self) -> str:
         return f", {self.owner_address}" if self.owner_address else ""
@@ -749,6 +750,25 @@ class CoordinatorBrain:
 
     async def _owner_reply(self, ctx: CallContext, history: list[Turn], user_text: str,
                            inbox: Inbox | None = None) -> str:
+        """_reply, with LOCKED set for this request when it was heard by the locked laptop's own mic."""
+        from app.agents.locked import LOCKED
+
+        locked = False
+        if ctx.direction == "local" and ctx.from_number == "local":  # not Telegram, not a phone call
+            from app.tools._shell import session_locked
+
+            try:
+                locked = await asyncio.to_thread(session_locked)
+            except Exception:  # can't tell: behave as before
+                log.debug("couldn't check the lock screen", exc_info=True)
+        token = LOCKED.set(locked)
+        try:
+            return await self._reply(ctx, history, user_text, inbox)
+        finally:
+            LOCKED.reset(token)
+
+    async def _reply(self, ctx: CallContext, history: list[Turn], user_text: str,
+                     inbox: Inbox | None = None) -> str:
         if inbox is not None:
             _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
         context: dict = {

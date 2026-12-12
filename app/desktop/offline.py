@@ -1,4 +1,8 @@
-"""Offline fallback for basic commands (Jai Surya).
+"""Offline fallback for basic commands (Jai Surya), and the fast path for the plainest ones.
+
+Fast path: a few commands are so plain that asking the AI only adds 2-20 s (volume, brightness,
+mute, pause / next song, scrolling, "go back" / "reload" / tabs in the browser, the time). They run
+at once, online or not, without an AI call (FAST below). Everything else goes to the AI first.
 
 Wraps the real brain in the laptop app. When the AI service can't be reached (no internet,
 Gemini down, or out of quota) simple commands still work, matched by patterns and run
@@ -97,6 +101,64 @@ async def _scroll(m: re.Match) -> str:
         return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
     action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
     return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
+
+
+# What the owner says -> browser_control action (keys in the browser in front).
+_BROWSER_SAID = [("back", "go_back"), ("previous page", "go_back"), ("forward", "go_forward"),
+                 ("reload", "reload"), ("refresh", "reload"), ("new tab", "new_tab"), ("next tab", "next_tab"),
+                 ("previous tab", "previous_tab"), ("zoom in", "zoom_in"), ("zoom out", "zoom_out")]
+_BROWSER_OK = {"go_back": "Gone back.", "go_forward": "Gone forward.", "reload": "Reloaded.",
+               "new_tab": "New tab open.", "next_tab": "Next tab.", "previous_tab": "Previous tab.",
+               "zoom_in": "Zoomed in.", "zoom_out": "Zoomed out."}
+
+
+# "Stop listening for 10 minutes": a private talk or a meeting. The voice loop picks the request up
+# (take_pause_request) and mutes the wake word, like the tray's Mute; Unmute there ends it sooner.
+_pause = {"minutes": 0}
+PAUSE_DEFAULT, PAUSE_MAX = 10, 120
+_PAUSE_WORDS = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "half an hour": 30,
+                "an hour": 60, "one hour": 60, "a few": 5}
+
+
+def take_pause_request() -> int:
+    minutes, _pause["minutes"] = _pause["minutes"], 0
+    return minutes
+
+
+async def _pause_listening(m: re.Match) -> str:
+    said = (m["n"] or "").lower()
+    minutes = int(said) if said.isdigit() else _PAUSE_WORDS.get(said, PAUSE_DEFAULT)
+    if "hour" in (m.group(0) or "").lower() and said.isdigit():
+        minutes *= 60
+    minutes = min(max(minutes, 1), PAUSE_MAX)
+    _pause["minutes"] = minutes
+    return (f"Okay, I won't listen for {minutes} minutes. Unmute me from the tray icon to start sooner.")
+
+
+async def _battery(m: re.Match) -> str:
+    r = await system.battery_status()
+    if "error" in r or not r.get("battery"):
+        return r.get("error") or r.get("note", "")
+    said = f"Battery is at {r['percent']}%"
+    said += ", charging." if r.get("charging") else (f", about {r['time_left']} left." if r.get("time_left") else ".")
+    return said + (f" {r['note']}" if r.get("note") else "")
+
+
+async def _battery_in(language: str) -> str:
+    from app.agents.instant import BATTERY
+
+    r = await system.battery_status()
+    if "error" in r or not r.get("battery"):
+        return r.get("error") or r.get("note", "")
+    return BATTERY[language].format(r["percent"])
+
+
+async def _browser_key(m: re.Match) -> str:
+    from app.tools import browser
+
+    said = m.group(0).lower()
+    action = next(a for words, a in _BROWSER_SAID if words in said)
+    return _done(await browser.browser_control(action), _BROWSER_OK[action])
 
 
 async def _site_in_browser(m: re.Match) -> str:
@@ -266,6 +328,15 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
     (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:(?:stop|quit) listening|(?:don't|do not) listen(?:ing)?)(?: to (?:me|us))?(?: for (?P<n>\d+|five|"
+        r"ten|fifteen|twenty|thirty|a few|half an hour|an hour|one hour)(?: ?(?:minutes?|mins?|hours?))?)?"),
+     _pause_listening),
+    (_p(r"(?:how much |what(?:'s| is) (?:the |my )?)?(?:battery|charge)(?: (?:left|level|percentage|status))?|"
+        r"how much (?:battery|charge) (?:do i have|is left)(?: now)?|(?:is it|am i) charging"), _battery),
+    (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
+        r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
+        r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
+     _browser_key),
     (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
      _shortcut),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
@@ -299,20 +370,74 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 ]
 
 
+# What the fast commands say when they worked (anything else is a problem, said as it is).
+_FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
+            "Scrolling. Say stop when you want me to stop."}
+# Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
+FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
+                             _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening})
+
+
+# The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
+# "వాల్యూమ్", "म्यूट"). Whole sentence -> the English command FAST understands. Replies: a short "done".
+_TE_DO = r"(?:చేయి|చేయండి|చెయ్యి|చెయ్యండి|చేయ్)"
+_HI_DO = r"(?:करो|कर दो|कीजिए|करिए)"
+SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
+    (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
+    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "volume down"),
+    (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
+    (r"(?:పాజ్|ప్లే) " + _TE_DO, "pause"),
+    (r"(?:నెక్స్ట్|తర్వాతి|తరువాతి) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?", "next song"),
+    (r"(?:ముందు|ముందటి|ప్రీవియస్) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?",
+     "previous song"),
+    (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం)", "go back"),
+    (r"(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
+    (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
+    (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
+    (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
+    (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
+     "volume up"),
+    (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:कम " + _HI_DO + "|धीमी " + _HI_DO + "|घटाओ)", "volume down"),
+    (r"म्यूट " + _HI_DO, "mute"),
+    (r"(?:गाना|वीडियो) (?:रोको|पॉज़ " + _HI_DO + "|पॉज " + _HI_DO + ")", "pause"),
+    (r"अगला (?:गाना|वीडियो)(?: (?:चलाओ|लगाओ))?", "next song"),
+    (r"पिछला (?:गाना|वीडियो)(?: (?:चलाओ|लगाओ))?", "previous song"),
+    (r"(?:पीछे|वापस) (?:जाओ|चलो)", "go back"),
+    (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
+    (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
+    (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
+    (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),
+]]
+_SPOKEN_FILLER = re.compile(r"^(?:జార్విస్|जार्विस|jarvis)[,.!? ]*|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
+                            re.I)
+DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+PAUSED_IN = {"te-IN": "సరే, {n} నిమిషాలు వినను.", "hi-IN": "ठीक है, {n} मिनट तक नहीं सुनूँगा।"}
+
+
+def spoken_fast(text: str) -> str | None:
+    """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands)."""
+    said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
+    return next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
+
+
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
     for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
         t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you|will you)[,.!? ]+", "", t,
                    flags=re.I)
-    return re.sub(r"[, ]+please$", "", t, flags=re.I).strip()
+    for _ in range(2):  # "go back, Jarvis, please" -> "go back"
+        t = re.sub(r"[,.!? ]+(?:please|jarvis)$", "", t, flags=re.I)
+    return t.strip()
 
 
-async def handle(text: str) -> str | None:
-    """Run a basic command; None if it isn't one."""
+async def handle(text: str, fast_only: bool = False) -> str | None:
+    """Run a basic command; None if it isn't one (with fast_only: if it isn't one of FAST)."""
     t = clean(text)
     for pattern, handler in COMMANDS:
         m = pattern.match(t)
         if m:
+            if fast_only and handler not in FAST:
+                return None
             try:
                 return await handler(m)
             except Exception as exc:
@@ -366,6 +491,21 @@ def _stops_what_we_started(text: str) -> bool:
     return browser.stop_scrolling()
 
 
+LOCKED_HELP = "The laptop is locked, so I can only change the volume or brightness, or pause or skip a song."
+
+
+async def _locked_laptop(ctx: CallContext) -> bool:
+    """Heard by the laptop's own mic while Windows is locked (see app/agents/locked.py)."""
+    if ctx.direction != "local" or ctx.from_number != "local":
+        return False
+    from app.tools._shell import session_locked
+
+    try:
+        return await asyncio.to_thread(session_locked)
+    except Exception:
+        return False
+
+
 class OfflineFallbackBrain:
     """Brain wrapper: the real brain when it works, basic commands when it can't."""
 
@@ -389,13 +529,28 @@ class OfflineFallbackBrain:
                 stop_running(ctx.call_id)  # a request running in the background stops too
             yield STOPPED.get(ctx.language, STOPPED["en-IN"])
             return
+        fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
+        english = None if fast is not None else spoken_fast(user_text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
+        if english == "battery" and ctx.language in DONE_IN:  # the number, in their language
+            fast = await _battery_in(ctx.language)
+        elif english:
+            fast = await handle(english, fast_only=True)
+            if fast in _FAST_OK:
+                fast = DONE_IN.get(ctx.language, fast)
+            elif english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
+                fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
+        if fast is not None:
+            log.info("fast command, no AI call: %s", user_text)
+            yield fast
+            return
+        locked = await _locked_laptop(ctx)  # notes, apps, screenshots: not for a voice at the locked laptop
         if not await self.is_online():
-            yield await handle(user_text) or OFFLINE_HELP
+            yield await handle(user_text, fast_only=locked) or (LOCKED_HELP if locked else OFFLINE_HELP)
             return
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):
             if first and isinstance(chunk, str) and chunk.strip() in self.ai_down:
-                local = await handle(user_text)  # AI is down: maybe we can do it ourselves
+                local = await handle(user_text, fast_only=locked)  # AI is down: maybe we can do it ourselves
                 yield local or chunk
                 return
             first = False

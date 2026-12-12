@@ -9,6 +9,9 @@
 A link to a web page is not a file: it is refused rather than saving the page's HTML. Videos inside
 YouTube, Instagram and other apps aren't saved this way (their terms don't allow it); their own
 download buttons, where they have one, work with click_on_screen. Downloaded programs are never run.
+
+Every saved file gets the "Mark of the Web" (a Zone.Identifier stream, like browsers add), so Windows
+SmartScreen still warns before a downloaded program runs and Office opens documents in Protected View.
 """
 
 from __future__ import annotations
@@ -30,8 +33,10 @@ log = logging.getLogger(__name__)
 
 WAIT_BEFORE_REPLY = 8.0  # small files finish before the reply; big ones carry on in the background
 CHUNK = 1 << 16
+KEEP_FREE = 500 * 1024 * 1024  # stop a download before it leaves Windows less than this
+CHECK_SPACE_EVERY = 64  # chunks (4 MB) between free-space checks
 MAX_JOBS = 20
-APP_FILES = {".exe", ".msi", ".apk", ".msix", ".appx", ".bat", ".cmd", ".ps1", ".jar", ".dmg"}
+APP_FILES = files.RUNNABLE | {".apk", ".dmg", ".deb", ".rpm"}  # "I won't run it" note for these
 _jobs: dict[str, dict] = {}  # id -> {"name", "path", "status", "done_bytes", "total_bytes", "error"}
 _tasks: set[asyncio.Task] = set()  # keep running downloads referenced
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -71,6 +76,23 @@ words => {
 """
 
 
+def mark_from_internet(path: Path, url: str = "") -> bool:
+    """Tag a downloaded file as coming from the internet (zone 3), as browsers do. False where the
+    drive can't hold it (FAT32 USB stick) or not on Windows; the file is kept either way."""
+    if not is_windows():
+        return False
+    lines = ["[ZoneTransfer]", "ZoneId=3"]
+    if url.startswith(("http://", "https://")):
+        lines.append(f"HostUrl={url.split('#')[0][:2000]}")
+    try:
+        with open(f"{path}:Zone.Identifier", "w", encoding="utf-8", newline="\r\n") as stream:
+            stream.write("\n".join(lines) + "\n")
+        return True
+    except OSError:
+        log.debug("couldn't mark %s as downloaded", path, exc_info=True)
+        return False
+
+
 def downloads_folder() -> Path:
     return known_folder("downloads") or home() / "Downloads"
 
@@ -94,13 +116,30 @@ def file_name(url: str, disposition: str = "", content_type: str = "", wanted: s
     return name
 
 
+_LOOKS_LIKE = {".pdf": "a PDF", ".doc": "a Word file", ".docx": "a Word file", ".xls": "an Excel file",
+               ".xlsx": "an Excel file", ".jpg": "a photo", ".jpeg": "a photo", ".png": "a picture",
+               ".mp4": "a video", ".mp3": "a song", ".txt": "a text file", ".zip": "a ZIP file", ".ppt": "slides",
+               ".pptx": "slides", ".csv": "a sheet"}
+
+
+def disguised(name: str) -> str | None:
+    """'invoice.pdf.exe' (Windows hides the .exe): what it pretends to be, or None."""
+    suffixes = [s.lower() for s in Path(name.rstrip(" .")).suffixes]
+    if len(suffixes) >= 2 and suffixes[-1] in APP_FILES and suffixes[-2] in _LOOKS_LIKE:
+        return _LOOKS_LIKE[suffixes[-2]]
+    return None
+
+
 def _job_view(job: dict) -> dict:
     out = {"name": job["name"], "status": job["status"]}
     if job["status"] == "downloading" and job.get("total_bytes"):
         out["percent"] = int(100 * job["done_bytes"] / job["total_bytes"])
     if job.get("error"):
         out["error"] = job["error"]
-    if Path(job["name"]).suffix.lower() in APP_FILES:
+    if pretends := disguised(job["name"]):
+        out["warning"] = (f"Careful: {job['name']} looks like {pretends} but is a program, a common trick in scam "
+                          "downloads. I won't open it; it's safest to delete it.")
+    elif Path(job["name"]).suffix.lower() in APP_FILES:
         out["note"] = "It's an app installer: I won't run it. Open it yourself only if you trust where it came from."
     return out
 
@@ -119,10 +158,17 @@ async def _toast(title: str, body: str) -> None:
 async def _save(job: dict, response, client, part: Path, dest: Path) -> None:
     try:
         with part.open("wb") as out:
+            chunks = 0
             async for chunk in response.aiter_bytes(CHUNK):
                 out.write(chunk)
                 job["done_bytes"] += len(chunk)
+                chunks += 1
+                if chunks % CHECK_SPACE_EVERY == 0 and shutil.disk_usage(part.parent).free < KEEP_FREE:
+                    raise OSError("stopped: the disk is almost full")  # many sites send no size up front
+                if job["total_bytes"] and job["done_bytes"] > job["total_bytes"] + CHUNK:
+                    raise OSError("stopped: the file is bigger than the site said")
         part.replace(dest)
+        mark_from_internet(dest, job.get("url", ""))
         job["status"] = "done"
         files._recent["last"] = dest  # "open it" next
         await _toast("Download finished", dest.name)
@@ -177,7 +223,7 @@ async def download_file(url: str, name: str = "") -> dict:
                                              kind, name))
     part = dest.with_name(dest.name + ".part")
     job = {"id": new_id(), "name": dest.name, "path": str(dest), "status": "downloading", "done_bytes": 0,
-           "total_bytes": total, "error": ""}
+           "total_bytes": total, "error": "", "url": str(response.url)}
     _remember(job)
     task = asyncio.ensure_future(_save(job, response, client, part, dest))
     _tasks.add(task)
@@ -218,6 +264,7 @@ async def download_from_page(link: str = "") -> dict:
             folder.mkdir(parents=True, exist_ok=True)
             dest = files.free_name(folder, safe_name(download.suggested_filename))
             await download.save_as(str(dest))
+            mark_from_internet(dest, download.url)
             files._recent["last"] = dest  # "open it" next
             return {"downloaded": dest.name, "folder": folder.name}
 

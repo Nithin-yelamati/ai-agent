@@ -106,6 +106,19 @@ def _window() -> str:
         return ""
 
 
+# Command windows: there Shift+Enter is Enter, so a typed line break would run a command unasked.
+TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
+             "openconsole.exe", "bash.exe", "wsl.exe", "mintty.exe", "putty.exe", "alacritty.exe",
+             "wezterm-gui.exe", "git-bash.exe", "ubuntu.exe", "kitty.exe"}
+
+
+def _in_terminal() -> bool:
+    try:
+        return _shell.foreground_exe().lower() in TERMINALS
+    except (AttributeError, OSError):  # not Windows, or no window in front
+        return False
+
+
 def _done(out: dict) -> dict:
     if title := _window():
         out["window"] = title
@@ -120,6 +133,9 @@ async def type_text(text: str) -> dict:
     if len(text) > MAX_CHARS:
         return {"error": f"That's too long to type at once (max {MAX_CHARS} characters)."}
     await asyncio.sleep(0.3)  # let the target window settle after a switch_to_app
+    if ("\n" in text or "\r" in text) and _in_terminal():
+        return {"error": "The window in front is a command line, where a new line runs a command. I typed "
+                         "nothing. I can type one line without pressing Enter, if the owner wants that."}
     await asyncio.to_thread(_send, key_events(text))
     return _done({"typed_characters": len(text)})
 
@@ -131,6 +147,11 @@ async def press_shortcut(shortcut: str) -> dict:
     if name not in SHORTCUTS:
         return {"error": f"I can't press {shortcut!r}.", "can_press": list(SHORTCUTS)}
     await asyncio.sleep(0.2)  # let the target window settle after a switch_to_app
+    if name == "paste" and _in_terminal():  # each pasted line would run as a command
+        copied = await powershell(GET_CLIPBOARD)
+        if copied.returncode != 0 or "\n" in (copied.stdout or "").strip("\r\n"):
+            return {"error": "The window in front is a command line and what's copied has several lines; pasting "
+                             "would run each one. I didn't paste. The owner can paste it themselves."}
     await asyncio.to_thread(_send, chord(SHORTCUTS[name]))
     return _done({"pressed": name})
 

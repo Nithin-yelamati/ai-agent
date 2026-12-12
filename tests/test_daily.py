@@ -859,6 +859,132 @@ def test_fallback_brain(offline_tools):
     assert run(collect(down.respond(CTX, [], "write me a poem"))) == [UNAVAILABLE["en-IN"]]
 
 
+class CountingBrain(EchoBrain):
+    def __init__(self, reply):
+        super().__init__(reply)
+        self.asked = []
+
+    async def respond(self, ctx, history, user_text):
+        self.asked.append(user_text)
+        yield self.reply
+
+
+def test_plain_commands_skip_the_ai(offline_tools, monkeypatch):
+    """'volume up' / 'go back' run at once (no 2-20 s AI call); anything else still goes to the AI."""
+    from app.tools import browser
+
+    pressed = []
+
+    async def browser_control(action, browser=None, number=None):
+        pressed.append(action)
+        return {"done": action}
+
+    monkeypatch.setattr(browser, "browser_control", browser_control)
+
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    for said, reply in [("Jarvis, volume up.", "Turned it up."), ("Go back, Jarvis.", "Gone back."),
+                        ("refresh the page", "Reloaded."), ("open a new tab", "New tab open."),
+                        ("next song", "Next one."), ("go forward", "Gone forward.")]:
+        assert run(collect(brain.respond(CTX, [], said))) == [reply], said
+    assert ai.asked == []
+    assert pressed == ["go_back", "reload", "new_tab", "next_track", "go_forward"]
+    for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop", "close this tab",
+                  "యూట్యూబ్ ఓపెన్ చేయి", "save", "like this video", "go back and open Gmail"):
+        assert run(collect(brain.respond(CTX, [], to_ai))) == ["From the AI."], to_ai
+    assert len(ai.asked) == 9
+
+
+@pytest.mark.parametrize("said,english", [
+    ("వాల్యూమ్ పెంచు", "volume up"), ("జార్విస్, సౌండ్ తగ్గించండి.", "volume down"), ("మ్యూట్ చేయి", "mute"),
+    ("నెక్స్ట్ సాంగ్ పెట్టు", "next song"), ("వెనక్కి వెళ్ళు", "go back"), ("స్క్రోల్ డౌన్ చేయండి", "scroll down"),
+    ("आवाज़ बढ़ाओ", "volume up"), ("वॉल्यूम कम करो", "volume down"), ("अगला गाना चलाओ", "next song"),
+    ("पीछे जाओ", "go back"), ("Jarvis, म्यूट कर दो।", "mute"),
+    ("వాల్యూమ్ పెంచి యూట్యూబ్ ఓపెన్ చేయి", None), ("కొత్త టాప్ అది కూడా సూర్య ప్రొఫైల్తో ఓపెన్ చేయండి", None),
+    ("आवाज़ बढ़ाओ और गाना बदलो", None), ("ఆపు", None),
+])
+def test_spoken_fast_commands_in_telugu_and_hindi(said, english):
+    assert offline.spoken_fast(said) == english
+
+
+def test_telugu_volume_up_skips_the_ai_and_answers_in_telugu(offline_tools):
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
+    assert run(collect(brain.respond(te, [], "వాల్యూమ్ పెంచు"))) == ["సరే, అయిపోయింది."]
+    assert offline_tools[-1][0] == "change_volume" and ai.asked == []
+    assert run(collect(brain.respond(te, [], "యూట్యూబ్ ఓపెన్ చేయి"))) == ["From the AI."]
+
+
+def test_offline_commands_on_a_locked_laptop_are_only_the_harmless_ones(offline_tools, monkeypatch):
+    from app.tools import _shell
+
+    monkeypatch.setattr(_shell, "session_locked", lambda: True)
+
+    async def offline_now():
+        return False
+
+    laptop = CallContext(call_id="c", direction="local", language="en-IN", from_number="local", to_number="local")
+    brain = offline.OfflineFallbackBrain(EchoBrain("From the AI."), is_online=offline_now)
+    assert run(collect(brain.respond(laptop, [], "add a note: bank pin is 1234"))) == [offline.LOCKED_HELP]
+    assert run(collect(brain.respond(laptop, [], "open chrome"))) == [offline.LOCKED_HELP]
+    assert run(collect(brain.respond(laptop, [], "volume 40"))) == ["Volume set to 40."]
+    assert [name for name, *_ in offline_tools] == ["set_volume"]
+    phone = CallContext(call_id="p", direction="inbound", language="en-IN", from_number="+91", to_number="x")
+    assert run(collect(brain.respond(phone, [], "open chrome"))) == ["Opening chrome."]  # not the laptop's mic
+
+
+def test_battery_is_a_fast_command_in_three_languages(monkeypatch):
+    async def battery():
+        return {"battery": True, "percent": 36, "plugged_in": False, "charging": False}
+
+    monkeypatch.setattr(offline.system, "battery_status", battery)
+
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    for said in ("how much battery do I have", "Jarvis, battery?", "what's the battery level", "is it charging"):
+        assert run(collect(brain.respond(CTX, [], said))) == ["Battery is at 36%."], said
+    te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
+    hi = CallContext(call_id="c", direction="local", language="hi-IN", from_number="local", to_number="local")
+    assert run(collect(brain.respond(te, [], "బ్యాటరీ ఎంత ఉంది"))) == ["బ్యాటరీ 36% ఉంది."]
+    assert run(collect(brain.respond(hi, [], "बैटरी कितनी है"))) == ["बैटरी 36% है।"]
+    assert ai.asked == []
+
+
+def test_stop_listening_for_a_while(monkeypatch):
+    async def online():
+        return True
+
+    ai = CountingBrain("From the AI.")
+    brain = offline.OfflineFallbackBrain(ai, is_online=online)
+    offline.take_pause_request()
+    for said, minutes in (("stop listening", offline.PAUSE_DEFAULT), ("Jarvis, stop listening for 20 minutes", 20),
+                          ("don't listen for ten minutes", 10), ("stop listening for an hour", 60),
+                          ("stop listening for 2 hours", 120), ("stop listening for 500 minutes", 120)):
+        reply = run(collect(brain.respond(CTX, [], said)))
+        assert reply == [f"Okay, I won't listen for {minutes} minutes. Unmute me from the tray icon to start sooner."]
+        assert offline.take_pause_request() == minutes, said
+        assert offline.take_pause_request() == 0  # taken once
+    te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
+    hi = CallContext(call_id="c", direction="local", language="hi-IN", from_number="local", to_number="local")
+    assert run(collect(brain.respond(te, [], "వినడం ఆపు"))) == ["సరే, 10 నిమిషాలు వినను."]
+    assert offline.take_pause_request() == 10
+    assert run(collect(brain.respond(hi, [], "सुनना बंद करो"))) == ["ठीक है, 10 मिनट तक नहीं सुनूँगा।"]
+    assert offline.take_pause_request() == 10
+    assert run(collect(brain.respond(CTX, [], "what are you listening to"))) == ["From the AI."]
+    assert offline.take_pause_request() == 0
+    assert len(ai.asked) == 1
+
+
 # ---- widget ----------------------------------------------------------------------------------
 
 

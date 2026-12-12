@@ -64,3 +64,12 @@ def no_real_ui_automation(monkeypatch):
     monkeypatch.setattr(uia, "window_elements", no_window)
     monkeypatch.setattr(uia, "act", gone)
     monkeypatch.setattr(uia, "click", no_click)
+
+
+@pytest.fixture(autouse=True)
+def laptop_unlocked(monkeypatch):
+    """Tests see an unlocked laptop, even when the real one is locked while they run (a test can patch
+    _shell.session_locked itself)."""
+    from app.tools import _shell
+
+    monkeypatch.setattr(_shell, "session_locked", lambda: False)

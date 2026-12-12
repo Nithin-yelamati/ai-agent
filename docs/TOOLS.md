@@ -169,6 +169,24 @@ small or unusual font may not be read; then say a nearby label, or scroll and tr
   answer; `save_document` saves it (or any text) as a PDF or .txt in Documents, named from its first line.
   PDFs are printed by Chrome in the background, so Telugu and Hindi come out right.
 
+## Laptop health, space and "what did you do?"
+
+> "How much battery?" "How much space is left?" "Why is the laptop slow?" "What's taking space in
+> Downloads?" "Empty the Recycle Bin." "Undo that." "What did you do today?" "Send it to my phone."
+
+| Say | Tool | Notes |
+|---|---|---|
+| "how much battery?" | `battery_status` | Answered at once, without the AI (also "బ్యాటరీ ఎంత ఉంది", "बैटरी कितनी है"). |
+| "how much space is left?" | `disk_space` | Every fixed drive; warns when one is under 10% free. |
+| "why is it slow?" | `system_usage` | Processor and memory use, and the apps using the most memory. |
+| "what's taking space in Downloads?" | `largest_files` | Biggest files and the folder's total. Read-only: it never deletes. Say "delete the second one" after, and that asks first. |
+| "how full is the Recycle Bin?" / "empty it" | `recycle_bin`, `empty_recycle_bin` | Emptying always asks first: it can't be undone. |
+| "undo that" | `undo_file_change` | Puts back the last move or rename, for 10 minutes. |
+| "what did you do today?" | `recent_activity` | Reads the activity log (`<data dir>/activity.jsonl`, newest 2000 tool calls, secrets hidden). |
+| "send it to my phone" | `send_file_to_my_phone` | The last file, screenshot or download, by Telegram (photos up to 10 MB, files up to 50 MB). |
+| "which jobs did I apply to?" | `list_applied_jobs` | Every Apply / Submit pressed on a job page; applying again to the same job warns first. |
+| "stop listening for 20 minutes" | (offline brain) | Mutes the wake word, up to 2 hours (also "వినడం ఆపు", "सुनना बंद करो"). Unmute in the tray ends it sooner. |
+
 ## Social media and WhatsApp by name
 
 Say these with the video or post in front:
@@ -215,10 +233,13 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   outage, quota), basic commands still work without the AI. These are open/switch apps, open websites (also "YouTube in
   Brave"), volume and brightness (numbers or words, "brighter", "full volume"), mute, pause / next / previous
   song, copy / paste / undo / save, lock, screenshot, Bluetooth, Wi-Fi on, the time and date, "remind me
-  in/at ...", notes and to-dos. A command has to be the whole sentence, so "what's the time in London"
+  in/at ...", notes and to-dos, battery, and "stop listening". The plainest of these (volume, media keys,
+  battery, the time...) also run at once when online, without waiting for the AI, in English, Telugu or Hindi. A command has to be the whole sentence, so "what's the time in London"
   waits for the AI instead of getting the local time.
   Risky commands never run offline. Speech-to-text is a cloud service (Deepgram), so with no internet at
   all use `--mode text`. Offline speech recognition (e.g. Vosk) is a possible next step.
+- **Locked laptop**: while Windows is locked, a voice command can only do harmless things (volume, media,
+  the time, weather, reminders, battery). Anything that opens, types, sends or reads your files waits until you unlock.
 
 ## "Call me when it's done" (`app/tools/when_done.py`)
 

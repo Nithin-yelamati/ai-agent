@@ -37,6 +37,9 @@ class GeminiLLM:
     max_signatures = 1024
     server_error_retries = 2  # "high demand" 503s usually pass within a few seconds
     retry_delay = 1.0  # then 2s: waits grow, so a short spike doesn't fail the request
+    # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then,
+    # the same request is sent again alongside it and whichever answers first is used.
+    hedge_after = 8.0
 
     def __init__(
         self,
@@ -79,9 +82,7 @@ class GeminiLLM:
         contents = self._contents(messages)
         for attempt in range(self.server_error_retries + 1):
             try:
-                response = await self.client.aio.models.generate_content(
-                    model=self.model, contents=contents, config=config
-                )
+                response = await self._hedged(contents, config)
                 break
             except genai_errors.ServerError:  # 5xx: Google had a hiccup. Not 429: retrying burns quota.
                 if attempt == self.server_error_retries:
@@ -89,6 +90,34 @@ class GeminiLLM:
                 log.warning("Gemini server error, retry %d of %d", attempt + 1, self.server_error_retries)
                 await asyncio.sleep(self.retry_delay * (attempt + 1))
         return self._parse(response)
+
+    async def _hedged(self, contents: list[types.Content], config: types.GenerateContentConfig):
+        """One request; if it is still waiting after hedge_after seconds, a second identical request
+        races it. The first good answer wins; an error is raised only when both fail."""
+
+        def send() -> asyncio.Task:
+            return asyncio.ensure_future(self.client.aio.models.generate_content(
+                model=self.model, contents=contents, config=config))
+
+        tasks = [send()]
+        try:
+            done, _ = await asyncio.wait(tasks, timeout=self.hedge_after)
+            if done:
+                return tasks[0].result()
+            log.warning("Gemini hasn't answered in %.0fs; asking again alongside", self.hedge_after)
+            tasks.append(send())
+            pending, error = set(tasks), None
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    if task.exception() is None:
+                        return task.result()
+                    error = task.exception()
+            raise error
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
 
     # ---- framework -> Gemini -------------------------------------------------
 

@@ -73,6 +73,17 @@ def test_find_clickable():
                                              ("Applied jobs", False)])
 def test_which_buttons_send(text, sends):
     assert bool(forms.SENDS.search(text)) is sends
+    assert forms.is_final(text) is sends
+
+
+@pytest.mark.parametrize(("text", "final"), [
+    ("Proceed to pay", True), ("Yes, delete", True), ("Delete account", True), ("Checkout", True),
+    ("Book now", True), ("Remove", True), ("Confirm and transfer", True), ("Place your order", True),
+    ("Senior Payments Engineer at Razorpay, Bengaluru, 0-2 years", False),
+    ("Python developer - remove bugs, ship features, review code daily", False),
+    ("Comments", False), ("Next", False), ("Save and continue", False)])
+def test_click_on_page_catches_final_buttons_anywhere_in_short_texts(text, final):
+    assert forms.is_final(text) is final
 
 
 def test_laptop_agent_knows_jobs():
@@ -162,3 +173,28 @@ def test_real_chrome_applies_for_a_job(tmp_path, monkeypatch):
         run(scenario())
     finally:
         forms.BROWSER = saved
+
+
+def test_applied_jobs_are_remembered_once_per_job(monkeypatch):
+    from datetime import datetime
+
+    url = "https://www.naukri.com/job-listings-python-developer-acme-hyderabad-0-to-1-years-101?src=srp&x=1"
+    jobs.note_application("Python Developer - Acme", url, "Apply", now=datetime(2026, 12, 12, 10, 0))
+    jobs.note_application("ignored: first title wins", url.split("?")[0], "Submit application",
+                          now=datetime(2026, 12, 12, 10, 5))
+    jobs.note_application("Not a job press", "https://www.naukri.com/x", "Next")  # not Apply / Submit
+    data = jobs.APPLIED.load()["jobs"]
+    assert len(data) == 1 and data[0]["job"] == "Python Developer - Acme" and data[0]["pressed"] == "Submit application"
+    assert jobs.applied_before("https://naukri.com/job-listings-python-developer-acme-hyderabad-0-to-1-years-101/")
+    assert jobs.applied_before("https://www.naukri.com/job-listings-other-202") is None
+    monkeypatch.setattr(jobs, "datetime", type("D", (datetime,), {"now": staticmethod(lambda: datetime(2026, 12, 20))}))
+    out = asyncio.run(jobs.list_applied_jobs(30))
+    assert out["total"] == 1 and out["jobs"][0] == {"job": "Python Developer - Acme", "site": "naukri.com",
+                                                     "when": "2026-12-12 10:05", "pressed": "Submit application"}
+    assert asyncio.run(jobs.list_applied_jobs(3))["jobs"] == []
+
+
+def test_job_pages():
+    assert jobs.is_job_page("https://www.linkedin.com/jobs/view/123/")
+    assert jobs.is_job_page("https://careers.acme.com/jobs/42")
+    assert not jobs.is_job_page("https://www.youtube.com/watch?v=x")

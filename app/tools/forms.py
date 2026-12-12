@@ -35,6 +35,16 @@ RESUME_TYPES = {".pdf", ".doc", ".docx", ".rtf", ".txt"}
 SENDS = re.compile(r"^(easy apply|apply|submit|send|post|pay|place order|buy|register|sign ?up|create account|"
                    r"join now|agree (&|and) join|confirm|finish|done)\b", re.I)
 PAGE_SETTLE_MS = 5000
+BUTTON_WORDS = 5  # texts this short are buttons, where "Proceed to pay" / "Yes, delete" must be caught too
+
+
+def is_final(text: str) -> bool:
+    """Pressing this sends, pays, deletes or submits (press_on_page only, after the owner's yes). Short
+    button texts are checked for any final word; long ones (job cards) only for how they start."""
+    from app.tools.web import FINAL_WORDS
+
+    text = (text or "").strip()
+    return bool(SENDS.search(text)) or (len(text.split()) <= BUTTON_WORDS and bool(FINAL_WORDS.search(text)))
 
 _SECRET_AUTOCOMPLETE = {"current-password", "new-password", "one-time-code", "cc-number", "cc-csc",
                         "cc-exp", "cc-exp-month", "cc-exp-year"}
@@ -561,12 +571,20 @@ async def _click(ref: str, number: int, may_send: bool) -> dict:
         if isinstance(found, list):
             return {"error": f"Several match {ref!r}. Which one? Pass number (1 = first).",
                     "matches": [i["text"][:70] for i in found[:8]]}
-        if SENDS.search(found["text"].strip()) and not may_send:
+        if is_final(found["text"]) and not may_send:
             return {"error": f"{found['text'][:40]!r} sends it: use press_on_page, which asks the owner first."}
+        from app.tools import jobs
+
+        page = await BROWSER.page()
+        before = {"title": await page.title(), "url": page.url}
         try:
             out = await BROWSER.click(found)
         except Exception as exc:
             return {"error": f"Couldn't click {found['text'][:40]!r}: {str(exc).splitlines()[0][:120]}"}
+        if may_send and jobs.is_job_page(before["url"]):
+            jobs.note_application(before["title"], before["url"], found["text"])  # "which jobs did I apply to?"
+        elif (seen := jobs.applied_before(out.get("url", ""))) is not None:
+            out["already_applied"] = f"The owner applied to this job on {seen['when'].replace('T', ' ')}."
         out["page"] = page_for_llm(await BROWSER.read_page())
         return out
 

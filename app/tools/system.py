@@ -216,9 +216,138 @@ async def radio_status() -> dict:
     return {"wifi": wifi.lower(), "bluetooth": bluetooth.lower()}
 
 
+def _power_status() -> tuple[int, int, int, int]:
+    """(AC line 0/1/255, battery flag, percent 0-100/255, seconds left or -1) from Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SystemPowerStatus(ctypes.Structure):
+        _fields_ = [("ac", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("percent", ctypes.c_ubyte),
+                    ("saver", ctypes.c_ubyte), ("seconds", wintypes.DWORD), ("full_seconds", wintypes.DWORD)]
+
+    st = SystemPowerStatus()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+        raise OSError("GetSystemPowerStatus failed")
+    seconds = -1 if st.seconds == 0xFFFFFFFF else int(st.seconds)
+    return st.ac, st.flag, st.percent, seconds
+
+
+def describe_power(ac: int, flag: int, percent: int, seconds: int) -> dict:
+    if flag == 128 or percent == 255:  # no system battery: a desktop PC
+        return {"battery": False, "note": "This computer has no battery; it runs on mains power."}
+    out = {"battery": True, "percent": int(percent), "plugged_in": ac == 1, "charging": bool(flag & 8)}
+    if ac != 1 and seconds > 0:
+        h, m = divmod(seconds // 60, 60)
+        out["time_left"] = f"{h} h {m} min" if h else f"{m} min"
+    if ac != 1 and percent <= 20:
+        out["note"] = "The battery is low: plug in the charger soon."
+    return out
+
+
+async def battery_status() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    try:
+        return describe_power(*await asyncio.to_thread(_power_status))
+    except OSError:
+        return {"error": "Windows didn't say how the battery is."}
+
+
+def _fixed_drives() -> list[str]:
+    """C:\\, D:\\... (internal disks only: no USB sticks, DVDs or network drives)."""
+    import ctypes
+    import string
+
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    roots = [f"{letter}:\\" for i, letter in enumerate(string.ascii_uppercase) if mask >> i & 1]
+    return [r for r in roots if ctypes.windll.kernel32.GetDriveTypeW(r) == 3]  # DRIVE_FIXED
+
+
+def _gb(n: int) -> float:
+    return round(n / 1024 ** 3, 1)
+
+
+def describe_disk(root: str, total: int, free: int) -> dict:
+    out = {"drive": root.rstrip("\\"), "free_gb": _gb(free), "total_gb": _gb(total),
+           "free_percent": round(100 * free / total) if total else 0}
+    if total and free / total < 0.1:
+        out["note"] = "Less than 10% free: Windows slows down and updates can fail. Clearing Downloads helps."
+    return out
+
+
+async def disk_space() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    import shutil
+
+    def read() -> list[dict]:
+        drives = []
+        for root in _fixed_drives():
+            try:
+                usage = shutil.disk_usage(root)
+            except OSError:
+                continue
+            drives.append(describe_disk(root, usage.total, usage.free))
+        return drives
+
+    drives = await asyncio.to_thread(read)
+    return {"drives": drives} if drives else {"error": "Windows didn't list any drives."}
+
+
+USAGE = r"""
+$cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+$os = Get-CimInstance Win32_OperatingSystem
+$top = Get-Process | Group-Object ProcessName | ForEach-Object {
+  [pscustomobject]@{ name = $_.Name; mb = [math]::Round(($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) }
+} | Sort-Object mb -Descending | Select-Object -First 6
+ConvertTo-Json -Compress -Depth 3 @{ cpu = $cpu; free_kb = $os.FreePhysicalMemory;
+  total_kb = $os.TotalVisibleMemorySize; top = @($top) }
+"""
+# Process names -> what people call them
+_FRIENDLY = {"msedge": "Edge", "chrome": "Chrome", "brave": "Brave", "firefox": "Firefox", "code": "VS Code",
+             "msedgewebview2": "apps' web views", "explorer": "File Explorer", "pythonw": "Jarvis (Python)",
+             "python": "Python", "whatsapp": "WhatsApp", "teams": "Teams", "ms-teams": "Teams",
+             "memory compression": "Windows memory compression", "msmpeng": "Windows Defender"}
+
+
+def describe_usage(data: dict) -> dict:
+    total, free = float(data.get("total_kb") or 0), float(data.get("free_kb") or 0)
+    used = round(100 * (1 - free / total)) if total else None
+    top = [{"app": _FRIENDLY.get(str(p.get("name", "")).lower(), p.get("name")), "memory_mb": int(p.get("mb") or 0)}
+           for p in data.get("top") or []]
+    out = {"cpu_percent": int(data.get("cpu") or 0), "memory_used_percent": used, "biggest_apps": top}
+    hints = []
+    if out["cpu_percent"] >= 85:
+        hints.append("the processor is almost fully busy")
+    if used is not None and used >= 85:
+        hints.append("memory is nearly full; closing a big app or browser tabs helps")
+    if hints:
+        out["note"] = "; ".join(hints).capitalize() + "."
+    return out
+
+
+async def system_usage() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    import json
+
+    out = await powershell(USAGE, timeout=20)
+    try:
+        return describe_usage(json.loads(out.stdout))
+    except (ValueError, TypeError):
+        return {"error": "Windows didn't say how busy the laptop is."}
+
+
 def get_tools() -> list[Tool]:
     percent = {"type": "integer", "description": "0 to 100"}
     return [
+        Tool("system_usage", "How busy the laptop is: processor and memory use, and the apps using the most memory "
+             "('why is my laptop slow?', 'what's using my RAM?'). Read-only: it never closes anything.",
+             params(), system_usage, timeout=30),
+        Tool("disk_space", "Free space on each of the laptop's drives ('how much space is left?', 'is my C drive "
+             "full?').", params(), disk_space),
+        Tool("battery_status", "How much battery is left, whether it's charging, and about how long it lasts "
+             "('how much charge do I have?').", params(), battery_status),
         Tool("set_volume", "Set the speaker volume to a level from 0 to 100, e.g. 'volume 30'.",
              params(["level"], level=percent), set_volume),
         Tool("change_volume",

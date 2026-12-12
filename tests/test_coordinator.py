@@ -629,6 +629,26 @@ def test_instant_reply_in_telugu_and_hindi():
     assert not single_request("YouTube kholo aur gaana chalao")
 
 
+def test_more_instant_replies():
+    from app.agents.instant import instant_reply
+
+    def c(tool, **args):
+        return ToolCall(id="x", name=tool, args=args)
+
+    assert instant_reply([(c("open_file", path="it"), {"opened": "plan.pdf"})]) == "Opening plan.pdf."
+    assert instant_reply([(c("take_screenshot"), {"saved": "a.png", "copied": True})]) == "Screenshot saved and copied."
+    assert instant_reply([(c("battery_status"), {"battery": True, "percent": 64, "charging": True})]) == \
+        "Battery is at 64%, charging."
+    on_battery = {"battery": True, "percent": 80, "charging": False, "time_left": "2 h 30 min"}
+    assert instant_reply([(c("battery_status"), on_battery)]) == "Battery is at 80%, about 2 h 30 min left."
+    low = {"battery": True, "percent": 9, "charging": False, "note": "The battery is low: plug in the charger soon."}
+    assert instant_reply([(c("battery_status"), low)]) is None  # a warning: the LLM says it properly
+    assert instant_reply([(c("battery_status"), {"battery": True, "percent": 64})], "te-IN") == "బ్యాటరీ 64% ఉంది."
+    assert instant_reply([(c("open_file", path="it"), {"opened": "plan.pdf"})], "hi-IN") == "plan.pdf खोल दिया।"
+    assert instant_reply([(c("send_file_to_my_phone"), {"sent_to_phone": "a.png"})]) == "Sent a.png to your phone."
+    assert instant_reply([(c("lock_screen"), {"locked": True})]) == "Locked."
+
+
 def test_telugu_command_replies_without_a_second_llm_call():
     llm = ScriptedLLM(call("open_website", site="YouTube"))
     b = brain(llm, [OpenerAgent({"opened": "https://www.youtube.com"})])

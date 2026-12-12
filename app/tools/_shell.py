@@ -53,6 +53,23 @@ WINRT_AWAIT = (
 )
 
 
+def session_locked() -> bool:
+    """True while Windows shows the lock screen (or the secure desktop). False if unknown / not Windows.
+    The input desktop can't be switched to while locked, so SwitchDesktop on it fails."""
+    if not is_windows():
+        return False
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    desktop = user32.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+    if not desktop:
+        return True  # the input desktop is Winlogon's: locked, or a UAC prompt
+    try:
+        return not user32.SwitchDesktop(desktop)
+    finally:
+        user32.CloseDesktop(desktop)
+
+
 def foreground_exe() -> str:
     """Executable name of the window in front, e.g. 'WhatsApp.exe' ('' if unknown)."""
     import ctypes

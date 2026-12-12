@@ -8,15 +8,24 @@ checkboxes, questions), click_on_page "Next", and press_on_page "Submit" (asked 
 Logging in: the window keeps its own saved profile, so the owner logs in (or signs up) once per
 site and stays logged in. Passwords and OTPs are always typed by the owner in that window.
 There is deliberately no "apply to everything" loop: job sites ban accounts that apply by bot.
+
+History: every Apply / Submit pressed on a job page is kept (<data dir>/applied_jobs.json), so "which
+jobs did I apply to?" has an answer, and opening a job applied to before says so before applying again.
 """
 
 from __future__ import annotations
 
 import re
-from urllib.parse import quote, urlencode
+from datetime import datetime, timedelta
+from urllib.parse import quote, urlencode, urlparse
 
 from app.agents.base import Tool, params
 from app.tools import forms
+from app.tools._shell import JsonStore
+
+APPLIED = JsonStore("applied_jobs.json", {"jobs": []})
+MAX_APPLIED = 500
+APPLY_BUTTON = re.compile(r"\b(easy apply|apply|submit( (your )?application)?|send application)\b", re.I)
 
 SITES = {
     "naukri": {"home": "https://www.naukri.com", "login": "https://www.naukri.com/nlogin/login",
@@ -115,8 +124,52 @@ async def open_job_site(site: str, page: str = "login") -> dict:
     return await forms._guard(go())
 
 
+def job_key(url: str) -> str:
+    """The same job whatever tracking query its link carries: host + path."""
+    p = urlparse(url or "")
+    return (p.netloc.lower().removeprefix("www.") + p.path.rstrip("/").lower()) if p.netloc else ""
+
+
+def is_job_page(url: str) -> bool:
+    p = urlparse(url or "")
+    host = p.netloc.lower()
+    return any(k in host for k in ("naukri", "linkedin", "indeed")) or "job" in (host + p.path.lower())
+
+
+def note_application(job: str, url: str, button: str, now: datetime | None = None) -> None:
+    """Called by press_on_page after it pressed Apply / Submit on a job page."""
+    key = job_key(url)
+    if not key or not APPLY_BUTTON.search(button or ""):
+        return
+    data = APPLIED.load()
+    jobs = [j for j in data.get("jobs", []) if j.get("key") != key]
+    old = next((j for j in data.get("jobs", []) if j.get("key") == key), {})
+    jobs.append({"key": key, "job": old.get("job") or (job or "").strip()[:120], "url": url.split("?")[0],
+                 "pressed": button.strip()[:40], "when": (now or datetime.now()).isoformat(timespec="minutes")})
+    data["jobs"] = jobs[-MAX_APPLIED:]
+    APPLIED.save(data)
+
+
+def applied_before(url: str) -> dict | None:
+    key = job_key(url)
+    return next((j for j in APPLIED.load().get("jobs", []) if key and j.get("key") == key), None)
+
+
+async def list_applied_jobs(days: int = 30) -> dict:
+    since = datetime.now() - timedelta(days=max(1, int(days or 30)))
+    jobs = [j for j in APPLIED.load().get("jobs", []) if j.get("when", "") >= since.isoformat(timespec="minutes")]
+    if not jobs:
+        return {"jobs": [], "note": f"No applications in the last {days} days (only ones I pressed Apply for)."}
+    return {"jobs": [{"job": j["job"], "site": urlparse(j["url"]).netloc.removeprefix("www."),
+                      "when": j["when"].replace("T", " "), "pressed": j["pressed"]} for j in reversed(jobs)][:20],
+            "total": len(jobs)}
+
+
 def get_tools() -> list[Tool]:
     return [
+        Tool("list_applied_jobs", "The jobs the assistant pressed Apply / Submit for, newest first ('which jobs did "
+             "I apply to this week?').", params([], days={"type": "integer", "description": "how far back; 30"}),
+             list_applied_jobs),
         Tool("search_jobs",
              "Search Naukri, LinkedIn or Indeed for jobs in the assistant's browser window and return the list "
              "of jobs on the page (titles to click_on_page). experience: 'fresher' or years like '2'.",

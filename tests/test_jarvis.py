@@ -241,3 +241,104 @@ def test_ready_only_after_the_wake_word_model_is_loaded(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(desktop.run(args, settings))
     assert events == ["wake model loaded", "ready", "listening with det"]
+
+
+def test_a_silent_microphone_restarts_jarvis_instead_of_leaving_it_deaf():
+    """After sleep or a headset dropping, PortAudio stops calling back: no frames, ever. Raise, so Jarvis
+    mode starts again with the microphone that's there now (it used to wait forever)."""
+    import asyncio
+
+    import pytest
+
+    from app.desktop import __main__ as desktop
+
+    class Mic:
+        def __init__(self, frames):
+            self.queue = asyncio.Queue()
+            for f in frames:
+                self.queue.put_nowait(f)
+
+    async def go():
+        assert await desktop.next_frame(Mic([b"x"]), limit=0.05) == b"x"
+        with pytest.raises(desktop.MicStopped):
+            await desktop.next_frame(Mic([]), limit=0.05)
+
+    asyncio.run(go())
+
+
+def test_the_voice_loop_closes_the_mic_when_it_stops(monkeypatch):
+    import argparse
+    import asyncio
+
+    import pytest
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import audio
+
+    closed = []
+
+    class FakeMic:
+        def __init__(self, loop, device=None):
+            self.queue = asyncio.Queue()
+
+        def start(self):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(audio, "MicInput", FakeMic)
+    monkeypatch.setattr(desktop, "MIC_SILENT_LIMIT", 0.05)
+    args = argparse.Namespace(input_device=None, mode="push-none")
+    with pytest.raises(desktop.MicStopped):
+        asyncio.run(desktop._voice_loop(object(), args, None, detector=object()))
+    assert closed == [True]
+
+
+def test_a_voice_pause_mutes_the_wake_word_then_ends(monkeypatch):
+    import asyncio
+    import time
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import offline
+    from app.desktop.assistant import State
+
+    class Assistant:
+        state = State.IDLE
+        heard = 0
+
+        async def on_wake(self):
+            pass
+
+        async def on_audio(self, frame):
+            self.heard += 1
+
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setitem(desktop._paused, "until", 0.0)
+    controls, assistant = Controls(), Assistant()
+    frame = lambda: asyncio.run(desktop._handle_frame(b"x", assistant, None, controls, None))  # noqa: E731
+
+    offline._pause["minutes"] = 20
+    frame()
+    assert controls.muted.is_set() and assistant.heard == 0
+    clock[0] += 19 * 60
+    frame()
+    assert assistant.heard == 0
+    clock[0] += 2 * 60
+    frame()
+    assert not controls.muted.is_set() and assistant.heard == 1  # listening again
+
+    offline._pause["minutes"] = 20
+    frame()
+    controls.toggle_mute()  # Unmute from the tray ends it sooner
+    frame()
+    assert desktop._paused["until"] == 0.0 and assistant.heard == 2
+
+    offline._pause["minutes"] = 5  # no tray (plain wake mode): still paused, then back
+    monkeypatch.setitem(desktop._paused, "until", 0.0)
+    asyncio.run(desktop._handle_frame(b"x", assistant, None, None, None))
+    assert assistant.heard == 2
+    clock[0] += 6 * 60
+    asyncio.run(desktop._handle_frame(b"x", assistant, None, None, None))
+    assert assistant.heard == 3

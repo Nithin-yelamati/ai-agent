@@ -44,6 +44,15 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_to_my_phone": lambda a, r: "Sent to your phone." if r.get("sent_to_phone") else None,
     "open_browser_profile": lambda a, r: f"Opening {r['opened'].title()} in the {r['profile']} profile."
     if r.get("opened") and r.get("profile") else None,
+    "open_file": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
+    "lock_screen": lambda a, r: "Locked." if r.get("locked") else None,
+    "take_screenshot": lambda a, r: "Screenshot saved" + (" and copied." if r.get("copied") else ".")
+    if r.get("saved") else None,
+    "battery_status": lambda a, r: (f"Battery is at {r['percent']}%" + (", charging." if r.get("charging") else
+                                    f", about {r['time_left']} left." if r.get("time_left") else "."))
+    if r.get("battery") and "percent" in r and not r.get("note") else None,
+    "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
+    if r.get("sent_to_phone") else None,
 }
 
 # Telugu / Hindi (Jai Surya): a short fixed sentence too, so a command said in Telugu doesn't wait
@@ -51,6 +60,7 @@ INSTANT_REPLIES: dict[str, Reply] = {
 OPENED = {"te-IN": "{} ఓపెన్ చేశాను.", "hi-IN": "{} खोल दिया।"}
 PLAYING = {"te-IN": "YouTube లో {} ప్లే చేస్తున్నాను.", "hi-IN": "YouTube पर {} चला रहा हूँ।"}
 DONE = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+BATTERY = {"te-IN": "బ్యాటరీ {}% ఉంది.", "hi-IN": "बैटरी {}% है।"}
 
 
 def _localized(call: Any, result: dict, language: str) -> str:
@@ -63,6 +73,10 @@ def _localized(call: Any, result: dict, language: str) -> str:
         return OPENED[language].format(f"{result['opened'].title()} ({result['profile']})")
     if call.name == "play_youtube" and a.get("query"):
         return PLAYING[language].format(a["query"])
+    if call.name == "open_file":
+        return OPENED[language].format(result["opened"])
+    if call.name == "battery_status":
+        return BATTERY[language].format(result["percent"])
     return DONE[language]
 
 # Words that mean the owner asked for more than one thing: then the LLM must plan the rest.

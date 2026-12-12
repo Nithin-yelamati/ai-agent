@@ -123,6 +123,44 @@ async def send_to_my_phone(text: str) -> dict:
     return await send_text(text)
 
 
+MAX_FILE_BYTES = 50 * 1024 * 1024  # what a Telegram bot may upload
+PHOTO_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+
+async def send_file_to_my_phone(path: str = "it") -> dict:
+    """Send a file from the laptop to the owner's own Telegram chat ("send it to my phone" after a
+    screenshot, a download or a find_file)."""
+    from pathlib import Path
+
+    from app.tools import files
+
+    tok, chat = token(), chat_id()
+    if not tok or not chat:
+        return NOT_SET_UP
+    target = files._target(path or "it")
+    if not isinstance(target, Path) or not target.is_file():
+        return {"error": f"There's no file like {path!r}. Use find_file first, or say which one."}
+    size = target.stat().st_size
+    if size > MAX_FILE_BYTES:
+        return {"error": f"{target.name} is {size // (1024 * 1024)} MB; Telegram bots can send up to 50 MB."}
+    photo = target.suffix.lower() in PHOTO_TYPES and size <= MAX_PHOTO_BYTES
+    method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, write=100.0)) as client:
+            with target.open("rb") as fh:
+                resp = await client.post(API.format(token=tok, method=method),
+                                         data={"chat_id": chat, "caption": target.name[:200]},
+                                         files={field: (target.name, fh)})
+        resp.raise_for_status()
+    except Exception as exc:  # no internet, token revoked, bot blocked...
+        log.warning("telegram file send failed: %s", hide_token(exc))
+        return {"error": f"Telegram didn't take it: {hide_token(exc)}"}
+    return {"sent_to_phone": target.name}
+
+
 async def setup() -> dict:
     tok = token()
     if not tok:
@@ -153,6 +191,11 @@ def get_tools() -> list[Tool]:
              "Send a message to the owner's own phone (Telegram): a note, a link, a list, something to "
              "remember on the go. Only to the owner, never to anyone else.",
              params(["text"], text={"type": "string"}), send_to_my_phone),
+        Tool("send_file_to_my_phone",
+             "Send a file from the laptop to the owner's own phone (Telegram): a screenshot just taken, a download, "
+             "a PDF found with find_file. path: a full path, or 'it' for the file just made, opened or found. Only "
+             "to the owner, never to anyone else. Up to 50 MB.",
+             params([], path={"type": "string"}), send_file_to_my_phone, timeout=120),
     ]
 
 

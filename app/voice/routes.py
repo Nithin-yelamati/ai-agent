@@ -7,6 +7,7 @@ Twilio console -> your phone number -> Voice:
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 
@@ -41,7 +42,8 @@ async def twilio_params(request: Request, c: VoiceContainer = Depends(get_contai
 
 
 def require_api_key(x_api_key: str = Header(default=""), c: VoiceContainer = Depends(get_container)) -> None:
-    if not c.settings.api_key or x_api_key != c.settings.api_key:
+    # compare_digest: the time taken never hints how much of a guessed key was right
+    if not c.settings.api_key or not hmac.compare_digest(x_api_key.encode(), c.settings.api_key.encode()):
         raise HTTPException(status_code=401, detail="invalid API key")
 
 

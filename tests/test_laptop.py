@@ -39,6 +39,7 @@ def windows(monkeypatch):
     for module in (apps, system, keyboard):
         monkeypatch.setattr(module, "is_windows", lambda: True)
     monkeypatch.setattr(_shell, "foreground_title", lambda: "")  # not the real window running the tests
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "Code.exe")
 
 
 # ---- apps ---------------------------------------------------------------------
@@ -66,6 +67,17 @@ def test_find_app_unknown_name_uses_start_menu_then_path(monkeypatch):
     monkeypatch.setattr(apps.shutil, "which", lambda n: r"C:\Tools\zoom.exe" if n == "zoom.exe" else None)
     assert apps.find_app("Zoom") == r"C:\Tools\zoom.exe"
     assert apps.find_app("Nothing Here") is None
+
+
+@pytest.mark.parametrize("name", [r"C:\Users\me\Downloads\setup.exe", "../evil.exe", r"\\server\share\x.exe",
+                                  "ms-msdt:", "search-ms:query=x", "file:///C:/x.exe", ".\\tool.exe"])
+def test_open_app_never_runs_paths_or_links(monkeypatch, name):
+    """open_app is for app names; a path would run a downloaded program, a link a Windows handler."""
+    monkeypatch.setattr(apps, "_app_paths", lambda exe: exe)
+    monkeypatch.setattr(apps, "_start_menu", lambda n: n)
+    monkeypatch.setattr(apps.shutil, "which", lambda n: n)
+    assert apps.find_app(name) is None
+    assert apps.find_app("Settings") == "ms-settings:"  # known apps keep their own links
 
 
 def test_open_app(monkeypatch, windows):
@@ -293,7 +305,10 @@ def test_open_file_refuses_programs(profile, monkeypatch):
     assert run(files.open_file(doc)) == {"opened": "plan.pdf"}
     assert "program or script" in run(files.open_file(profile("Downloads/setup.exe")))["error"]
     assert "no file" in run(files.open_file(doc + ".missing"))["error"]
-    for runs_something in ("Desktop/Game.lnk", "Downloads/tool.jar", "Desktop/site.url"):
+    for runs_something in ("Desktop/Game.lnk", "Downloads/tool.jar", "Desktop/site.url", "Downloads/help.CHM",
+                           "Downloads/invoice.iso", "Downloads/fix.py", "Downloads/disk.vhdx",
+                           "Downloads/a.appinstaller",
+                           "Downloads/report.pdf.scf", "Downloads/x.settingcontent-ms"):
         assert "program or script" in run(files.open_file(profile(runs_something)))["error"]
     assert len(opened) == 1
 
@@ -641,6 +656,43 @@ def test_type_text(monkeypatch, windows):
     assert "too long" in run(keyboard.type_text("x" * 5000))["error"]
 
 
+def test_type_text_never_runs_a_command_in_a_terminal(monkeypatch, windows):
+    """In cmd / PowerShell / Windows Terminal, Shift+Enter is Enter: a typed new line would run it."""
+    sent = []
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+    for exe in ("WindowsTerminal.exe", "cmd.exe", "powershell.exe"):
+        monkeypatch.setattr(_shell, "foreground_exe", lambda exe=exe: exe)
+        assert "command line" in run(keyboard.type_text("del /s *\nexit"))["error"]
+        assert run(keyboard.type_text("git status"))["typed_characters"] == 10  # one line, no Enter: fine
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "WhatsApp.exe")
+    assert run(keyboard.type_text("line one\nline two"))["typed_characters"] == 17
+    assert len(sent) == 4
+
+
+def test_paste_into_a_terminal_only_when_it_is_one_line(monkeypatch, windows):
+    import subprocess
+
+    sent, clip = [], {"text": "rm -rf build\nshutdown /s\n"}
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+
+    async def no_wait(s):
+        return None
+
+    monkeypatch.setattr(keyboard.asyncio, "sleep", no_wait)
+
+    async def ps(script, **kw):
+        return subprocess.CompletedProcess([], 0, stdout=clip["text"], stderr="")
+
+    monkeypatch.setattr(keyboard, "powershell", ps)
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "WindowsTerminal.exe")
+    assert "several lines" in run(keyboard.press_shortcut("paste"))["error"] and sent == []
+    clip["text"] = "git status\r\n"
+    assert run(keyboard.press_shortcut("paste"))["pressed"] == "paste"
+    clip["text"] = "a\nb"
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "WINWORD.EXE")
+    assert run(keyboard.press_shortcut("paste"))["pressed"] == "paste" and len(sent) == 2
+
+
 def test_press_shortcut(monkeypatch, windows):
     sent = []
     monkeypatch.setattr(keyboard, "_send", sent.append)
@@ -687,7 +739,8 @@ def test_laptop_tools_follow_the_contract():
     risky = {t.name for t in tools if t.confirm}
     assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
                      "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
-                     "press_on_page", "run_and_call_me"}  # running a command asks first
+                     "press_on_page", "run_and_call_me",  # running a command asks first
+                     "empty_recycle_bin"}  # files gone for good: asks first
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
@@ -805,3 +858,133 @@ def test_open_an_app_that_is_already_open_brings_it_to_front(monkeypatch, window
     run(apps.open_app("File Explorer"))  # always a new window, even though explorer.exe runs
     run(apps.open_app("Spotify"))  # not running: started as usual
     assert launched == ["VS Code.lnk", "File Explorer.lnk", "Spotify.lnk"] and switched == ["VS Code"]
+
+
+@pytest.mark.parametrize("raw,expect", [
+    ((1, 8, 64, -1), {"battery": True, "percent": 64, "plugged_in": True, "charging": True}),
+    ((0, 1, 80, 9000), {"battery": True, "percent": 80, "plugged_in": False, "charging": False,
+                        "time_left": "2 h 30 min"}),
+    ((0, 2, 12, 1500), {"battery": True, "percent": 12, "plugged_in": False, "charging": False,
+                        "time_left": "25 min", "note": "The battery is low: plug in the charger soon."}),
+    ((1, 128, 255, -1), {"battery": False, "note": "This computer has no battery; it runs on mains power."}),
+])
+def test_battery_status(raw, expect):
+    assert system.describe_power(*raw) == expect
+
+
+def test_battery_status_tool(monkeypatch, windows):
+    monkeypatch.setattr(system, "_power_status", lambda: (0, 1, 55, 3600))
+    assert run(system.battery_status())["time_left"] == "1 h 0 min"
+
+
+def test_disk_space(monkeypatch, windows):
+    from collections import namedtuple
+
+    gb = 1024 ** 3
+    usage = namedtuple("usage", "total used free")
+    sizes = {"C:\\": usage(500 * gb, 470 * gb, 30 * gb), "D:\\": usage(1000 * gb, 100 * gb, 900 * gb)}
+    monkeypatch.setattr(system, "_fixed_drives", lambda: ["C:\\", "D:\\", "E:\\"])
+    import shutil
+
+    def disk_usage(root):
+        if root not in sizes:
+            raise OSError("not ready")
+        return sizes[root]
+
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+    out = run(system.disk_space())["drives"]
+    assert out[0] == {"drive": "C:", "free_gb": 30.0, "total_gb": 500.0, "free_percent": 6,
+                      "note": "Less than 10% free: Windows slows down and updates can fail. Clearing Downloads helps."}
+    assert out[1] == {"drive": "D:", "free_gb": 900.0, "total_gb": 1000.0, "free_percent": 90}
+    assert len(out) == 2  # E: wasn't ready: skipped
+
+
+def test_system_usage(monkeypatch, windows):
+    import subprocess
+
+    raw = ('{"cpu": 92, "free_kb": 1000000, "total_kb": 8000000, "top": [{"name": "brave", "mb": 3596}, '
+           '{"name": "Memory Compression", "mb": 1672}, {"name": "obs64", "mb": 400}]}')
+
+    async def ps(script, **kw):
+        return subprocess.CompletedProcess([], 0, stdout=raw, stderr="")
+
+    monkeypatch.setattr(system, "powershell", ps)
+    out = run(system.system_usage())
+    assert out["cpu_percent"] == 92 and out["memory_used_percent"] == 88
+    assert out["biggest_apps"][:2] == [{"app": "Brave", "memory_mb": 3596},
+                                       {"app": "Windows memory compression", "memory_mb": 1672}]
+    assert out["biggest_apps"][2] == {"app": "obs64", "memory_mb": 400}
+    assert "processor is almost fully busy" in out["note"] and "memory is nearly full" in out["note"]
+
+    async def broken(script, **kw):
+        return subprocess.CompletedProcess([], 1, stdout="", stderr="no")
+
+    monkeypatch.setattr(system, "powershell", broken)
+    assert "error" in run(system.system_usage())
+
+
+def test_undo_the_last_move_or_rename(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(files, "_last_change", {})
+    docs, desk = tmp_path / "Documents", tmp_path / "Desktop"
+    docs.mkdir()
+    desk.mkdir()
+    (desk / "plan.pdf").write_text("x")
+    assert "no recent move" in run(files.undo_file_change())["error"]
+    assert run(files.rename_file(str(desk / "plan.pdf"), "budget")) == {"renamed": "plan.pdf", "to": "budget.pdf"}
+    assert run(files.undo_file_change()) == {"undone": "renamed", "name": "plan.pdf", "back_in": "Desktop"}
+    assert (desk / "plan.pdf").exists() and not (desk / "budget.pdf").exists()
+    assert "no recent move" in run(files.undo_file_change())["error"]  # only once
+
+    assert run(files.move_file(str(desk / "plan.pdf"), str(docs)))["moved"] == "plan.pdf"
+    (desk / "plan.pdf").write_text("a new one")  # something took its place: never overwrite
+    assert "already back" in run(files.undo_file_change())["error"]
+    (desk / "plan.pdf").unlink()
+    files._last_change["at"] = time.monotonic() - files.UNDO_SECONDS - 1  # too late
+    assert "no recent move" in run(files.undo_file_change())["error"]
+    assert (docs / "plan.pdf").exists()
+
+
+def test_largest_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    root = tmp_path / "Downloads"
+    (root / "sub").mkdir(parents=True)
+    (root / ".git").mkdir()
+    (root / "big.iso").write_bytes(b"x" * 3_000_000)
+    (root / "sub" / "video.mp4").write_bytes(b"x" * 2_000_000)
+    (root / "small.txt").write_bytes(b"x" * 10)
+    (root / ".git" / "pack").write_bytes(b"x" * 9_000_000)  # hidden folders are skipped
+    out = run(files.largest_files(str(root), count=2))
+    assert out["folder"] == "Downloads" and out["total"] == "5 MB"
+    assert out["files"] == [{"number": 1, "name": "big.iso", "size": "3 MB", "in": "Downloads"},
+                            {"number": 2, "name": "video.mp4", "size": "2 MB", "in": "sub"}]
+    assert files._recent["found"][0].name == "big.iso"  # "delete the first one" next
+    monkeypatch.setattr(files, "BIG_SCAN_FILES", 1)
+    assert "part of it" in run(files.largest_files(str(root)))["note"]
+    assert "no folder" in run(files.largest_files(str(tmp_path / "nope")))["error"]
+
+
+def test_recycle_bin(monkeypatch, windows):
+    import subprocess
+
+    from app.tools import _shell
+
+    scripts = []
+    state = {"size": "3 112197632"}
+
+    async def ps(script, **kw):
+        scripts.append(script)
+        if "Clear-RecycleBin" in script:
+            state["size"] = "0 0"
+            return subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+        return subprocess.CompletedProcess([], 0, stdout=state["size"], stderr="")
+
+    monkeypatch.setattr(_shell, "powershell", ps)
+    monkeypatch.setattr(_shell, "is_windows", lambda: True)
+    assert run(files.recycle_bin()) == {"items": 3, "size": "107 MB"}
+    assert run(files.empty_recycle_bin()) == {"emptied": True, "freed": "107 MB"}
+    assert run(files.empty_recycle_bin()) == {"emptied": False, "note": "The Recycle Bin is already empty."}
+    assert sum("Clear-RecycleBin" in s for s in scripts) == 1
+    tool = {t.name: t for t in files.get_tools()}["empty_recycle_bin"]
+    assert tool.confirm and "for good" in tool.confirm

@@ -189,6 +189,10 @@ class ToolLoopAgent:
         self.usage = usage or UsageTracker()
         self.tools = {t.name: t for t in tools}
         self._pending: dict[str, _Pending] = {}
+        from app.agents.outside_text import OUTSIDE_TEXT_RULE, wants_rule
+
+        if wants_rule(self.tools):  # it reads pages / emails / the screen: that text is never an order
+            self.instructions = self.instructions.rstrip() + "\n" + OUTSIDE_TEXT_RULE
 
     # public -----------------------------------------------------------------
 
@@ -267,9 +271,21 @@ class ToolLoopAgent:
         return list(zip(calls, results, strict=True))
 
     async def _execute(self, call: ToolCall) -> dict:
+        result = await self._execute_one(call)
+        if call.name in self.tools:  # what the assistant did, for "what did you do today?" (local file)
+            from app.agents import activity
+
+            activity.record(self.name, call.name, call.args or {}, result)
+        return result
+
+    async def _execute_one(self, call: ToolCall) -> dict:
         tool = self.tools.get(call.name)
         if tool is None:
             return {"error": f"unknown tool {call.name!r}; available: {sorted(self.tools)}"}
+        from app.agents.locked import refusal
+
+        if (refused := refusal(call.name)) is not None:  # a voice at the locked laptop: harmless tools only
+            return refused
         args, problem = _check_args(tool, call.args or {})
         if problem:
             return {"error": problem}
@@ -285,7 +301,9 @@ class ToolLoopAgent:
             return {"error": f"{call.name} failed: {exc}"}
         finally:
             log.info("tool agent=%s tool=%s took=%.2fs", self.name, call.name, time.monotonic() - started)
-        return out if isinstance(out, dict) else {"result": out}
+        from app.agents.outside_text import label
+
+        return label(call.name, out if isinstance(out, dict) else {"result": out})  # where outside text came from
 
     def _purge(self) -> None:
         now = time.monotonic()

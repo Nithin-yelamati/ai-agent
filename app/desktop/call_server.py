@@ -84,12 +84,16 @@ def use_public_url(url: str) -> None:
 
 def call_app():
     """Only the Twilio call routes: the brain/contacts API is never put on the internet."""
-    from fastapi import FastAPI
+    from fastapi import APIRouter, FastAPI
 
     from app.voice.routes import router
 
-    app = FastAPI(title="Jarvis calls")
-    app.include_router(router)
+    # No /docs or /openapi.json on the internet, and only Twilio's /voice/... routes: /calls, /messages and
+    # /owner/status stay off the tunnel even though they also need the API key.
+    app = FastAPI(title="Jarvis calls", docs_url=None, redoc_url=None, openapi_url=None)
+    calls = APIRouter()
+    calls.routes.extend(r for r in router.routes if getattr(r, "path", "").startswith("/voice/"))
+    app.include_router(calls)
     return app
 
 

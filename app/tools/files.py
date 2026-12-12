@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 MAX_RESULTS = 10
 _recent: dict = {"found": [], "last": None}  # the last find_file list, and the file opened last
+_last_change: dict = {}  # the last move / rename, for "undo that": {"kind", "from", "to", "at"}
+UNDO_SECONDS = 600
 _clipboard: dict = {"path": None, "cut": False}  # "cut this file" / "copy it", then "paste it in documents"
 LIST_LIMIT = 30
 BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -39,7 +41,12 @@ SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "AppData", 
 # Opening these would run a program: apps go through open_app instead.
 RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi",
             ".scr", ".pif", ".reg", ".hta", ".cpl",
-            ".lnk", ".url", ".appref-ms", ".jar", ".msc", ".psm1", ".application"}  # these start programs too
+            ".lnk", ".url", ".appref-ms", ".jar", ".msc", ".psm1", ".application",  # these start programs too
+            # ...and these run code when opened, or are how malware gets past Windows' download warning
+            ".psd1", ".ps1xml", ".vb", ".ws", ".wsh", ".wsc", ".sct", ".msp", ".mst", ".msix", ".msixbundle",
+            ".appx", ".appxbundle", ".appinstaller", ".xbap", ".gadget", ".inf", ".scf", ".chm", ".diagcab",
+            ".settingcontent-ms", ".search-ms", ".library-ms", ".xll", ".iqy", ".slk", ".py", ".pyw", ".pyz",
+            ".iso", ".img", ".vhd", ".vhdx"}
 
 
 def search_roots(folder: str = "") -> list[Path]:
@@ -226,6 +233,7 @@ async def move_file(path: str, to_folder: str) -> dict:
     except OSError as exc:  # disk full, drive gone...
         log.warning("couldn't move %s to %s", source, dest_dir, exc_info=True)
         return {"error": f"I couldn't move {source.name}: {exc.strerror or exc}"}
+    _remember_change("moved", source, dest)
     return {"moved": source.name, "to": str(dest_dir)}
 
 
@@ -243,6 +251,99 @@ def _existing(path: str) -> Path | dict:
 def _folder(name: str) -> Path | None:
     folder = known_folder(name) or Path(name).expanduser()
     return folder if folder.is_dir() else None
+
+
+BIG_SCAN_FILES = 50_000  # stop after this many files: a whole drive would take too long
+BIG_SCAN_SECONDS = 20.0
+
+
+def _biggest(folder: Path, count: int) -> tuple[list[tuple[int, Path]], int, bool]:
+    """The `count` biggest files under folder (largest first), the total size, and whether it stopped early."""
+    import heapq
+    import os
+    import time
+
+    started, seen, total, heap, partial = time.monotonic(), 0, 0, [], False
+    for root, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith((".", "$")) and d not in {"node_modules", "AppData"}]
+        for name in names:
+            try:
+                size = os.stat(os.path.join(root, name), follow_symlinks=False).st_size
+            except OSError:
+                continue
+            seen += 1
+            total += size
+            item = (size, os.path.join(root, name))
+            if len(heap) < count:
+                heapq.heappush(heap, item)
+            elif size > heap[0][0]:
+                heapq.heapreplace(heap, item)
+            if seen >= BIG_SCAN_FILES or time.monotonic() - started > BIG_SCAN_SECONDS:
+                partial = True
+                break
+        if partial:
+            break
+    return [(size, Path(p)) for size, p in sorted(heap, reverse=True)], total, partial
+
+
+def _size(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{max(1, round(n / 1024 ** 2))} MB"
+
+
+async def largest_files(folder: str = "downloads", count: int = 10) -> dict:
+    """Read-only: what takes the space in a folder, so the owner can decide what to delete."""
+    where = _folder(folder or "downloads")
+    if where is None:
+        return {"error": f"There's no folder called {folder}."}
+    count = min(max(int(count or 10), 1), 25)
+    biggest, total, partial = await asyncio.to_thread(_biggest, where, count)
+    if not biggest:
+        return {"folder": where.name, "files": [], "note": "It's empty."}
+    _recent["found"] = [p for _, p in biggest]  # "delete the first one", "open the second one"
+    out = {"folder": where.name, "total": _size(total),
+           "files": [{"number": n, "name": p.name, "size": _size(size), "in": p.parent.name}
+                     for n, (size, p) in enumerate(biggest, 1)]}
+    if partial:
+        out["note"] = "It's a big folder, so I looked at part of it."
+    return out
+
+
+RECYCLE_SIZE = r"""
+$bin = (New-Object -ComObject Shell.Application).NameSpace(10)
+$items = @($bin.Items())
+$bytes = 0
+foreach ($i in $items) { try { $bytes += [int64]$i.ExtendedProperty('System.Size') } catch {} }
+"$($items.Count) $bytes"
+"""
+EMPTY_RECYCLE = "Clear-RecycleBin -Force -ErrorAction Stop; 'ok'"
+
+
+async def recycle_bin() -> dict:
+    from app.tools._shell import NOT_WINDOWS, is_windows, powershell
+
+    if not is_windows():
+        return NOT_WINDOWS
+    out = await powershell(RECYCLE_SIZE, timeout=30)
+    try:
+        count, size = (int(x) for x in out.stdout.split()[-2:])
+    except ValueError:
+        return {"error": "Windows didn't say what's in the Recycle Bin."}
+    return {"items": count, "size": _size(size) if size else "0 MB"}
+
+
+async def empty_recycle_bin() -> dict:
+    """Delete everything in the Recycle Bin for good (the tool asks the owner first)."""
+    from app.tools._shell import NOT_WINDOWS, is_windows, powershell
+
+    if not is_windows():
+        return NOT_WINDOWS
+    before = await recycle_bin()
+    if before.get("items") == 0:
+        return {"emptied": False, "note": "The Recycle Bin is already empty."}
+    out = await powershell(EMPTY_RECYCLE, timeout=90)
+    if out.returncode != 0 or "ok" not in out.stdout:
+        return {"error": "Windows didn't empty the Recycle Bin (a file may be in use). Try again later."}
+    return {"emptied": True, "freed": before.get("size", "")}
 
 
 def free_name(folder: Path, name: str) -> Path:
@@ -322,7 +423,37 @@ async def rename_file(path: str, new_name: str) -> dict:
         return _couldnt("rename", source, exc)
     _recent["last"] = dest
     _recent["found"] = [dest if p == source else p for p in _recent["found"]]
+    _remember_change("renamed", source, dest)
     return {"renamed": source.name, "to": dest.name}
+
+
+def _remember_change(kind: str, source: Path, dest: Path) -> None:
+    import time
+
+    _last_change.clear()
+    _last_change.update(kind=kind, **{"from": source, "to": dest, "at": time.monotonic()})
+
+
+async def undo_file_change() -> dict:
+    """Put back the last file moved or renamed (within UNDO_SECONDS), if nothing has taken its place."""
+    import time
+
+    if not _last_change or time.monotonic() - _last_change["at"] > UNDO_SECONDS:
+        return {"error": "There's no recent move or rename of mine to undo (I can undo one for 10 minutes)."}
+    source, dest = _last_change["from"], _last_change["to"]
+    if not dest.exists():
+        return {"error": f"{dest.name} isn't where I put it any more, so I left things as they are."}
+    if source.exists():
+        return {"error": f"Something called {source.name} is already back in {source.parent.name}; I didn't "
+                         "overwrite it."}
+    try:
+        await asyncio.to_thread(shutil.move, str(dest), str(source))
+    except OSError as exc:
+        return _couldnt("move back", dest, exc)
+    kind = _last_change["kind"]
+    _last_change.clear()
+    _recent["last"] = source
+    return {"undone": kind, "name": source.name, "back_in": source.parent.name}
 
 
 async def new_folder(name: str, in_folder: str = "desktop") -> dict:
@@ -415,6 +546,18 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              move_file, confirm="Move {path} to {to_folder}?"),
+        Tool("recycle_bin", "How many files are in the Recycle Bin and how much space they take. Read-only.",
+             params(), recycle_bin, timeout=40),
+        Tool("empty_recycle_bin", "Empty the Recycle Bin for good, to free disk space. The owner is asked first; "
+             "it can't be undone.", params(), empty_recycle_bin, timeout=100,
+             confirm="Empty the Recycle Bin? Those files will be gone for good."),
+        Tool("largest_files",
+             "The biggest files in a folder and its sub-folders, largest first, with the folder's total size "
+             "('what's taking space in Downloads?', 'my disk is full'). Read-only; then the owner can say "
+             "'delete the first one'.",
+             params([], folder={"type": "string", "description": folder_hint},
+                    count={"type": "integer", "description": "how many, at most 25 (10)"}),
+             largest_files, timeout=40),
         Tool("list_folder",
              "List what's in a folder (sub-folders first, then the newest files): 'what's in my documents', "
              "'show my downloads'. Then open_file, copy_file... take 'the third one'.",
@@ -427,6 +570,8 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              copy_file, timeout=120),
+        Tool("undo_file_change", "Undo the last move or rename the assistant did ('undo that', 'put it back'), "
+             "within 10 minutes. Never deletes or overwrites anything.", params(), undo_file_change),
         Tool("rename_file",
              "Rename a file or folder. Without an extension in new_name the old one is kept "
              "('rename it to budget 2025' keeps .xlsx).",

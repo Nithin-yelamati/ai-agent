@@ -61,6 +61,23 @@ def test_download_a_small_file(web, tmp_path):
     assert not list((tmp_path / "Downloads").glob("*.part"))
 
 
+@pytest.mark.skipif(not downloads.is_windows(), reason="Zone.Identifier streams are an NTFS thing")
+def test_downloads_carry_the_mark_of_the_web(web, tmp_path):
+    """SmartScreen / Office Protected View only work if the file says it came from the internet."""
+    web["/tool.zip"] = (200, {"content-type": "application/zip"}, b"PK..")
+    run(downloads.download_file("https://example.com/tool.zip#frag"))
+    with open(f"{tmp_path / 'Downloads/tool.zip'}:Zone.Identifier", encoding="utf-8") as stream:
+        mark = stream.read()
+    assert "ZoneId=3" in mark and "HostUrl=https://example.com/tool.zip" in mark and "#frag" not in mark
+
+
+def test_marking_never_breaks_a_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(downloads, "is_windows", lambda: True)
+    assert downloads.mark_from_internet(tmp_path / "no-such-folder" / "x.pdf", "https://e.com") is False
+    monkeypatch.setattr(downloads, "is_windows", lambda: False)
+    assert downloads.mark_from_internet(tmp_path / "x.pdf") is False
+
+
 def test_web_pages_and_errors_are_refused(web, tmp_path):
     web["/watch"] = (200, {"content-type": "text/html; charset=utf-8"}, b"<html></html>")
     assert "web page, not a file" in run(downloads.download_file("https://youtube.com/watch"))["error"]
@@ -117,3 +134,33 @@ def test_download_from_page_without_a_link(monkeypatch):
     monkeypatch.setattr(forms.BROWSER, "page", page)
     out = run(downloads.download_from_page("letter"))
     assert "don't see a download link" in out["error"] and "letter" in out["error"]
+
+
+def test_a_download_stops_before_the_disk_fills_up(web, tmp_path, monkeypatch):
+    """No size from the server, so only the free space can stop it; the half file is removed."""
+    import shutil
+    from collections import namedtuple
+
+    web["/big.bin"] = (200, {"content-type": "application/octet-stream"}, b"x" * (downloads.CHUNK * 3))
+    monkeypatch.setattr(downloads, "CHECK_SPACE_EVERY", 1)
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(10**12, 10**12, 10 * 1024 * 1024))
+    out = run(downloads.download_file("https://example.com/big.bin"))
+    assert out["status"] == "failed" and "almost full" in out["error"]
+    assert not list((tmp_path / "Downloads").iterdir())
+    assert web["toasts"][-1] == ("Download failed", "big.bin")
+
+
+@pytest.mark.parametrize("name,pretends", [("invoice.pdf.exe", "a PDF"), ("Photo.JPG.scr", "a photo"),
+                                           ("salary.xlsx.js", "an Excel file"), ("song.mp3.lnk", "a song"),
+                                           ("report.pdf", None), ("setup.exe", None), ("v1.2.exe", None),
+                                           ("archive.tar.gz", None)])
+def test_disguised_programs_are_spotted(name, pretends):
+    assert downloads.disguised(name) == pretends
+
+
+def test_a_disguised_download_gets_a_warning(web):
+    web["/bill"] = (200, {"content-type": "application/octet-stream",
+                          "content-disposition": 'attachment; filename="bill.pdf.exe"'}, b"MZ")
+    out = run(downloads.download_file("https://example.com/bill"))
+    assert "looks like a PDF but is a program" in out["warning"] and "note" not in out
