@@ -225,6 +225,10 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
         return {"deleted": exact[0].name}
 
     async def remember(fact: str) -> dict:
+        if holds_secret(fact):
+            return {"error": "I don't save passwords, PINs, OTPs or card / Aadhaar numbers, even when asked: "
+                             "they'd sit in plain text and be read out on recall. Keep them in a password manager. "
+                             "I can remember where it's kept instead."}
         f = await memory.remember(user_id, fact)
         return {"remembered": f.text}
 
@@ -265,6 +269,22 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
 
 
 # ---- helpers --------------------------------------------------------------------------------
+
+# "my PIN is 4321" / "password: hunter2" hold the secret itself; "my wifi password is on the fridge" doesn't.
+# "pin(?! ?code)": a postal PIN code isn't a secret
+_SECRET_WORD = r"(?:password|passcode|pass code|pin(?! ?code)|m-?pin|upi pin|otp|cvv|cvc|security code)"
+_WHERE_WORDS = (r"on|in|at|under|inside|behind|with|written|saved|stored|kept|noted|the|my|same|in the|"
+                r"taped|stuck|from|near")
+_SECRET_VALUE = re.compile(
+    rf"\b{_SECRET_WORD}\b[^.?!]*?(?:\b(?:is|was|are)\b|[=:])\s*[\"']?(?!(?:{_WHERE_WORDS})\b)\S+", re.I)
+_SECRET_DIGITS = re.compile(rf"\b{_SECRET_WORD}\b\D{{0,20}}\d{{3,}}", re.I)
+
+
+def holds_secret(text: str) -> bool:
+    """True if the text contains a password / PIN / OTP value, or a real card or Aadhaar number."""
+    from app.agents.privacy import mask_text
+
+    return bool(_SECRET_VALUE.search(text) or _SECRET_DIGITS.search(text)) or mask_text(text) != text
 
 
 def normalize_phone(phone: str) -> str | None:
