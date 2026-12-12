@@ -896,3 +896,27 @@ def test_disk_space(monkeypatch, windows):
                       "note": "Less than 10% free: Windows slows down and updates can fail. Clearing Downloads helps."}
     assert out[1] == {"drive": "D:", "free_gb": 900.0, "total_gb": 1000.0, "free_percent": 90}
     assert len(out) == 2  # E: wasn't ready: skipped
+
+
+def test_system_usage(monkeypatch, windows):
+    import subprocess
+
+    raw = ('{"cpu": 92, "free_kb": 1000000, "total_kb": 8000000, "top": [{"name": "brave", "mb": 3596}, '
+           '{"name": "Memory Compression", "mb": 1672}, {"name": "obs64", "mb": 400}]}')
+
+    async def ps(script, **kw):
+        return subprocess.CompletedProcess([], 0, stdout=raw, stderr="")
+
+    monkeypatch.setattr(system, "powershell", ps)
+    out = run(system.system_usage())
+    assert out["cpu_percent"] == 92 and out["memory_used_percent"] == 88
+    assert out["biggest_apps"][:2] == [{"app": "Brave", "memory_mb": 3596},
+                                       {"app": "Windows memory compression", "memory_mb": 1672}]
+    assert out["biggest_apps"][2] == {"app": "obs64", "memory_mb": 400}
+    assert "processor is almost fully busy" in out["note"] and "memory is nearly full" in out["note"]
+
+    async def broken(script, **kw):
+        return subprocess.CompletedProcess([], 1, stdout="", stderr="no")
+
+    monkeypatch.setattr(system, "powershell", broken)
+    assert "error" in run(system.system_usage())

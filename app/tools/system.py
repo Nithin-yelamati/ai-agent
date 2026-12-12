@@ -294,9 +294,56 @@ async def disk_space() -> dict:
     return {"drives": drives} if drives else {"error": "Windows didn't list any drives."}
 
 
+USAGE = r"""
+$cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+$os = Get-CimInstance Win32_OperatingSystem
+$top = Get-Process | Group-Object ProcessName | ForEach-Object {
+  [pscustomobject]@{ name = $_.Name; mb = [math]::Round(($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) }
+} | Sort-Object mb -Descending | Select-Object -First 6
+ConvertTo-Json -Compress -Depth 3 @{ cpu = $cpu; free_kb = $os.FreePhysicalMemory;
+  total_kb = $os.TotalVisibleMemorySize; top = @($top) }
+"""
+# Process names -> what people call them
+_FRIENDLY = {"msedge": "Edge", "chrome": "Chrome", "brave": "Brave", "firefox": "Firefox", "code": "VS Code",
+             "msedgewebview2": "apps' web views", "explorer": "File Explorer", "pythonw": "Jarvis (Python)",
+             "python": "Python", "whatsapp": "WhatsApp", "teams": "Teams", "ms-teams": "Teams",
+             "memory compression": "Windows memory compression", "msmpeng": "Windows Defender"}
+
+
+def describe_usage(data: dict) -> dict:
+    total, free = float(data.get("total_kb") or 0), float(data.get("free_kb") or 0)
+    used = round(100 * (1 - free / total)) if total else None
+    top = [{"app": _FRIENDLY.get(str(p.get("name", "")).lower(), p.get("name")), "memory_mb": int(p.get("mb") or 0)}
+           for p in data.get("top") or []]
+    out = {"cpu_percent": int(data.get("cpu") or 0), "memory_used_percent": used, "biggest_apps": top}
+    hints = []
+    if out["cpu_percent"] >= 85:
+        hints.append("the processor is almost fully busy")
+    if used is not None and used >= 85:
+        hints.append("memory is nearly full; closing a big app or browser tabs helps")
+    if hints:
+        out["note"] = "; ".join(hints).capitalize() + "."
+    return out
+
+
+async def system_usage() -> dict:
+    if not is_windows():
+        return NOT_WINDOWS
+    import json
+
+    out = await powershell(USAGE, timeout=20)
+    try:
+        return describe_usage(json.loads(out.stdout))
+    except (ValueError, TypeError):
+        return {"error": "Windows didn't say how busy the laptop is."}
+
+
 def get_tools() -> list[Tool]:
     percent = {"type": "integer", "description": "0 to 100"}
     return [
+        Tool("system_usage", "How busy the laptop is: processor and memory use, and the apps using the most memory "
+             "('why is my laptop slow?', 'what's using my RAM?'). Read-only: it never closes anything.",
+             params(), system_usage, timeout=30),
         Tool("disk_space", "Free space on each of the laptop's drives ('how much space is left?', 'is my C drive "
              "full?').", params(), disk_space),
         Tool("battery_status", "How much battery is left, whether it's charging, and about how long it lasts "
