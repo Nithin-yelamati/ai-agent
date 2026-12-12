@@ -271,6 +271,14 @@ class ToolLoopAgent:
         return list(zip(calls, results, strict=True))
 
     async def _execute(self, call: ToolCall) -> dict:
+        result = await self._execute_one(call)
+        if call.name in self.tools:  # what the assistant did, for "what did you do today?" (local file)
+            from app.agents import activity
+
+            activity.record(self.name, call.name, call.args or {}, result)
+        return result
+
+    async def _execute_one(self, call: ToolCall) -> dict:
         tool = self.tools.get(call.name)
         if tool is None:
             return {"error": f"unknown tool {call.name!r}; available: {sorted(self.tools)}"}
