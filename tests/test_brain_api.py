@@ -166,3 +166,26 @@ def test_memory_endpoints_need_the_coordinator_brain():
     client, _ = make_client(StubBrain())
     r = client.get("/brain/contacts", headers=KEY)
     assert r.status_code == 501 and "CoordinatorBrain" in r.json()["detail"]
+
+
+def test_api_key_check_is_constant_time_and_exact():
+    """Same answer for a key that's almost right, empty, or not text the server expected."""
+    import inspect
+
+    from app.voice import routes
+
+    assert "compare_digest" in inspect.getsource(routes.require_api_key)
+
+    class S:
+        api_key = "s3cret-key"
+
+    class C:
+        settings = S()
+
+    routes.require_api_key("s3cret-key", C())  # the right key passes
+    for wrong in ("s3cret-ke", "s3cret-keyy", "", "S3CRET-KEY", "s3cret-kéy"):
+        with pytest.raises(routes.HTTPException):
+            routes.require_api_key(wrong, C())
+    S.api_key = ""  # no key configured: nothing gets in
+    with pytest.raises(routes.HTTPException):
+        routes.require_api_key("", C())
