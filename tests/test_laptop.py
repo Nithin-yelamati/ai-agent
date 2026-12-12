@@ -658,6 +658,30 @@ def test_type_text_never_runs_a_command_in_a_terminal(monkeypatch, windows):
     assert len(sent) == 4
 
 
+def test_paste_into_a_terminal_only_when_it_is_one_line(monkeypatch, windows):
+    import subprocess
+
+    sent, clip = [], {"text": "rm -rf build\nshutdown /s\n"}
+    monkeypatch.setattr(keyboard, "_send", sent.append)
+
+    async def no_wait(s):
+        return None
+
+    monkeypatch.setattr(keyboard.asyncio, "sleep", no_wait)
+
+    async def ps(script, **kw):
+        return subprocess.CompletedProcess([], 0, stdout=clip["text"], stderr="")
+
+    monkeypatch.setattr(keyboard, "powershell", ps)
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "WindowsTerminal.exe")
+    assert "several lines" in run(keyboard.press_shortcut("paste"))["error"] and sent == []
+    clip["text"] = "git status\r\n"
+    assert run(keyboard.press_shortcut("paste"))["pressed"] == "paste"
+    clip["text"] = "a\nb"
+    monkeypatch.setattr(_shell, "foreground_exe", lambda: "WINWORD.EXE")
+    assert run(keyboard.press_shortcut("paste"))["pressed"] == "paste" and len(sent) == 2
+
+
 def test_press_shortcut(monkeypatch, windows):
     sent = []
     monkeypatch.setattr(keyboard, "_send", sent.append)
