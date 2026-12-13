@@ -265,6 +265,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         from app.voice.stt import DeepgramSTT
 
         stt = DeepgramSTT(settings.deepgram_api_key)
+        from app.voice.offline_stt import with_offline_stt
+
+        stt = with_offline_stt(stt)  # Vosk on the laptop when Deepgram can't be reached (if installed)
 
     text_mode = args.mode == "text"
     options = AssistantOptions(

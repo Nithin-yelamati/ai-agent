@@ -239,8 +239,12 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   in/at ...", notes and to-dos, battery, and "stop listening". The plainest of these (volume, media keys,
   battery, the time...) also run at once when online, without waiting for the AI, in English, Telugu or Hindi. A command has to be the whole sentence, so "what's the time in London"
   waits for the AI instead of getting the local time.
-  Risky commands never run offline. Speech-to-text is a cloud service (Deepgram), so with no internet at
-  all use `--mode text`. Offline speech recognition (e.g. Vosk) is a possible next step.
+  Risky commands never run offline.
+  **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),
+  and it can still hear you once offline listening is set up (`app/voice/offline_stt.py`, Vosk on the laptop,
+  about 40 MB a language): `pip install vosk`, then unzip a small model from alphacephei.com/vosk/models into
+  `~/.ai-agent/vosk/en` (Indian English: `vosk-model-small-en-in-0.4`; Hindi `vosk-model-small-hi-0.22` into
+  `.../vosk/hi`). Deepgram is still used whenever it can be reached; it's much more accurate.
 - **Locked laptop**: while Windows is locked, a voice command can only do harmless things (volume, media,
   the time, weather, reminders, battery). Anything that opens, types, sends or reads your files waits until you unlock.
 
@@ -261,4 +265,3 @@ stopped too). Watches live inside Jarvis: if Jarvis is closed they stop. Each gi
 ## Not done yet
 
 - Reading WhatsApp and SMS aloud (no personal WhatsApp API; SMS goes through Nithin's Communication agent).
-- Offline speech-to-text.
