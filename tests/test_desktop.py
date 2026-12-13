@@ -71,13 +71,23 @@ def make(brain=None, stt=None, keyterm_source=None, **opts):
     return a, stt, tts, out, store, events
 
 
+async def until(condition, limit: float = 3.0) -> None:
+    """Wait for something the assistant does on its own timers, without betting on exact timing
+    (a fixed sleep failed now and then when the laptop was busy)."""
+    deadline = time.monotonic() + limit
+    while not condition():
+        assert time.monotonic() < deadline, "timed out waiting"
+        await asyncio.sleep(0.01)
+
+
 async def say(stt: FakeSTT, text: str) -> None:
     await stt.session.on_event(Transcript(text, is_final=True, speech_final=True))
 
 
 def test_wake_listen_reply_followup_then_idle():
     async def scenario():
-        a, stt, tts, out, store, events = make()
+        # a follow-up window long enough that a busy laptop can't miss "and the date"
+        a, stt, tts, out, store, events = make(followup_seconds=1.0)
         await a.on_wake()
         assert a.state is State.LISTENING
         assert stt.open_kwargs == {"encoding": "linear16", "sample_rate": 16000, "keyterms": []}
@@ -94,9 +104,7 @@ def test_wake_listen_reply_followup_then_idle():
         assert a.state is State.RESPONDING
         await a.wait_idle()
         assert tts.spoken == ["Echo what time is it."]
-        assert first.closed is False or True  # closed in background
-        await asyncio.sleep(0)
-        assert first.closed  # half-duplex: STT closed while answering
+        await until(lambda: first.closed)  # half-duplex: STT closed while answering (in the background)
 
         # follow-up: listening again WITHOUT a wake word or beep, on a fresh STT connection
         assert a.state is State.LISTENING
@@ -106,12 +114,16 @@ def test_wake_listen_reply_followup_then_idle():
         assert tts.spoken[-1] == "Echo and the date."
 
         # silence -> back to idle, STT closed, low beep
-        await asyncio.sleep(0.35)
-        assert a.state is State.IDLE
-        assert stt.session.closed
+        await until(lambda: a.state is State.IDLE)
+        await until(lambda: stt.session.closed)
         assert out.played[-1] == a._beep_off
 
-        await asyncio.sleep(0.05)
+        async def saved():
+            return len(await store.get_turns(a.ctx.call_id)) == 4
+        deadline = time.monotonic() + 3
+        while not await saved():
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.01)
         turns = await store.get_turns(a.ctx.call_id)
         assert [(t.role, t.text) for t in turns] == [
             ("user", "what time is it"), ("assistant", "Echo what time is it."),
