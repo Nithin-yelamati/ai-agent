@@ -73,3 +73,13 @@ def laptop_unlocked(monkeypatch):
     from app.tools import _shell
 
     monkeypatch.setattr(_shell, "session_locked", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def fresh_send_limits():
+    """Each test starts with no sends counted against the hourly limits."""
+    from app.agents import limits
+
+    limits.reset()
+    yield
+    limits.reset()
