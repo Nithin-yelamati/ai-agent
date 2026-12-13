@@ -66,3 +66,42 @@ def test_other_attributes_come_from_elevenlabs():
         languages = ["en-IN", "te-IN"]
 
     assert fv.LaptopVoice(Eleven(b""), Voice(b"")).languages == ["en-IN", "te-IN"]
+
+
+async def collect(stream):
+    return [c async for c in stream]
+
+
+def test_windows_voice_talks_when_both_online_voices_fail():
+    from app.voice.windows_voice import WindowsVoice
+
+    asked = []
+
+    async def speak(text, language):
+        asked.append((text, language))
+        return b"" if language == "te-IN" else b"WAV"
+
+    offline = WindowsVoice(24000, speak=speak, decode=lambda wav, rate: b"\x01\x00" * 3000)
+    voice = fv.LaptopVoice(Voice(fail=True), fv.LaptopVoice(Voice(fail=True), offline))
+    out = asyncio.run(collect(voice.stream("Volume set to 40.", "en-IN")))
+    assert b"".join(out) == b"\x01\x00" * 3000 and len(out) == 2  # 6000 bytes in 4096-byte chunks
+    assert asyncio.run(collect(voice.stream("సరే.", "te-IN"))) == []  # no Telugu voice: silent, no error
+    assert asyncio.run(collect(voice.stream("సరే.", "te-IN"))) == []
+    assert asyncio.run(collect(voice.stream("Done.", "en-IN")))
+    assert [a[1] for a in asked] == ["en-IN", "te-IN", "te-IN", "en-IN"]
+
+
+def test_windows_voice_is_in_the_chain_on_windows(monkeypatch):
+    import sys
+
+    from app.voice.windows_voice import WindowsVoice
+
+    pytest.importorskip("miniaudio")
+    monkeypatch.setattr(sys, "platform", "win32")
+    voice = fv.with_free_voice(Voice(), 24000)
+    assert isinstance(voice, fv.LaptopVoice)
+    chain, last = [voice], voice
+    while isinstance(last, fv.LaptopVoice):
+        last = last.backup
+        chain.append(last)
+    assert isinstance(chain[-1], WindowsVoice)

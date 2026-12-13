@@ -74,11 +74,24 @@ class LaptopVoice:
 
 
 def with_free_voice(tts, rate: int):
-    """Wrap the laptop's ElevenLabs voice with the free one, if edge-tts and miniaudio are installed."""
+    """Wrap the laptop's ElevenLabs voice with the free one, if edge-tts and miniaudio are installed, and
+    both with Windows' own voice (app/voice/windows_voice.py), which still talks with no internet."""
+    import sys
+
     try:
-        import edge_tts  # noqa: F401
         import miniaudio  # noqa: F401
     except ImportError:
-        log.warning("voice: no free backup voice (pip install edge-tts miniaudio)")
+        log.warning("voice: no backup voices (pip install edge-tts miniaudio)")
         return tts
-    return LaptopVoice(tts, FreeVoicePCM(rate))
+    offline = None
+    if sys.platform == "win32":
+        from app.voice.windows_voice import WindowsVoice
+
+        offline = WindowsVoice(rate)
+    try:
+        import edge_tts  # noqa: F401
+    except ImportError:
+        log.warning("voice: no free online backup voice (pip install edge-tts)")
+        return LaptopVoice(tts, offline) if offline else tts
+    free = LaptopVoice(FreeVoicePCM(rate), offline) if offline else FreeVoicePCM(rate)
+    return LaptopVoice(tts, free)
