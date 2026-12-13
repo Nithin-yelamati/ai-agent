@@ -28,6 +28,33 @@ log = logging.getLogger(__name__)
 RETRY_AFTER = 60.0  # seconds to go straight to Vosk after Deepgram failed
 CONNECT_TIMEOUT = 5.0
 
+# The small models mishear numbers ("volume to forty" -> "volume three forty four day"). A second
+# recognizer limited to the offline commands' words hears those right, but it also forces other speech into
+# those words ("call mother" -> "copy louder"). So its answer is used only when the open recognizer's isn't
+# a command the offline brain understands and its own is ("remind me to call Amma" keeps the open words).
+_NUMBERS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+            "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred")
+COMMAND_WORDS = {"en": (
+    "hey jarvis set the volume to turn it up down louder quieter mute pause play resume stop next previous "
+    "song track open close switch chrome youtube brave edge calculator what's what is time date day today "
+    "battery how much charging lock screen take a screenshot brightness brighter dimmer listening for minutes "
+    "minute hour an half copy paste undo save remind me in at note to do add percent full and go back "
+    "reload scroll zoom new tab " + _NUMBERS)}
+UNKNOWN = "[unk]"
+
+
+def pick_text(open_text: str, command_text: str, understood=None) -> str:
+    """The command recognizer's words only when they are a command and the open recognizer's aren't."""
+    if understood is None:
+        from app.desktop.offline import understands as understood
+    words = command_text.split()
+    while words and words[0] == UNKNOWN:  # a sound before the command
+        words.pop(0)
+    command = " ".join(words)
+    if UNKNOWN in words or not command or understood(open_text) or not understood(command):
+        return open_text
+    return command
+
 
 def model_dir(language: str) -> Path | None:
     """<data dir>/vosk/<xx> for the language ("te-IN" -> te), else the English one, else None."""
@@ -60,12 +87,15 @@ class VoskSTT:
         if path not in self._models:
             self._models[path] = await asyncio.to_thread(self._load_model, path)
         recognizer = self._make_recognizer(self._models[path], sample_rate)
-        return VoskSession(recognizer, on_event)
+        words = COMMAND_WORDS.get(path.name)
+        commands = self._make_recognizer(self._models[path], sample_rate, words) if words else None
+        return VoskSession(recognizer, on_event, commands)
 
 
 class VoskSession:
-    def __init__(self, recognizer, on_event: OnEvent) -> None:
-        self.recognizer, self.on_event = recognizer, on_event
+    def __init__(self, recognizer, on_event: OnEvent, commands=None) -> None:
+        self.recognizer, self.on_event, self.commands = recognizer, on_event, commands
+        self._command_parts: list[str] = []
         self._lock = asyncio.Lock()  # FIFO: audio is recognised in the order it was sent
         self._partial = ""
         self.closed = False
@@ -74,9 +104,14 @@ class VoskSession:
         if self.closed:
             return
         async with self._lock:
-            ended = await asyncio.to_thread(self.recognizer.AcceptWaveform, audio)
+            ended = await asyncio.to_thread(self._accept, audio)
             if ended:
                 text = json.loads(self.recognizer.Result()).get("text", "").strip()
+                if self.commands is not None:
+                    parts = [*self._command_parts, json.loads(self.commands.FinalResult()).get("text", "")]
+                    self._command_parts = []
+                    self.commands.Reset()
+                    text = pick_text(text, " ".join(p for p in parts if p).strip())
                 self._partial = ""
                 if text:
                     await self.on_event(Transcript(text, is_final=True, speech_final=True))
@@ -85,6 +120,11 @@ class VoskSession:
             if partial and partial != self._partial:
                 self._partial = partial
                 await self.on_event(Transcript(partial, is_final=False))
+
+    def _accept(self, audio: bytes) -> bool:
+        if self.commands is not None and self.commands.AcceptWaveform(audio):
+            self._command_parts.append(json.loads(self.commands.Result()).get("text", ""))
+        return self.recognizer.AcceptWaveform(audio)
 
     async def close(self) -> None:
         self.closed = True
@@ -140,7 +180,9 @@ def _vosk_model(path: Path):
     return vosk.Model(str(path))
 
 
-def _vosk_recognizer(model, sample_rate: int):
+def _vosk_recognizer(model, sample_rate: int, words: str = ""):
     import vosk
 
+    if words:
+        return vosk.KaldiRecognizer(model, sample_rate, json.dumps([words, UNKNOWN]))
     return vosk.KaldiRecognizer(model, sample_rate)

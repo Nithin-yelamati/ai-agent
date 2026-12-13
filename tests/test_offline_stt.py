@@ -23,8 +23,8 @@ def install_model(name="en"):
 class FakeRecognizer:
     """Says "volume" while audio comes in, then "volume forty" when a frame marked END arrives."""
 
-    def __init__(self, model, rate):
-        self.model, self.rate, self.heard = model, rate, b""
+    def __init__(self, model, rate, words=""):
+        self.model, self.rate, self.words, self.heard = model, rate, words, b""
 
     def AcceptWaveform(self, audio):
         self.heard += audio
@@ -32,6 +32,12 @@ class FakeRecognizer:
 
     def Result(self):
         return json.dumps({"text": "volume forty"})
+
+    def FinalResult(self):  # the command recognizer
+        return json.dumps({"text": "[unk] volume 40"})
+
+    def Reset(self):
+        self.heard = b""
 
     def PartialResult(self):
         return json.dumps({"partial": "volume" if self.heard else ""})
@@ -130,3 +136,40 @@ def test_only_switched_on_when_vosk_and_a_model_are_there(monkeypatch):
     install_model()
     wrapped = offline_stt.with_offline_stt(deepgram)
     assert isinstance(wrapped, offline_stt.FallbackSTT) and wrapped.primary is deepgram
+
+
+def test_the_command_recognizer_wins_only_with_a_command_the_open_one_missed():
+    pick = offline_stt.pick_text
+    assert pick("said the volume three forty four day", "set the volume to forty") == "set the volume to forty"
+    assert pick("what time is it", "[unk] what time is it") == "what time is it"
+    assert pick("open youtube", "open you") == "open youtube"  # the open one is a command already
+    # not a command either way: the open words, not the forced-in ones
+    assert pick("remind me to call mother at five", "remind me to copy louder at five") == \
+        "remind me to call mother at five"
+    assert pick("remind me to call amma", "remind me to [unk]") == "remind me to call amma"
+    assert pick("hello there", "[unk]") == "hello there"
+    assert pick("", "") == ""
+
+
+def test_english_sessions_also_run_the_command_recognizer():
+    install_model("en")
+    install_model("hi")
+    made = []
+
+    def make(model, rate, words=""):
+        made.append(bool(words))
+        return FakeRecognizer(model, rate, words)
+
+    events = []
+
+    async def on_event(e):
+        events.append(e)
+
+    async def go():
+        stt = offline_stt.VoskSTT(load_model=lambda p: "m", make_recognizer=make)
+        session = await stt.open("en-IN", "", on_event)
+        await session.send(b"END")
+        await stt.open("hi-IN", "", on_event)
+    run(go())
+    assert made == [False, True, False]  # Hindi: no command list for it
+    assert events[-1] == Transcript("volume forty", True, True)  # the open words: already a command
