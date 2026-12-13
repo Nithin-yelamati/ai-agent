@@ -113,6 +113,43 @@ class InMemoryStore:
         self.facts.get(user_id, {}).pop(fact_id, None)
 
 
+class FileMemoryStore(InMemoryStore):
+    """Without Firestore on one laptop: InMemoryStore kept in <data dir>/memory.json, so contacts and
+    facts survive a restart. Written whole and atomically after every change (a few hundred items)."""
+
+    def __init__(self, name: str = "memory.json") -> None:
+        super().__init__()
+        from app.tools._shell import JsonStore
+
+        self._file = JsonStore(name, {"contacts": {}, "facts": {}})
+        data = self._file.load()
+        for user_id, items in (data.get("contacts") or {}).items():
+            self.contacts[user_id] = {c["id"]: Contact.from_dict(c) for c in items if c.get("id")}
+        for user_id, items in (data.get("facts") or {}).items():
+            self.facts[user_id] = {f["id"]: Fact.from_dict(f) for f in items if f.get("id")}
+
+    async def _write(self) -> None:
+        data = {"contacts": {u: [asdict(c) for c in cs.values()] for u, cs in self.contacts.items()},
+                "facts": {u: [asdict(f) for f in fs.values()] for u, fs in self.facts.items()}}
+        await asyncio.to_thread(self._file.save, data)
+
+    async def save_contact(self, user_id: str, contact: Contact) -> None:
+        await super().save_contact(user_id, contact)
+        await self._write()
+
+    async def delete_contact(self, user_id: str, contact_id: str) -> None:
+        await super().delete_contact(user_id, contact_id)
+        await self._write()
+
+    async def save_fact(self, user_id: str, fact: Fact) -> None:
+        await super().save_fact(user_id, fact)
+        await self._write()
+
+    async def delete_fact(self, user_id: str, fact_id: str) -> None:
+        await super().delete_fact(user_id, fact_id)
+        await self._write()
+
+
 class FirestoreMemoryStore:
     """users/{uid}/contacts and users/{uid}/memories. The client is sync, so calls run in a thread."""
 
