@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import uuid
 from collections import OrderedDict
 from typing import Any
@@ -40,6 +41,9 @@ class GeminiLLM:
     # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then,
     # the same request is sent again alongside it and whichever answers first is used.
     hedge_after = 8.0
+    # After the main model keeps answering 503 "high demand", use the fallback models first for this long
+    # (other models have their own capacity), instead of waiting through retries on every request.
+    fallback_for = 120.0
 
     def __init__(
         self,
@@ -49,6 +53,7 @@ class GeminiLLM:
         client: Any = None,
         temperature: float | None = None,
         timeout: float = 30.0,
+        fallback_models: list[str] | tuple[str, ...] = (),
     ) -> None:
         if client is None:
             if not api_key:
@@ -57,6 +62,8 @@ class GeminiLLM:
                                   http_options=types.HttpOptions(timeout=int(timeout * 1000)))
         self.client = client
         self.model = model
+        self.fallback_models = [m for m in dict.fromkeys(fallback_models) if m and m != model]
+        self._main_down_until = 0.0
         self.temperature = temperature
         # Newer Gemini models sign each function call; the signature must be sent back
         # with that call on the next turn. ToolCall has no field for it, so keep it here.
@@ -65,7 +72,8 @@ class GeminiLLM:
     @classmethod
     def from_settings(cls, settings: Settings, *, coordinator: bool = False) -> GeminiLLM:
         model = (settings.gemini_coordinator_model if coordinator else "") or settings.gemini_model
-        return cls(model=model, api_key=settings.gemini_api_key)
+        fallbacks = [m.strip() for m in settings.gemini_fallback_models.split(",")]
+        return cls(model=model, api_key=settings.gemini_api_key, fallback_models=fallbacks)
 
     # ---- LLM protocol --------------------------------------------------------
 
@@ -80,24 +88,49 @@ class GeminiLLM:
             temperature=self.temperature,
         )
         contents = self._contents(messages)
-        for attempt in range(self.server_error_retries + 1):
+        plan = self._plan()
+        error: Exception | None = None
+        for attempt, model in enumerate(plan):
             try:
-                response = await self._hedged(contents, config)
-                break
-            except genai_errors.ServerError:  # 5xx: Google had a hiccup. Not 429: retrying burns quota.
-                if attempt == self.server_error_retries:
-                    raise
-                log.warning("Gemini server error, retry %d of %d", attempt + 1, self.server_error_retries)
-                await asyncio.sleep(self.retry_delay * (attempt + 1))
-        return self._parse(response)
+                response = await self._hedged(contents, config, model)
+            except genai_errors.ServerError as exc:  # 5xx: Google had a hiccup. Not 429: retrying burns quota.
+                error = exc
+                if model == self.model and self.fallback_models and model not in plan[attempt + 1:]:
+                    self._main_down_until = time.monotonic() + self.fallback_for
+                if attempt + 1 < len(plan):
+                    log.warning("Gemini server error on %s, retry %d of %d with %s", model, attempt + 1,
+                                len(plan) - 1, plan[attempt + 1])
+                    if plan[attempt + 1] == model:  # the same model: give the spike a moment
+                        await asyncio.sleep(self.retry_delay * (attempt + 1))
+                continue
+            except genai_errors.ClientError as exc:
+                if model == self.model:
+                    raise  # 429 / a bad request: retrying won't help
+                log.warning("Gemini fallback %s refused the request: %s", model, exc)
+                error = error or exc
+                continue
+            if model != self.model:
+                log.info("answered by the fallback model %s", model)
+            return self._parse(response)
+        raise error
 
-    async def _hedged(self, contents: list[types.Content], config: types.GenerateContentConfig):
+    def _plan(self) -> list[str]:
+        """Which model to try, in order. Normally the main model, retried; with fallback models its last
+        try goes to each of them in turn; while the main one is overloaded, the fallbacks go first."""
+        tries = self.server_error_retries + 1
+        if not self.fallback_models:
+            return [self.model] * tries
+        if time.monotonic() < self._main_down_until:
+            return [*self.fallback_models, self.model]
+        return [self.model] * (tries - 1) + self.fallback_models
+
+    async def _hedged(self, contents: list[types.Content], config: types.GenerateContentConfig, model: str = ""):
         """One request; if it is still waiting after hedge_after seconds, a second identical request
         races it. The first good answer wins; an error is raised only when both fail."""
 
         def send() -> asyncio.Task:
             return asyncio.ensure_future(self.client.aio.models.generate_content(
-                model=self.model, contents=contents, config=config))
+                model=model or self.model, contents=contents, config=config))
 
         tasks = [send()]
         try:

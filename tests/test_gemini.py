@@ -299,3 +299,69 @@ def test_a_quick_call_is_sent_once():
     llm.client.models.responses.append(reply(types.Part(text="ok")))
     assert generate(llm, [LLMMessage(role="user", content="x")]).text == "ok"
     assert len(llm.client.models.requests) == 2
+
+
+# ---- fallback models ------------------------------------------------------------------------
+
+
+def with_fallbacks(errors, *responses, fallbacks=("fb1", "fb2")) -> GeminiLLM:
+    llm = flaky(errors, *responses)
+    llm.fallback_models = list(fallbacks)
+    return llm
+
+
+def test_an_overloaded_model_hands_over_to_the_fallback(monkeypatch):
+    import time as clock
+
+    now = [100.0]
+    monkeypatch.setattr(clock, "monotonic", lambda: now[0])
+    llm = with_fallbacks([server_error(), server_error()], reply(types.Part(text="from fb1")),
+                         reply(types.Part(text="next")), reply(types.Part(text="later")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "from fb1"
+    assert [r["model"] for r in llm.client.models.requests] == ["m", "m", "fb1"]
+
+    # while the main model is overloaded, the fallback goes first: no more waiting through retries
+    assert generate(llm, [LLMMessage(role="user", content="y")]).text == "next"
+    assert llm.client.models.requests[-1]["model"] == "fb1"
+
+    now[0] += llm.fallback_for + 1  # two minutes later the main model is tried first again
+    assert generate(llm, [LLMMessage(role="user", content="z")]).text == "later"
+    assert llm.client.models.requests[-1]["model"] == "m"
+
+
+def test_each_fallback_is_tried_in_order_then_the_error_is_raised():
+    llm = with_fallbacks([server_error()] * 4, reply(types.Part(text="never")))
+    with pytest.raises(genai_errors.ServerError):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    assert [r["model"] for r in llm.client.models.requests] == ["m", "m", "fb1", "fb2"]
+
+
+def test_a_fallback_that_refuses_the_request_doesnt_hide_the_real_error():
+    bad = genai_errors.ClientError(400, {"error": {"code": 400, "message": "bad signature", "status": "INVALID"}})
+    llm = with_fallbacks([server_error(), server_error(), bad], reply(types.Part(text="from fb2")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "from fb2"
+    llm = with_fallbacks([server_error(), server_error(), bad], fallbacks=("fb1",))
+    with pytest.raises(genai_errors.ServerError):  # the main model's 503, not the fallback's 400
+        generate(llm, [LLMMessage(role="user", content="x")])
+
+
+def test_rate_limits_never_go_to_the_fallback():
+    err = genai_errors.ClientError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+    llm = with_fallbacks([err], reply(types.Part(text="never")))
+    with pytest.raises(genai_errors.ClientError):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    assert [r["model"] for r in llm.client.models.requests] == ["m"]
+
+
+def test_fallback_models_come_from_settings(monkeypatch):
+    built = {}
+    monkeypatch.setattr(GeminiLLM, "__init__", lambda self, **kw: built.update(kw))
+    GeminiLLM.from_settings(Settings(gemini_api_key="k", gemini_model="main",
+                                     gemini_fallback_models="a, b,main"))
+    assert built["fallback_models"] == ["a", "b", "main"]
+
+
+def test_fallbacks_never_repeat_or_include_the_main_model():
+    llm = GeminiLLM(model="main", client=FakeClient(), fallback_models=["a", "b", "main", "a", ""])
+    assert llm.fallback_models == ["a", "b"]  # never itself, no repeats
+    assert GeminiLLM(model="m", client=FakeClient()).fallback_models == []

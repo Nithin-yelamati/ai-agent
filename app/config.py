@@ -64,6 +64,8 @@ class Settings:
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"  # specialists: cheapest
     gemini_coordinator_model: str = ""  # empty = gemini_model; stronger only if routing is poor
+    # comma-separated, tried in order when the main model answers 503 "high demand"; empty = none
+    gemini_fallback_models: str = "gemini-3.1-flash-lite"
 
     # Laptop assistant (python -m app.desktop)
     wake_word: str = "hey_jarvis"  # openWakeWord model name
@@ -128,6 +130,7 @@ class Settings:
             gemini_api_key=e("GEMINI_API_KEY", ""),
             gemini_model=e("GEMINI_MODEL", cls.gemini_model),
             gemini_coordinator_model=e("GEMINI_COORDINATOR_MODEL", ""),
+            gemini_fallback_models=e("GEMINI_FALLBACK_MODELS", cls.gemini_fallback_models),
             wake_word=e("WAKE_WORD", cls.wake_word),
             wake_threshold=float(e("WAKE_THRESHOLD", str(cls.wake_threshold))),
             wake_verifier=e("WAKE_VERIFIER", cls.wake_verifier) or "auto",
