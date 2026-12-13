@@ -19,9 +19,17 @@ STATE_LABELS = {  # LocalAssistant State values -> what the widget shows
     "idle": ("Ready", "#6b7280"),
     "listening": ("Listening…", "#22c55e"),
     "responding": ("Working on it…", "#3b82f6"),
+    "paused": ("Paused (not listening)", "#f59e0b"),
 }
 _TOOL_LOG = re.compile(r"tool agent=(?P<agent>\w+) tool=(?P<tool>\w+)")
 MAX_CHARS = 180
+EARLIER = 3  # how many earlier steps the "Earlier" line shows
+
+
+def earlier(history: list[str], done: str) -> list[str]:
+    """Add a finished step ("Done: open app") to the newest-first history; repeats move to the front."""
+    step = done.removeprefix("Done: ")
+    return [step, *[h for h in history if h != step]][:EARLIER]
 
 
 def describe(kind: str, text: str) -> tuple[str, str] | None:
@@ -120,7 +128,7 @@ class Widget:
         root.attributes("-topmost", True)
         root.attributes("-alpha", 0.92)
         root.configure(bg=bg)
-        width, height = 340, 150
+        width, height = 340, 168
         x = root.winfo_screenwidth() - width - 24
         y = root.winfo_screenheight() - height - 72
         root.geometry(f"{width}x{height}+{x}+{y}")
@@ -143,6 +151,10 @@ class Widget:
             return w
 
         rows = {"heard": row("You"), "doing": row("Doing"), "said": row("Assistant")}
+        history: list[str] = []
+        past = tk.Label(root, text="", fg=dim, bg=bg, anchor="w", justify="left", wraplength=width - 24,
+                        font=("Segoe UI", 8))
+        past.pack(fill="x", padx=12, pady=(4, 0))
 
         drag = {"x": 0, "y": 0}
 
@@ -167,10 +179,16 @@ class Widget:
                     state.config(text=label)
                     dot.config(fg=colour)
                     if text == "listening":
+                        if rows["doing"].cget("text").startswith("Done: "):
+                            history[:] = earlier(history, rows["doing"].cget("text"))
+                            past.config(text="Earlier: " + " · ".join(history))
                         rows["heard"].config(text="")
                         rows["doing"].config(text="")
                     root.deiconify()
                 else:
+                    if kind == "doing" and rows["doing"].cget("text").startswith("Done: "):
+                        history[:] = earlier(history, rows["doing"].cget("text"))
+                        past.config(text="Earlier: " + " · ".join(history))
                     rows[kind].config(text=text)
             root.after(100, pump)
 
