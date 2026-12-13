@@ -31,6 +31,10 @@ MAX_OPTIONS = 15
 MAX_CLICKABLE = 60
 MAX_PAGE_TEXT = 2500
 RESUME_TYPES = {".pdf", ".doc", ".docx", ".rtf", ".txt"}
+OPTIONS_WAIT_MS = 3000  # a custom dropdown's list can load its options from the site first
+FILE_CHOOSER_WAIT_MS = 5000
+_UPLOAD_BUTTON = re.compile(r"upload|attach|resume|\bcv\b|browse|choose file|select file", re.I)
+_UPLOAD_ASK = re.compile(r"upload|attach|resume|\bcv\b|file|document|biodata", re.I)
 # Pressing these sends something (an application, a sign-up, a payment): only press_on_page, which asks first.
 SENDS = re.compile(r"^(easy apply|apply|submit|send|post|pay|place order|buy|register|sign ?up|create account|"
                    r"join now|agree (&|and) join|confirm|finish|done)\b", re.I)
@@ -121,6 +125,10 @@ SCAN_JS = r"""
       f.value = el.selectedIndex >= 0 && el.value !== '' ? clean(el.options[el.selectedIndex].text) : '';
     } else if (type === 'checkbox') {
       f.value = el.checked ? 'yes' : '';
+    } else if (el.tagName === 'INPUT' && (el.getAttribute('role') === 'combobox' || el.closest('[role=combobox]')
+               || el.getAttribute('aria-haspopup') === 'listbox' || el.getAttribute('aria-autocomplete') === 'list')) {
+      f.kind = 'combobox';  // type to filter, then pick from the list (React-Select, Workday, Greenhouse...)
+      f.value = clean(el.value);
     } else {
       f.value = type === 'password' ? (el.value ? '(typed)' : '') : clean(el.value);
     }
@@ -144,6 +152,15 @@ SCAN_JS = r"""
     }
     groups[key].options.push({id: tag(el), text});
     if (el.getAttribute('aria-checked') === 'true') groups[key].value = text;
+  }
+  // Custom dropdowns drawn with divs / buttons: click, then pick an option from the list that opens.
+  const unset = /^(select|choose|please select|pick|--|none selected)\b/i;
+  for (const el of document.querySelectorAll('[role=combobox], [aria-haspopup=listbox]')) {
+    if (el.matches('input, select, textarea') || el.querySelector('input, select') || !visible(el)
+        || el.getAttribute('aria-disabled') === 'true') continue;
+    const shown = clean(el.innerText);
+    fields.push({id: tag(el), kind: 'combobox', label: labelOf(el), required: required(el), name: '',
+                 autocomplete: '', value: unset.test(shown) ? '' : shown});
   }
   for (const el of document.querySelectorAll('[contenteditable=true], [contenteditable=""]')) {
     if (!visible(el) || (el.parentElement && el.parentElement.closest('[contenteditable=true], [contenteditable=""]')))
@@ -417,6 +434,8 @@ class FormBrowser:
             if option is None:
                 return f"no option like {value!r} (options: {', '.join(o['text'] for o in field['options'][:8])})"
             await el.select_option(label=option["text"])
+        elif kind == "combobox":
+            return await self._choose(page, el, value)
         elif kind == "file":
             path = resume_path(value)
             if isinstance(path, str) and path.startswith("!"):
@@ -435,6 +454,52 @@ class FormBrowser:
                 await el.set_checked(want)
         else:
             await el.fill(value)
+        return None
+
+    async def _choose(self, page, el, value: str) -> str | None:
+        """A custom dropdown: open it (typing to filter if it's a text box), then click the best option."""
+        from playwright.async_api import TimeoutError as PlaywrightTimeout
+
+        await el.click()
+        typed = await el.evaluate("e => e.tagName === 'INPUT'")
+        if typed:
+            await el.fill(value)
+        owns = await el.get_attribute("aria-controls") or await el.get_attribute("aria-owns")
+        scope = f'[id="{owns}"] ' if owns else ""
+        options = page.locator(f"{scope}[role=option]:visible")
+        try:
+            await options.first.wait_for(state="visible", timeout=OPTIONS_WAIT_MS)
+        except PlaywrightTimeout:
+            if typed:
+                return None  # no list came up: the typed text is the answer (a free-text box)
+            return "the list didn't open; try click_on_page on it, then on the option"
+        texts = [" ".join(t.split()) for t in (await options.all_inner_texts())[:100]]
+        option = pick_option([{"id": str(i), "text": t} for i, t in enumerate(texts)], value)
+        if option is None:
+            await page.keyboard.press("Escape")
+            return f"no option like {value!r} (options: {', '.join(texts[:8])})"
+        await options.nth(int(option["id"])).click()
+        return None
+
+    async def upload_by_button(self, value: str) -> str | None:
+        """No file box on the page, only an "Upload resume" button that makes one: click it and give the
+        file to the file picker it opens (Playwright catches the picker, so no Windows dialog shows)."""
+        from playwright.async_api import TimeoutError as PlaywrightTimeout
+
+        path = resume_path(value)
+        if path.startswith("!"):
+            return path[1:]
+        page = await self.page()
+        buttons = page.locator("button:visible, [role=button]:visible, label:visible, a:visible").filter(
+            has_text=_UPLOAD_BUTTON)
+        if await buttons.count() == 0:
+            return "no upload button or file box on this page"
+        try:
+            async with page.expect_file_chooser(timeout=FILE_CHOOSER_WAIT_MS) as chooser:
+                await buttons.first.click()
+            await (await chooser.value).set_files(path)
+        except PlaywrightTimeout:
+            return "the upload button didn't open a file picker; try click_on_page on it"
         return None
 
     async def read_page(self) -> dict:
@@ -515,7 +580,16 @@ async def fill_form(entries: list) -> dict:
             for entry in entries:
                 ref, value = str(entry.get("field", "")), str(entry.get("value", ""))
                 field = find_field(BROWSER.fields, ref)
-                if field is None:
+                if field is None and _UPLOAD_ASK.search(ref) and not any(f["kind"] == "file" for f in BROWSER.fields):
+                    try:
+                        error = await BROWSER.upload_by_button(value)
+                    except Exception as exc:
+                        error = str(exc).splitlines()[0][:150]
+                    if error:
+                        problems.append({"field": ref, "error": error})
+                    else:
+                        filled.append(ref)
+                elif field is None:
                     problems.append({"field": ref, "error": "no such field; use read_form for the ids"})
                 elif is_secret(field):
                     problems.append({"field": field["label"], "error": "secret field: the owner must type it"})
