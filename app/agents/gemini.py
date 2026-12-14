@@ -31,6 +31,20 @@ from app.config import Settings
 log = logging.getLogger(__name__)
 
 
+def _short(exc: Exception) -> str:
+    """'429 RESOURCE_EXHAUSTED' rather than Google's whole JSON error (a screenful per line in the log)."""
+    code, status = getattr(exc, "code", None), getattr(exc, "status", None)
+    return f"{code} {status}" if code and status else (str(exc).splitlines() or [type(exc).__name__])[0][:160]
+
+
+def _retry_after(exc: Exception, default: float = 60.0) -> float:
+    """Seconds Google asks to wait after a 429 ("Please retry in 37.39s"), else a minute."""
+    import re
+
+    m = re.search(r"retry in (\d+(?:\.\d+)?)s", str(exc)) or re.search(r"'retryDelay': '(\d+)s'", str(exc))
+    return min(max(float(m.group(1)), 1.0), 300.0) if m else default
+
+
 class GeminiLLM:
     """One instance can be shared by all agents (it holds no per-conversation state
     except a small cache of thought signatures, keyed by tool-call id)."""
@@ -41,6 +55,8 @@ class GeminiLLM:
     # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then,
     # the same request is sent again alongside it and whichever answers first is used.
     hedge_after = 8.0
+    # Free tier, per model: the flash-lite models allow 15 requests a minute, the flash ones 5 (Google's 429s
+    # say so). A 429 on the main model goes to the fallbacks, so together they allow about 35 a minute.
     # After the main model keeps answering 503 "high demand", use the fallback models first for this long
     # (other models have their own capacity), instead of waiting through retries on every request.
     fallback_for = 120.0
@@ -90,7 +106,10 @@ class GeminiLLM:
         contents = self._contents(messages)
         plan = self._plan()
         error: Exception | None = None
-        for attempt, model in enumerate(plan):
+        attempt = -1
+        while attempt + 1 < len(plan):
+            attempt += 1
+            model = plan[attempt]
             try:
                 response = await self._hedged(contents, config, model)
             except genai_errors.ServerError as exc:  # 5xx: Google had a hiccup. Not 429: retrying burns quota.
@@ -104,9 +123,21 @@ class GeminiLLM:
                         await asyncio.sleep(self.retry_delay * (attempt + 1))
                 continue
             except genai_errors.ClientError as exc:
+                limited = getattr(exc, "code", None) == 429
                 if model == self.model:
-                    raise  # 429 / a bad request: retrying won't help
-                log.warning("Gemini fallback %s refused the request: %s", model, exc)
+                    if not (limited and self.fallback_models):
+                        raise  # a bad request, or nowhere else to go: retrying won't help
+                    # The free tier's limit is per model ("...PerProjectPerModel"): each fallback has its own.
+                    # Rest the main model for as long as Google asks, and use the others meanwhile. Never the
+                    # same model again now: that only burns quota.
+                    self._main_down_until = time.monotonic() + _retry_after(exc)
+                    log.warning("Gemini %s is at its per-minute limit; using %s for %.0f s", model,
+                                ", ".join(self.fallback_models), _retry_after(exc))
+                    plan = [m for m in plan[:attempt + 1] if m] + [m for m in self.fallback_models
+                                                                   if m not in plan[:attempt + 1]]
+                    error = exc
+                    continue
+                log.warning("Gemini fallback %s refused the request: %s", model, _short(exc))
                 error = error or exc
                 continue
             if model != self.model:

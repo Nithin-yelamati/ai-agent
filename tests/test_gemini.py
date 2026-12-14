@@ -345,12 +345,45 @@ def test_a_fallback_that_refuses_the_request_doesnt_hide_the_real_error():
         generate(llm, [LLMMessage(role="user", content="x")])
 
 
-def test_rate_limits_never_go_to_the_fallback():
-    err = genai_errors.ClientError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
-    llm = with_fallbacks([err], reply(types.Part(text="never")))
-    with pytest.raises(genai_errors.ClientError):
+def rate_limited(retry="37.39") -> genai_errors.ClientError:
+    return genai_errors.ClientError(429, {"error": {
+        "code": 429, "status": "RESOURCE_EXHAUSTED",
+        "message": f"Quota exceeded for metric: generate_content_free_tier_requests, limit: 15. Please retry in "
+                   f"{retry}s.",
+        "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+            {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}})
+
+
+def test_a_model_at_its_per_minute_limit_hands_over_to_the_fallback_and_rests(monkeypatch):
+    """The free tier's limit is per model, so a fallback still has its own; the main model is never asked again
+    at once (that burns quota) and rests for as long as Google asked."""
+    now = [1000.0]
+    monkeypatch.setattr("app.agents.gemini.time.monotonic", lambda: now[0])
+    llm = with_fallbacks([rate_limited()], reply(types.Part(text="from fb1")), reply(types.Part(text="again fb1")),
+                         reply(types.Part(text="main again")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "from fb1"
+    assert [r["model"] for r in llm.client.models.requests] == ["m", "fb1"]
+    assert generate(llm, [LLMMessage(role="user", content="y")]).text == "again fb1"  # resting: fallback first
+    assert [r["model"] for r in llm.client.models.requests][-1] == "fb1"
+    now[0] += 38  # Google said 37.39 s
+    assert generate(llm, [LLMMessage(role="user", content="z")]).text == "main again"
+    assert [r["model"] for r in llm.client.models.requests][-1] == "m"
+
+
+def test_when_every_model_is_at_its_limit_the_rate_limit_is_raised():
+    llm = with_fallbacks([rate_limited(), rate_limited(), rate_limited()], reply(types.Part(text="never")))
+    with pytest.raises(genai_errors.ClientError) as err:
         generate(llm, [LLMMessage(role="user", content="x")])
-    assert [r["model"] for r in llm.client.models.requests] == ["m"]
+    assert err.value.code == 429
+    assert [r["model"] for r in llm.client.models.requests] == ["m", "fb1", "fb2"]  # each once, never twice
+
+
+def test_retry_after_reads_googles_wait():
+    from app.agents.gemini import _retry_after
+
+    assert _retry_after(rate_limited("37.39")) == pytest.approx(37.39)
+    assert _retry_after(RuntimeError("429 no hint")) == 60.0
+    assert _retry_after(rate_limited("9000")) == 300.0  # capped
 
 
 def test_fallback_models_come_from_settings(monkeypatch):
@@ -365,3 +398,10 @@ def test_fallbacks_never_repeat_or_include_the_main_model():
     llm = GeminiLLM(model="main", client=FakeClient(), fallback_models=["a", "b", "main", "a", ""])
     assert llm.fallback_models == ["a", "b"]  # never itself, no repeats
     assert GeminiLLM(model="m", client=FakeClient()).fallback_models == []
+
+
+def test_log_lines_are_short():
+    from app.agents.gemini import _short
+
+    assert _short(rate_limited()) == "429 RESOURCE_EXHAUSTED"
+    assert _short(RuntimeError("line one\nline two")) == "line one"
