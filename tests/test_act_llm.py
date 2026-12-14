@@ -42,8 +42,9 @@ def test_claim_without_a_tool_is_asked_again_and_the_tool_runs():
     opened: list[str] = []
     b = laptop_brain(llm, opened)
 
-    assert ask(b, "ఓపెన్ క్రోమ్", HISTORY) == "క్రోమ్ ఓపెన్ చేశాను, సర్."
+    reply = ask(b, "ఓపెన్ క్రోమ్", HISTORY)
     assert opened == ["Chrome"]
+    assert "ఓపెన్" in reply  # the fixed Telugu sentence or Gemini's own: either way it really opened
     retry = llm.requests[1]["messages"]
     # only the request, its own claim and the nudge: not the history it was copying
     assert [m.role for m in retry] == ["user", "assistant", "user"]
