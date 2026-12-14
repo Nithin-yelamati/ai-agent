@@ -126,8 +126,7 @@ def test_confirmation_is_remembered_across_turns():
     llm = ScriptedLLM(
         call("ask_communication_agent", instruction="Call +919812345678 and ask if he is free at 6"),
         say("Should I call +919812345678 and ask if he's free at 6?"),
-        call("confirm_action", confirmation_id="conf1", approved=True),
-        say("Calling him now."),
+        say("Calling him now."),  # the "yes" itself is applied in code (clear_answer), not by the model
         say("You're welcome."),
     )
     b = brain(llm, [agent])
@@ -141,8 +140,9 @@ def test_confirmation_is_remembered_across_turns():
     history = [Turn("user", "Ask +919812345678 if he's free at 6"),
                Turn("assistant", "Should I call +919812345678 and ask if he's free at 6?")]
     assert collect(b.respond(ctx, history, "yes")) == ["Calling him now."]
-    assert context_of(llm, 2)["pending_confirmation"]["confirmation_id"] == "conf1"
     assert agent.confirmed == [("conf1", True)]
+    told = [m for m in llm.requests[2]["messages"] if m.role == "user"][-1].content
+    assert "already applied" in told and "pending_confirmation" not in context_of(llm, 2)
 
     collect(b.respond(ctx, history, "thanks"))
     assert "pending_confirmation" not in context_of(llm)  # cleared after confirm_action
@@ -408,7 +408,6 @@ def test_after_yes_the_remaining_steps_are_finished():
     llm = ScriptedLLM(
         call("ask_communication_agent", instruction="Call +919812345678, ask if free at 6"),
         say("Should I call Ravi and ask if he's free at 6?"),
-        call("confirm_action", confirmation_id="conf1", approved=True),
         call("ask_daily_agent", instruction="Remind me at 6 pm to meet Ravi"),
         say("Calling Ravi now, and I've set a reminder for 6."),
     )
@@ -417,8 +416,8 @@ def test_after_yes_the_remaining_steps_are_finished():
     collect(b.respond(local(), [], request))
     out = collect(b.respond(local(), [Turn("user", request), Turn("assistant", "Should I call Ravi...?")], "yes"))
     assert out == ["Calling Ravi now, and I've set a reminder for 6."]
-    pending = context_of(llm, 2)["pending_confirmation"]
-    assert pending["confirmation_id"] == "conf1" and pending["original_request"] == request
+    told = [m for m in llm.requests[2]["messages"] if m.role == "user"][-1].content
+    assert request in told  # the model is told the original request, to finish what's left
     assert comm.confirmed == [("conf1", True)] and daily.tasks  # step after the confirmation ran
 
 
@@ -426,7 +425,6 @@ def test_new_confirmation_after_yes_keeps_the_original_request():
     comm = FakeAgent()
     llm = ScriptedLLM(
         call("ask_communication_agent", instruction="call A"), say("Call A?"),
-        call("confirm_action", confirmation_id="conf1", approved=True),
         call("ask_communication_agent", instruction="call B"), say("Done A. Call B too?"),
         say("ok"),
     )

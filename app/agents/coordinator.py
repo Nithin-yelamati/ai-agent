@@ -254,6 +254,53 @@ def is_stop(text: str) -> bool:
     return bool(kept) and " ".join(kept) in _STOP_PHRASES
 
 
+# Answers to "Should I...?". A clear one is applied in code: left to the model, "Go ahead." sometimes got
+# the same question again instead of confirm_action (4 Dec log; 1 in 3 with real Gemini on 10 Dec).
+_YES = frozenset({
+    "yes", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "go ahead", "go", "do it", "proceed",
+    "confirm", "yes go ahead", "ok go ahead", "okay go ahead", "yes do it", "yes please", "please do",
+    "haan", "han", "ha", "haa", "ji haan", "theek hai", "thik hai", "kar do", "avunu", "sare", "cheyyi",
+    "हाँ", "हां", "हा", "जी हाँ", "जी हां", "ठीक है", "कर दो", "करो",
+    "అవును", "సరే", "హా", "హాం", "ఓకే", "చెయ్", "చెయ్యి", "చేయి", "చేయండి", "కానివ్వు", "అవును చెయ్",
+    "సరే చెయ్", "ఓకే చెయ్",
+})
+_NO = frozenset({
+    "no", "nope", "nah", "cancel", "cancel it", "don't", "dont", "do not", "don't do it", "no don't",
+    "leave it", "not now", "stop", "nahi", "nahin", "mat karo", "rehne do", "vaddu", "ledu",
+    "नहीं", "नही", "मत करो", "रहने दो", "कैंसल",
+    "వద్దు", "వద్దులే", "లేదు", "ఆపు", "చేయొద్దు", "చెయ్యొద్దు", "క్యాన్సిల్",
+})
+_ANSWER_FILLERS = frozenset({"jarvis", "hey", "please", "sir", "ji", "జీ", "సార్", "ప్లీజ్", "प्लीज़", "सर"})
+
+
+def clear_answer(text: str) -> bool | None:
+    """True / False for a plain yes / no ("Go ahead.", "సరే", "नहीं"), None for anything else."""
+    words = [w for w in _STOP_PUNCT.sub(" ", (text or "").lower()).split() if w not in _ANSWER_FILLERS]
+    if not words or len(words) > 4:
+        return None
+    said = " ".join(words)
+    if said in _YES:
+        return True
+    if said in _NO:
+        return False
+    return None
+
+
+ANSWERED_MARK = "It is already applied"
+
+
+def answered_note(pending: dict, approved: bool, result: dict) -> str:
+    """What the model is told after a yes/no was applied in code, so it only finishes what's left."""
+    note = (f"(That answers your question \"{pending.get('question', '')}\": "
+            f"{'yes' if approved else 'no'}. {ANSWERED_MARK}: "
+            f"{json.dumps(result, ensure_ascii=False, default=str)[:1500]}. Don't call confirm_action or "
+            f"ask again. Finish only the steps of the original request still left: "
+            f"\"{pending.get('original_request', '')}\".")
+    if not approved:
+        note += " The owner said no: skip the steps that depended on it."
+    return note + " Then reply in one short sentence.)"
+
+
 class Inbox:
     """What the owner adds while a background request is running (GAIA plan #2)."""
 
@@ -330,6 +377,8 @@ class ActLLM:
     async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]):
         response = await self.inner.generate(system=system, messages=messages, tools=tools)
         first_step = bool(messages) and messages[-1].role == "user"  # no tool has run in this request yet
+        if first_step and ANSWERED_MARK in messages[-1].content:  # a yes was applied in code: "Done" is true
+            return response
         if not (first_step and tools and not response.tool_calls and claims_action(response.text)):
             return response
         log.info("coordinator claimed an action without a tool (%r): asking again", response.text[:80])
@@ -829,20 +878,30 @@ class CoordinatorBrain:
         except Exception:  # memory is a bonus: never fail the reply because of it
             log.exception("memory lookup failed")
         log.info("timing memory_lookup=%.2fs", time.monotonic() - started)
+        coordinator = self.coordinator if on_laptop else self.phone_coordinator
         pending = self._get_pending(ctx.call_id)
-        if pending:
+        answer = clear_answer(user_text) if pending else None
+        applied: dict | None = None
+        said = user_text
+        if answer is not None:  # a plain yes/no to "Should I...?": apply it here, not via the model
+            applied = await coordinator.tools["confirm_action"].handler(
+                confirmation_id=pending["confirmation_id"], approved=answer)
+            log.info("confirmation %s answered %s in code", pending["confirmation_id"], answer)
+            said = f"{user_text}\n\n{answered_note(pending, answer, applied)}"
+        elif pending:
             context["pending_confirmation"] = pending
         messages = _messages(history)
-        messages.append(LLMMessage(role="user", content=f"{user_text}\n\nContext: "
+        messages.append(LLMMessage(role="user", content=f"{said}\n\nContext: "
                                    + json.dumps(context, ensure_ascii=False)))
 
-        coordinator = self.coordinator if on_laptop else self.phone_coordinator
         # Fixed sentences (English, Telugu, Hindi): only for a one-thing request on the laptop.
         instant = on_laptop and single_request(user_text)
         result = await coordinator.chat(messages, instant=instant, language=ctx.language or "en-IN")
         if inbox is not None:
             result = await self._finish_inbox(ctx.call_id, coordinator, messages, result, inbox)
         log.info("timing turn=%.2fs", time.monotonic() - started)
+        if applied is not None:
+            result.data.setdefault("confirm_action", applied)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
         request = pending["original_request"] if continuing else user_text
