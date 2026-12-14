@@ -54,9 +54,35 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "self_check": lambda a, r: r.get("summary"),
+    "add_todo": lambda a, r: f"Added {r['added_todo']} to your to-do list." if r.get("added_todo")
+    else f"{r['already_on_list']} is already on your to-do list." if r.get("already_on_list") else None,
+    "add_note": lambda a, r: "Noted." if r.get("saved_note") else None,
+    "set_bluetooth": lambda a, r: f"Bluetooth is {r['Bluetooth']}." if r.get("Bluetooth") in ("on", "off") else None,
+    "list_reminders": lambda a, r: _reminders(r.get("reminders")),
+    "disk_space": lambda a, r: _drives(r.get("drives")),
 }
 # Results said in English only: in Telugu / Hindi the LLM words them (a fixed "done" would hide them).
-ENGLISH_ONLY = {"self_check"}
+ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space"}
+SAY_AT_MOST = 3  # more reminders than this: the LLM groups them instead of a long list
+
+
+def _reminders(items) -> str | None:
+    if not isinstance(items, list):
+        return None
+    if not items:
+        return "You have no reminders."
+    if len(items) > SAY_AT_MOST:
+        return None
+    said = [f"{i['text']}, {i['when']}" if i.get("kind") != "alarm" else f"an alarm {i['when']}" for i in items]
+    if len(items) == 1:
+        return f"You have one reminder: {said[0]}."
+    return f"You have {len(items)} reminders: " + "; ".join(said) + "."
+
+
+def _drives(drives) -> str | None:
+    if not isinstance(drives, list) or not drives or any(d.get("note") for d in drives):
+        return None  # a nearly full drive: the LLM offers to help clear it
+    return "Free space: " + "; ".join(f"{d['drive']} {d['free_gb']:g} GB of {d['total_gb']:g} GB" for d in drives) + "."
 
 # Telugu / Hindi (Jai Surya): a short fixed sentence too, so a command said in Telugu doesn't wait
 # for one more Gemini call. Names stay as said ("YouTube ఓపెన్ చేశాను"); anything else is "done".
