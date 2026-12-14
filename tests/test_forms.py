@@ -201,3 +201,71 @@ def test_real_chrome_fills_and_submits():
         run(scenario())
     finally:
         forms.BROWSER = saved
+
+
+CUSTOM = """<!doctype html><html><body><form>
+ <label for=city>Current city</label>
+ <input id=city role=combobox aria-controls=city-list aria-autocomplete=list required
+   oninput="const l=document.getElementById('city-list'); l.innerHTML='';
+     ['Hyderabad','Hubli','Pune'].filter(c=>c.toLowerCase().startsWith(this.value.toLowerCase().slice(0,1)))
+     .forEach(c=>{const o=document.createElement('div'); o.setAttribute('role','option'); o.textContent=c;
+       o.onclick=()=>{document.getElementById('city').value=c; l.innerHTML='';}; l.appendChild(o);});">
+ <div id=city-list role=listbox></div>
+
+ <span id=np>Notice period</span>
+ <div role=combobox aria-labelledby=np aria-controls=np-list tabindex=0 id=np-box
+   onclick="document.getElementById('np-list').hidden=false">Select...</div>
+ <div id=np-list role=listbox hidden>
+   <div role=option onclick="document.getElementById('np-box').textContent=this.textContent;
+     this.parentElement.hidden=true">Immediate</div>
+   <div role=option onclick="document.getElementById('np-box').textContent=this.textContent;
+     this.parentElement.hidden=true">30 days</div>
+   <div role=option onclick="document.getElementById('np-box').textContent=this.textContent;
+     this.parentElement.hidden=true">60 days</div>
+ </div>
+
+ <button type=button id=up onclick="const i=document.createElement('input'); i.type='file';
+   i.onchange=()=>{document.getElementById('got').textContent=i.files[0].name;}; i.click();">Upload resume</button>
+ <span id=got></span>
+</form></body></html>"""
+
+
+def test_real_chrome_custom_dropdowns_and_upload_button(tmp_path):
+    pytest.importorskip("playwright")
+    resume = tmp_path / "Jai_Resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 test")
+    forms.PROFILE.save({"details": {"resume": str(resume)}})
+
+    async def scenario():
+        real = forms.FormBrowser(headless=True)
+        try:
+            page = await real.page()
+        except Exception as exc:
+            pytest.skip(f"no browser: {exc}")
+        forms.BROWSER = real
+        try:
+            await page.set_content(CUSTOM)
+            seen = await forms.read_form()
+            assert [(f["label"], f["type"]) for f in seen["fields"]] == [
+                ("Current city", "combobox"), ("Notice period", "combobox")]
+            assert "value" not in seen["fields"][1]  # "Select..." is not an answer
+            out = await forms.fill_form([
+                {"field": "Current city", "value": "hyderabad"}, {"field": "Notice period", "value": "30 days"},
+                {"field": "resume", "value": "resume"}])
+            assert out.get("problems") is None, out
+            assert await page.input_value("#city") == "Hyderabad"
+            assert await page.inner_text("#np-box") == "30 days"
+            assert await page.inner_text("#got") == "Jai_Resume.pdf"
+            assert out["still_required"] == []
+
+            bad = await forms.fill_form([{"field": "Notice period", "value": "90 days"}])
+            assert "Immediate" in bad["problems"][0]["error"]  # says what it can pick from
+            assert await page.inner_text("#np-box") == "30 days"  # unchanged
+        finally:
+            await real.close()
+
+    saved = forms.BROWSER
+    try:
+        run(scenario())
+    finally:
+        forms.BROWSER = saved

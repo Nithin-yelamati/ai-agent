@@ -29,6 +29,12 @@ ask before they run. `app/tools/forms.py` treats a button as final ("Submit", "P
 order"...) and asks before pressing it. Applying for a job asks for each job and warns when it was
 applied to before (`app/tools/jobs.py`).
 
+## Hourly limits on sending
+
+`app/agents/limits.py`: at most 20 messages (SMS, WhatsApp, email, a "send" button) and 6 phone calls in
+any hour, even when every one was approved. A failed send doesn't count, and messages to the owner's own
+phone aren't capped. This stops a runaway loop if a page ever talks the AI into one (`tests/test_limits.py`).
+
 ## Typing into terminals
 
 `app/tools/keyboard.py`: in a terminal window (Windows Terminal, PowerShell, cmd, Git Bash, WSL, PuTTY...)

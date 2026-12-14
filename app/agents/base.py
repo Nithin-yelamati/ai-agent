@@ -289,18 +289,27 @@ class ToolLoopAgent:
         args, problem = _check_args(tool, call.args or {})
         if problem:
             return {"error": problem}
+        from app.agents import limits
+
+        if (capped := limits.check(call.name)) is not None:  # too many sends this hour: stop a runaway
+            log.warning("%s: %s refused, hourly send limit reached", self.name, call.name)
+            return capped
         started = time.monotonic()
         try:
             out = tool.handler(**args)
             if inspect.isawaitable(out):
                 out = await asyncio.wait_for(out, timeout=tool.timeout)
         except TimeoutError:
+            limits.refund(call.name)
             return {"error": f"{call.name} timed out after {tool.timeout:.0f}s"}
         except Exception as exc:
+            limits.refund(call.name)
             log.exception("%s: tool %s failed", self.name, call.name)
             return {"error": f"{call.name} failed: {exc}"}
         finally:
             log.info("tool agent=%s tool=%s took=%.2fs", self.name, call.name, time.monotonic() - started)
+        if isinstance(out, dict) and out.get("error"):
+            limits.refund(call.name)  # not sent: doesn't count
         from app.agents.outside_text import label
 
         return label(call.name, out if isinstance(out, dict) else {"result": out})  # where outside text came from

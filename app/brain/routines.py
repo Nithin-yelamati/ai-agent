@@ -177,6 +177,31 @@ class InMemoryRoutineStore:
         return True
 
 
+class FileRoutineStore(InMemoryRoutineStore):
+    """Without Firestore on one laptop: routines kept in <data dir>/routines.json, so "every night at
+    10 ..." survives a restart. last_run is saved with each routine, so a restart doesn't run one twice."""
+
+    def __init__(self, name: str = "routines.json") -> None:
+        super().__init__()
+        from app.tools._shell import JsonStore
+
+        self._file = JsonStore(name, {"routines": {}})
+        for user_id, items in (self._file.load().get("routines") or {}).items():
+            self.routines[user_id] = {r["id"]: Routine.from_dict(r) for r in items if r.get("id")}
+
+    async def _write(self) -> None:
+        data = {"routines": {u: [asdict(r) for r in rs.values()] for u, rs in self.routines.items()}}
+        await asyncio.to_thread(self._file.save, data)
+
+    async def save(self, user_id: str, routine: Routine) -> None:
+        await super().save(user_id, routine)
+        await self._write()
+
+    async def delete(self, user_id: str, routine_id: str) -> None:
+        await super().delete(user_id, routine_id)
+        await self._write()
+
+
 class FirestoreRoutineStore:
     def __init__(self, client) -> None:
         self._db = client

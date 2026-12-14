@@ -18,7 +18,7 @@ import contextvars
 LOCKED: contextvars.ContextVar[bool] = contextvars.ContextVar("laptop_locked", default=False)
 
 LOCKED_OK = frozenset({
-    "get_weather", "get_news", "get_time",
+    "get_weather", "get_news", "get_time", "battery_status",
     "set_volume", "change_volume", "toggle_mute", "set_brightness", "change_brightness", "radio_status",
     "set_reminder", "set_alarm", "snooze_reminder", "lock_screen", "cancel_shutdown",
 })

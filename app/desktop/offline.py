@@ -430,6 +430,12 @@ def clean(text: str) -> str:
     return t.strip()
 
 
+def understands(text: str) -> bool:
+    """Is this one of the basic commands? (Only checks; runs nothing.)"""
+    t = clean(text)
+    return any(pattern.match(t) for pattern, _ in COMMANDS)
+
+
 async def handle(text: str, fast_only: bool = False) -> str | None:
     """Run a basic command; None if it isn't one (with fast_only: if it isn't one of FAST)."""
     t = clean(text)

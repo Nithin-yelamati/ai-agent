@@ -1,0 +1,6 @@
+# Keep line endings the same on every machine: LF in the repo and on disk, so Windows checkouts
+# don't print "LF will be replaced by CRLF" or make line-ending-only diffs.
+* text=auto eol=lf
+# cmd.exe needs CRLF in batch files
+*.bat text eol=crlf
+*.cmd text eol=crlf

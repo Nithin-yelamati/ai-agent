@@ -47,8 +47,9 @@ from app.agents.base import (
 from app.agents.clock_answers import clock_answer
 from app.agents.instant import instant_reply, single_request
 from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, search_tools
-from app.brain.memory import DEFAULT_USER, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
+from app.brain.memory import DEFAULT_USER, FileMemoryStore, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
+    FileRoutineStore,
     FirestoreRoutineStore,
     InMemoryRoutineStore,
     Routine,
@@ -526,9 +527,9 @@ class CoordinatorBrain:
             store = FirestoreMemoryStore(get_firestore(settings))
             routines: RoutineStore = FirestoreRoutineStore(get_firestore(settings))
         else:
-            log.warning("USE_FIRESTORE is off: contacts and memories are lost on restart")
-            store = InMemoryStore()
-            routines = InMemoryRoutineStore()
+            log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
+            store = FileMemoryStore()
+            routines = FileRoutineStore()
         return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),

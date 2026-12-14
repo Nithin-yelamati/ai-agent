@@ -27,6 +27,7 @@ def test_refusal_only_when_locked():
         assert run_tool(a, "read_email")["locked"] is True
         assert run_tool(a, "set_volume") == {"volume": 30}
         assert locked.refusal("ask_laptop_agent") is None and locked.refusal("confirm_action") is None
+        assert locked.refusal("battery_status") is None  # "how much battery?" works locked too
     finally:
         locked.LOCKED.reset(token)
 

@@ -265,6 +265,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         from app.voice.stt import DeepgramSTT
 
         stt = DeepgramSTT(settings.deepgram_api_key)
+        from app.voice.offline_stt import with_offline_stt
+
+        stt = with_offline_stt(stt)  # Vosk on the laptop when Deepgram can't be reached (if installed)
 
     text_mode = args.mode == "text"
     options = AssistantOptions(
@@ -399,38 +402,51 @@ async def next_frame(mic, limit: float | None = None) -> bytes:
 
 
 # "stop listening for 20 minutes": muted until this time.monotonic() deadline (0 = no pause).
-_paused = {"until": 0.0}
+# "shown": the widget / tray already say "Paused" since the assistant last went idle.
+_paused = {"until": 0.0, "shown": False}
 
 
-def _apply_pause(controls) -> bool:
-    """Start a pause the offline brain asked for, end one that ran out; True while paused."""
+def _apply_pause(controls, status=None, idle: bool = True) -> bool:
+    """Start a pause the offline brain asked for, end one that ran out; True while paused. status (the
+    assistant's on_status) hears "paused" / "idle", so the widget and the tray icon show it."""
+    import datetime as dt
     import time
 
     from app.desktop import offline
 
+    say = status or (lambda kind, text: None)
     now = time.monotonic()
     minutes = offline.take_pause_request()
     if minutes > 0:
-        _paused["until"] = now + minutes * 60
+        _paused["until"], _paused["shown"] = now + minutes * 60, False
         if controls is not None:
             controls.muted.set()
+        say("info", f"Not listening until {(dt.datetime.now() + dt.timedelta(minutes=minutes)):%H:%M}")
     if not _paused["until"]:
         return False
     if controls is not None and not controls.muted.is_set():
         _paused["until"] = 0.0  # unmuted from the tray: the pause is over
+        say("state", "idle")
         return False
     if now >= _paused["until"]:
         _paused["until"] = 0.0
         if controls is not None:
             controls.muted.clear()
         log.info("Listening again after the pause")
+        say("state", "idle")
         return False
+    if not idle:
+        _paused["shown"] = False  # still answering; it goes idle (and says "Ready") after
+    elif not _paused["shown"]:
+        _paused["shown"] = True
+        say("state", "paused")
     return True
 
 
 async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.Namespace, controls, detector):
-    paused = _apply_pause(controls)
-    if assistant.state is State.IDLE and (paused or (controls is not None and controls.muted.is_set())):
+    idle = assistant.state is State.IDLE
+    paused = _apply_pause(controls, getattr(assistant, "_on_status", None), idle)
+    if idle and (paused or (controls is not None and controls.muted.is_set())):
         return  # muted from the tray or paused by voice: ignore the wake word
     if detector is not None and assistant.state is not State.LISTENING:
         if await asyncio.to_thread(detector.process, frame):

@@ -107,8 +107,11 @@ Scopes: read/write calendar events, read Gmail, send Gmail. Replies always ask f
    assistant has its own window with a saved profile (`<data dir>/browser-profile`). Log in to a site there
    once and it stays logged in. It uses your installed Chrome (or Edge), so there's no extra download.
 2. **`get_my_details`** fetches your saved details (name, email, phone, address...), and **`fill_form`** fills
-   everything it can in one go. This works for text boxes, dropdowns, radio buttons, checkboxes, dates, and
-   Google-Forms-style buttons.
+   everything it can in one go. This works for text boxes, dropdowns, radio buttons, checkboxes, dates,
+   Google-Forms-style buttons, custom dropdowns (the type-to-search or click-to-open lists on Workday,
+   Greenhouse and React sites: it opens the list and clicks the closest option, or says which options there
+   are), and file uploads ("resume" means your saved one; an "Upload resume" button with no file box behind
+   it works too, and no Windows file dialog appears).
 3. It tells you what's **still required** and asks you for it, and offers to remember new details
    (`save_my_details`).
 4. **`submit_form`** only runs after you say yes. Then it reads back what the page says, e.g. "Thanks, you're
@@ -119,8 +122,8 @@ you type them in that window yourself. Saved details stay on the laptop (`profil
 details and ID numbers (Aadhaar, PAN, passport) are never saved. Field matching is strict ("Shoe size" will
 never fill "Size").
 
-Limits: dropdowns built from custom widgets (not a real `<select>`) and file uploads aren't supported yet,
-and CAPTCHAs are for you to solve. For a multi-page form, say "next" and it submits the page (after a yes)
+Limits: CAPTCHAs are for you to solve, and a dropdown that isn't marked up as one for screen readers
+(no `role=combobox` / `role=option`) needs "click on ..." twice: once to open it, once on the choice. For a multi-page form, say "next" and it submits the page (after a yes)
 and reads the next one.
 
 ## Doing things on screen: comment, write, copy, ask an AI
@@ -236,8 +239,12 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   in/at ...", notes and to-dos, battery, and "stop listening". The plainest of these (volume, media keys,
   battery, the time...) also run at once when online, without waiting for the AI, in English, Telugu or Hindi. A command has to be the whole sentence, so "what's the time in London"
   waits for the AI instead of getting the local time.
-  Risky commands never run offline. Speech-to-text is a cloud service (Deepgram), so with no internet at
-  all use `--mode text`. Offline speech recognition (e.g. Vosk) is a possible next step.
+  Risky commands never run offline.
+  **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),
+  and it can still hear you once offline listening is set up (`app/voice/offline_stt.py`, Vosk on the laptop,
+  about 40 MB a language): `pip install vosk`, then unzip a small model from alphacephei.com/vosk/models into
+  `~/.ai-agent/vosk/en` (Indian English: `vosk-model-small-en-in-0.4`; Hindi `vosk-model-small-hi-0.22` into
+  `.../vosk/hi`). Deepgram is still used whenever it can be reached; it's much more accurate.
 - **Locked laptop**: while Windows is locked, a voice command can only do harmless things (volume, media,
   the time, weather, reminders, battery). Anything that opens, types, sends or reads your files waits until you unlock.
 
@@ -257,6 +264,4 @@ stopped too). Watches live inside Jarvis: if Jarvis is closed they stop. Each gi
 
 ## Not done yet
 
-- Custom (non-`<select>`) dropdowns and file uploads in web forms.
 - Reading WhatsApp and SMS aloud (no personal WhatsApp API; SMS goes through Nithin's Communication agent).
-- Offline speech-to-text.

@@ -342,3 +342,43 @@ def test_a_voice_pause_mutes_the_wake_word_then_ends(monkeypatch):
     clock[0] += 6 * 60
     asyncio.run(desktop._handle_frame(b"x", assistant, None, None, None))
     assert assistant.heard == 3
+
+
+def test_the_widget_and_tray_are_told_about_a_pause(monkeypatch):
+    import asyncio
+    import time
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import offline
+    from app.desktop.assistant import State
+
+    seen = []
+
+    class Assistant:
+        state = State.RESPONDING  # still saying "Okay, I won't listen..."
+
+        def __init__(self):
+            self._on_status = lambda kind, text: seen.append((kind, text))
+
+        async def on_audio(self, frame):
+            pass
+
+    clock = [500.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(desktop, "_paused", {"until": 0.0, "shown": False})
+    controls, assistant = Controls(), Assistant()
+
+    def frame():
+        asyncio.run(desktop._handle_frame(b"x", assistant, None, controls, None))
+
+    offline._pause["minutes"] = 10
+    frame()
+    assert seen[0][0] == "info" and seen[0][1].startswith("Not listening until ")
+    assert ("state", "paused") not in seen  # it says "Ready" when the answer ends: show Paused after that
+    assistant.state = State.IDLE
+    frame()
+    frame()
+    assert seen.count(("state", "paused")) == 1
+    clock[0] += 11 * 60
+    frame()
+    assert seen[-1] == ("state", "idle") and not controls.muted.is_set()

@@ -988,6 +988,16 @@ def test_stop_listening_for_a_while(monkeypatch):
 # ---- widget ----------------------------------------------------------------------------------
 
 
+def test_widget_remembers_the_last_few_steps():
+    history = []
+    for step in ("Done: open app", "Done: set volume", "Done: open app", "Done: take screenshot",
+                 "Done: lock screen"):
+        history = widget.earlier(history, step)
+    assert history == ["lock screen", "take screenshot", "open app"]  # newest first, no repeats, 3 at most
+    assert widget.STATE_LABELS["paused"][0].startswith("Paused")
+    assert widget.describe("state", "paused") == ("state", "paused")
+
+
 def test_widget_lines():
     assert widget.describe("state", "listening") == ("state", "listening")
     assert widget.describe("user", "open chrome") == ("heard", "open chrome")
