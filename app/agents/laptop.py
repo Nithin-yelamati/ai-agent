@@ -73,7 +73,9 @@ Rules:
   read_screen to see what is there. To post or send, use send_now with the button's words
   ("Comment", "Post", "Send") or "Enter"; the owner is asked first.
   click_on_screen also finds icon buttons by their name (a heart, a bell, a "Search" magnifier).
-  Several steps are fine: do them one after another, and stop and say so if one fails.
+  Several steps are fine: do them one after another, and stop and say so if one fails. When a step fails
+  and there's an obvious other way (open_website instead of open_app, other words), try it once, never the
+  exact same call again.
 - "Copy this", "paste it", "undo that", "save the file", "select everything": press_shortcut in the
   app in front. "What did I copy?": read_clipboard. "Copy that answer": copy_to_clipboard.
   To move text from one app to another: press_shortcut copy (or read_clipboard), switch_to_app,

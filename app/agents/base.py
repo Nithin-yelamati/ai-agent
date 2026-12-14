@@ -264,7 +264,18 @@ class ToolLoopAgent:
                            needs_confirmation=Confirmation(id=cid, question=question, agent=self.name))
 
     async def _run_tools(self, calls: list[ToolCall], messages: list[LLMMessage]):
-        results = await asyncio.gather(*(self._execute(c) for c in calls))  # in parallel
+        failed = _failed_calls(messages)
+
+        async def run(call: ToolCall) -> dict:
+            repeat = failed.get(_call_key(call))
+            if repeat and (repeat["times"] >= 2 or "timed out" not in repeat["error"]):
+                log.info("%s: not repeating %s, it already failed the same way", self.name, call.name)
+                return {"error": f"This exact {call.name} call already failed ({repeat['error'][:200]}). Don't "
+                                 "repeat it: try a different way if there is one (another tool, other words, another "
+                                 "site or app), or tell the owner plainly what didn't work and what is left."}
+            return await self._execute(call)
+
+        results = await asyncio.gather(*(run(c) for c in calls))  # in parallel
         for call, result in zip(calls, results, strict=True):
             messages.append(LLMMessage(role="tool", name=call.name, tool_call_id=call.id,
                                        content=json.dumps(result, ensure_ascii=False, default=str)))
@@ -337,6 +348,31 @@ def foreign_script(text: str) -> str | None:
             if script and script not in OWNER_SCRIPTS:
                 return script
     return None
+
+
+def _call_key(call: ToolCall) -> str:
+    return call.name + json.dumps(call.args or {}, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _failed_calls(messages: list[LLMMessage]) -> dict[str, dict]:
+    """Calls in this conversation whose result was an error: key -> {"times": n, "error": first error}.
+    Read from the messages themselves, so it holds across a confirmation too."""
+    calls: dict[str, ToolCall] = {}  # the latest assistant turn's calls: ids may repeat across turns
+    failed: dict[str, dict] = {}
+    for m in messages:
+        if m.role == "assistant":
+            calls = {c.id: c for c in (m.tool_calls or [])}
+            continue
+        if m.role != "tool" or m.tool_call_id not in calls:
+            continue
+        try:
+            result = json.loads(m.content or "{}")
+        except ValueError:
+            continue
+        if isinstance(result, dict) and result.get("error"):
+            entry = failed.setdefault(_call_key(calls[m.tool_call_id]), {"times": 0, "error": str(result["error"])})
+            entry["times"] += 1
+    return failed
 
 
 def _check_args(tool: Tool, args: dict) -> tuple[dict, str | None]:
