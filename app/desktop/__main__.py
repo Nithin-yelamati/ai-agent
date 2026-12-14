@@ -235,6 +235,14 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
               "or use --language en-IN / hi-IN.")
         return 1
 
+    # The wake word model loads alongside the rest of the start: right after login it is the slowest part
+    # (~15 s while the disk is busy), and nothing else needs it until listening begins.
+    # (run_in_executor starts the thread now; to_thread would wait for the event loop's next turn, after all of it)
+    wake = (asyncio.get_running_loop().run_in_executor(None, load_wake_detector, settings)
+            if args.mode == "wake" else None)
+    if wake is not None:
+        wake.add_done_callback(lambda t: t.cancelled() or t.exception())  # a failed start: no "never retrieved"
+
     from app.desktop.audio import NullOutput, NullTTS
 
     brain = load_brain(settings)
@@ -314,7 +322,7 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     mic = None
     try:
         # load the wake word first: "ready" (and the green tray icon) must mean it can hear you
-        detector = await asyncio.to_thread(load_wake_detector, settings) if args.mode == "wake" else None
+        detector = await wake if wake is not None else None
         await assistant.start()
         if text_mode:
             await _text_loop(assistant)

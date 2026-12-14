@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -344,6 +345,45 @@ def test_ready_only_after_the_wake_word_model_is_loaded(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(desktop.run(args, settings))
     assert events == ["wake model loaded", "ready", "listening with det"]
+
+
+def test_wake_word_model_loads_while_the_rest_starts(monkeypatch):
+    """Right after login the wake model takes ~15 s: it loads alongside the brain, not after it."""
+    import threading
+
+    from app.config import Settings
+    from app.desktop import __main__ as desktop
+    from app.desktop.assistant import LocalAssistant
+
+    loading = threading.Event()
+    seen = {}
+
+    def slow_wake(settings):
+        loading.set()
+        time.sleep(0.3)
+        return "det"
+
+    real_load_brain = desktop.load_brain
+
+    def load_brain(settings):
+        seen["wake loading while the brain was built"] = loading.wait(2)
+        return real_load_brain(settings)
+
+    async def fake_start(self):
+        pass
+
+    async def fake_voice_loop(assistant, args, settings, controls=None, detector=None):
+        seen["detector"] = detector
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(desktop, "load_wake_detector", slow_wake)
+    monkeypatch.setattr(desktop, "load_brain", load_brain)
+    monkeypatch.setattr(LocalAssistant, "start", fake_start)
+    monkeypatch.setattr(desktop, "_voice_loop", fake_voice_loop)
+    settings = Settings(deepgram_api_key="dg", use_firestore=False, brain_impl="app.brain.stub:StubBrain")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(desktop.run(parse_args(["--background", "--silent", "--no-offline"]), settings))
+    assert seen == {"wake loading while the brain was built": True, "detector": "det"}
 
 
 def test_a_silent_microphone_restarts_jarvis_instead_of_leaving_it_deaf():
