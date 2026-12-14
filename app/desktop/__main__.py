@@ -318,6 +318,12 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         if hasattr(brain, "offline_announce"):  # "the AI is down" for a background request: do it offline if we can
             announce = brain.offline_announce(announce)
         real_brain.announce = announce
+    watching = None
+    from app.desktop import watchers
+
+    if watchers.enabled() and hasattr(real_brain, "announce") and real_brain.announce is not None:
+        # battery low, a download finished: said without being asked (and sent to the phone when away)
+        watching = asyncio.ensure_future(watchers.watch(real_brain.announce))
     if settings.learn_from_conversations and hasattr(real_brain, "memory") and hasattr(real_brain, "llm"):
         from app.brain.learning import learn_safely
 
@@ -335,6 +341,8 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         else:
             mic = await _voice_loop(assistant, args, settings, controls, detector)
     finally:
+        if watching is not None:
+            watching.cancel()
         await assistant.close()
         if mic is not None:
             mic.close()

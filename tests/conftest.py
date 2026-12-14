@@ -83,3 +83,9 @@ def fresh_send_limits():
     limits.reset()
     yield
     limits.reset()
+
+
+@pytest.fixture(autouse=True)
+def no_watchers(monkeypatch):
+    """Tests that start Jarvis don't watch the real battery and Downloads folder (test_watchers turns them on)."""
+    monkeypatch.setenv("WATCHERS", "off")
