@@ -18,7 +18,11 @@ def world(monkeypatch):
     """A laptop where everything works; tests break one thing at a time."""
     state = {"gemini": (200, 0.3), "deepgram": (200, 0.3), "online": True, "google": True,
              "mic": {"seconds_since_sound": 0.1, "loudest": 900}, "vosk": ["en"], "asked": []}
-    settings = types.SimpleNamespace(gemini_api_key="g-key", deepgram_api_key="d-key")
+    settings = types.SimpleNamespace(gemini_api_key="g-key", deepgram_api_key="d-key", elevenlabs_api_key="e-key")
+    from app.voice import free_voice
+
+    monkeypatch.setattr(free_voice, "voice_state", {"refused_at": None, "reason": ""})
+    state["voice"] = free_voice.voice_state
     monkeypatch.setattr("app.config.get_settings", lambda: settings)
     state["settings"] = settings
 
@@ -48,8 +52,8 @@ def check() -> dict:
 def test_all_working(world):
     r = check()
     assert r["problems"] == [] and r["notes"] == []
-    assert r["summary"] == ("Everything's working: microphone, internet, Gemini, Deepgram, offline listening, "
-                            "Gmail and Calendar.")
+    assert r["summary"] == ("Everything's working: microphone, internet, Gemini, Deepgram, offline listening in "
+                            "English, Gmail and Calendar.")
 
 
 def test_never_says_or_returns_a_key(world):
@@ -114,6 +118,20 @@ def test_a_hanging_request_is_cut_off(world, monkeypatch):
     r, took = asyncio.run(timed())  # (asyncio.run itself then waits for the abandoned thread)
     assert took < 0.9
     assert "Gemini isn't answering" in r["problems"]
+
+
+def test_voice_says_when_elevenlabs_credit_ran_out(world):
+    import datetime as dt
+
+    world["voice"].update(refused_at=dt.datetime(2026, 12, 14, 21, 5),
+                          reason="ElevenLabs refused (401) quota_exceeded: You have 0 credits remaining")
+    r = check()
+    assert r["problems"] == []  # it still talks, with the free voice
+    assert "the ElevenLabs credit is used up (at 21:05), so I speak with the free voice" in r["notes"]
+    world["voice"].update(refused_at=dt.datetime(2026, 12, 14, 21, 5), reason="ElevenLabs refused (401) unauthorized")
+    assert "ElevenLabs refused the key (at 21:05)" in check()["notes"][0]
+    world["settings"].elevenlabs_api_key = ""
+    assert "no ElevenLabs key, so I speak with the free voice" in check()["notes"]
 
 
 def test_offline_google_and_limits(world):

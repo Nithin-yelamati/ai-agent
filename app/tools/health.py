@@ -99,6 +99,26 @@ async def _deepgram(key: str):
     return ("deepgram", False, "Deepgram isn't answering, so I can only understand basic English commands")
 
 
+async def _voice(key: str):
+    """ElevenLabs (Jarvis's own voice) or the free one: from what happened when Jarvis last spoke (checking the
+    credit needs a permission keys often don't have, and a test sentence would spend credit)."""
+    from app.voice.free_voice import voice_state
+
+    if not key:
+        return ("voice", None, "no ElevenLabs key, so I speak with the free voice")
+    if not voice_state["refused_at"]:
+        return None  # spoke fine, or hasn't spoken yet
+    reason = voice_state["reason"]
+    when = voice_state["refused_at"].strftime("%H:%M")
+    if "quota_exceeded" in reason:
+        why = "the ElevenLabs credit is used up"
+    elif "401" in reason or "403" in reason:
+        why = "ElevenLabs refused the key"
+    else:
+        why = "ElevenLabs didn't answer"
+    return ("voice", None, f"{why} (at {when}), so I speak with the free voice")
+
+
 async def _offline_listening():
     from app.voice.offline_stt import installed_models
 
@@ -109,7 +129,8 @@ async def _offline_listening():
     languages = installed_models()
     if not languages:
         return ("offline listening", None, "offline listening has no language model")
-    return ("offline listening", True, "offline listening")
+    names = {"en": "English", "te": "Telugu", "hi": "Hindi"}
+    return ("offline listening", True, "offline listening in " + ", ".join(names.get(x, x) for x in languages))
 
 
 def _google_login() -> bool | None:
@@ -154,7 +175,7 @@ async def self_check() -> dict:
 
     s = get_settings()
     checks = [_microphone(), _internet(), _gemini(s.gemini_api_key), _deepgram(s.deepgram_api_key),
-              _offline_listening(), _google(), _send_limits()]
+              _offline_listening(), _google(), _send_limits(), _voice(s.elevenlabs_api_key)]
     results = await asyncio.gather(*checks, return_exceptions=True)
     working, problems, notes = [], [], []
     for r in results:

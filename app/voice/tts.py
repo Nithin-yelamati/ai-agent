@@ -49,7 +49,17 @@ class ElevenLabsTTS:
             headers={"xi-api-key": self._key},
             json={"text": text, "model_id": self.model_for(language)},
         ) as resp:
-            resp.raise_for_status()
+            if getattr(resp, "status_code", 200) >= 400:  # say why: "quota_exceeded" reads better than "401"
+                import httpx
+
+                await resp.aread()
+                try:
+                    detail = resp.json().get("detail") or {}
+                except ValueError:
+                    detail = {}
+                why = f"{detail.get('code') or detail.get('status') or ''}: {detail.get('message') or ''}".strip(": ")
+                raise httpx.HTTPStatusError(f"ElevenLabs refused ({resp.status_code}) {why}".strip(),
+                                            request=resp.request, response=resp)
             async for chunk in resp.aiter_bytes():
                 if chunk:
                     yield chunk

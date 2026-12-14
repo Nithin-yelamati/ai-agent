@@ -131,3 +131,41 @@ def test_deepgram_keyterms_query():
     q = parse_qs(build_listen_query(language="en", model="nova-3", encoding="linear16", sample_rate=16000,
                                     keyterms=many))
     assert len(q["keyterm"]) == MAX_KEYTERMS
+
+
+def test_elevenlabs_refusal_says_why():
+    import asyncio
+
+    import httpx
+    import pytest
+
+    from app.voice.tts import ElevenLabsTTS
+
+    class Resp:
+        status_code = 401
+        request = httpx.Request("POST", "https://api.elevenlabs.io/v1/text-to-speech/v/stream")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def aread(self):
+            return b""
+
+        def json(self):
+            return {"detail": {"code": "quota_exceeded", "message": "You have 0 credits remaining"}}
+
+    class Client:
+        def stream(self, *a, **kw):
+            return Resp()
+
+    tts = ElevenLabsTTS("k", "v", "m", client=Client())
+
+    async def say():
+        return [c async for c in tts.stream("hi", "en-IN")]
+
+    with pytest.raises(httpx.HTTPStatusError) as err:
+        asyncio.run(say())
+    assert str(err.value) == "ElevenLabs refused (401) quota_exceeded: You have 0 credits remaining"
