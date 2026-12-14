@@ -310,8 +310,14 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
     real_brain = _unwrap(brain)
     if hasattr(real_brain, "announce"):
-        # slow requests finish in the background and are announced when done ("On it, sir")
-        real_brain.announce = assistant.announce
+        # slow requests finish in the background and are announced when done ("On it, sir"); when the owner
+        # is away from the laptop (locked, or idle 5 min) the result also goes to their phone
+        from app.desktop.away import also_to_phone
+
+        announce = also_to_phone(assistant.announce)
+        if hasattr(brain, "offline_announce"):  # "the AI is down" for a background request: do it offline if we can
+            announce = brain.offline_announce(announce)
+        real_brain.announce = announce
     if settings.learn_from_conversations and hasattr(real_brain, "memory") and hasattr(real_brain, "llm"):
         from app.brain.learning import learn_safely
 
