@@ -139,7 +139,22 @@ def test_tray_menu_mute_and_quit(monkeypatch, tmp_path):
     assert controls.quit_requested.is_set()
 
 
-def test_background_restarts_after_errors_and_quits(monkeypatch, tmp_path):
+@pytest.fixture
+def mics(monkeypatch):
+    """Every look for a microphone (each one re-reads the device list) and what it finds."""
+    from app.desktop import audio
+
+    found = {"answers": [], "looks": []}
+
+    def fake_mic_available(device=None, *, refresh=False):
+        found["looks"].append((device, refresh))
+        return found["answers"].pop(0) if found["answers"] else True
+
+    monkeypatch.setattr(audio, "mic_available", fake_mic_available)
+    return found
+
+
+def test_background_restarts_after_errors_and_quits(monkeypatch, tmp_path, mics):
     monkeypatch.setitem(sys.modules, "pystray", None)
     monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
     attempts = []
@@ -171,20 +186,13 @@ def test_background_waits_instead_of_looping_on_setup_errors(monkeypatch, tmp_pa
     assert code == 0 and attempts == [1]
 
 
-def test_background_waits_for_a_microphone_then_starts(monkeypatch, tmp_path):
+def test_background_waits_for_a_microphone_then_starts(monkeypatch, tmp_path, mics):
     from app.desktop import __main__ as desktop_main
     from app.desktop import audio
 
     monkeypatch.setitem(sys.modules, "pystray", None)
     monkeypatch.setattr(desktop_main, "MIC_POLL_SECONDS", 0)
-    checks = iter([False, False, True])  # headset connected on the third look
-    looked = []
-
-    def fake_mic_available(device=None, *, refresh=False):
-        looked.append((device, refresh))
-        return next(checks)
-
-    monkeypatch.setattr(audio, "mic_available", fake_mic_available)
+    mics["answers"] = [False, False, True]  # headset connected on the third look
     attempts = []
 
     async def fake_run(args, settings, controls=None, extra_status=None):
@@ -198,7 +206,32 @@ def test_background_waits_for_a_microphone_then_starts(monkeypatch, tmp_path):
     monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
     code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None, tmp_path / "j.log"), 5))
     assert code == 0 and len(attempts) == 2
-    assert looked == [(None, True)] * 3  # re-reads the device list each time
+    assert mics["looks"] == [(None, True)] * 3  # re-reads the device list each time
+
+
+def test_background_restarts_quietly_with_the_new_mic_when_the_old_one_goes_silent(monkeypatch, tmp_path, mics,
+                                                                                  caplog):
+    from app.desktop.__main__ import MicStopped
+
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
+    attempts = []
+
+    async def fake_run(args, settings, controls=None, extra_status=None):
+        attempts.append(1)
+        if len(attempts) == 1:
+            assert mics["looks"] == []  # the first start uses the fresh list PortAudio just read
+            raise MicStopped("the microphone stopped sending sound")  # headset unplugged
+        assert mics["looks"] == [(None, True)]  # the restart re-read the devices first
+        controls.quit()
+        return 0
+
+    monkeypatch.setattr("app.desktop.__main__.run", fake_run)
+    with caplog.at_level(logging.INFO):
+        code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None,
+                                                           tmp_path / "j.log"), 5))
+    assert code == 0 and len(attempts) == 2
+    assert "stopped with an error" not in caplog.text and "Traceback" not in caplog.text
 
 
 def _fake_sounddevice(default_input):

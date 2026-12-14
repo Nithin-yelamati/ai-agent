@@ -458,14 +458,31 @@ async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.
 MIC_POLL_SECONDS = 3
 
 
-async def _wait_for_mic(device, controls) -> None:
-    """Returns once a microphone can be used (or Quit was clicked)."""
-    from app.desktop.audio import mic_available
+async def _mic_ready(device) -> bool:
+    """Re-reads the audio devices (a headset may have come or gone) and says if there's a mic to use."""
+    try:
+        from app.desktop.audio import mic_available
 
+        return await asyncio.to_thread(mic_available, device, refresh=True)
+    except Exception:  # no audio library here: let run() find out
+        log.debug("checking for a microphone failed", exc_info=True)
+        return True
+
+
+async def _wait_for_mic(device, controls, on_missing=None) -> None:
+    """Returns once a microphone can be used (or Quit was clicked). on_missing runs once if there's none yet.
+
+    Call it only while no audio stream is open: re-reading the device list closes them."""
+    told = False
     while not controls.quit_requested.is_set():
-        if await asyncio.to_thread(mic_available, device, refresh=True):
-            log.info("Microphone found; starting")
+        if await _mic_ready(device):
+            if told:
+                log.info("Microphone found; starting")
             return
+        if not told:
+            told = True
+            if on_missing is not None:
+                on_missing()
         await asyncio.sleep(MIC_POLL_SECONDS)
 
 
@@ -497,10 +514,26 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
             greeted = True
             tray.notify('Ready. Say "hey Jarvis".')
 
+    def no_mic() -> None:
+        log.warning("No microphone found; waiting for one to be plugged in or connected")
+        tray.set_state("error")
+        tray.notify("No microphone found. Plug in or connect a headset and Jarvis will start.")
+
+    device = _device(args.input_device)
     attempt = 0
     try:
         while not controls.quit_requested.is_set():
             attempt += 1
+            if attempt > 1:
+                # a restart: Windows may have renumbered its audio devices since (a headset plugged in or
+                # gone), and the old list would point at a device that isn't there. Re-read it first.
+                current["run"] = asyncio.ensure_future(_wait_for_mic(device, controls, no_mic))
+                try:
+                    await current["run"]
+                except asyncio.CancelledError:
+                    break
+                if controls.quit_requested.is_set():
+                    break
             started = time.monotonic()
             current["run"] = asyncio.ensure_future(run(args, settings, controls=controls, extra_status=status))
             try:
@@ -508,17 +541,10 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
             except asyncio.CancelledError:
                 break
             except NoMicrophone:
-                # nothing to listen with: wait for a mic instead of failing every minute
-                log.warning("No microphone found; waiting for one to be plugged in or connected")
-                tray.set_state("error")
-                tray.notify("No microphone found. Plug in or connect a headset and Jarvis will start.")
-                current["run"] = asyncio.ensure_future(_wait_for_mic(_device(args.input_device), controls))
-                try:
-                    await current["run"]
-                except asyncio.CancelledError:
-                    break
-                attempt = 0
+                attempt = 1  # the next round waits for a mic (and says so), with no extra delay
                 continue
+            except MicStopped:  # already logged; not a crash: start again with the mic that's there now
+                tray.set_state("starting")
             except Exception:
                 log.exception("Jarvis stopped with an error; restarting soon")
                 tray.set_state("error")
