@@ -5,11 +5,13 @@ the laptop's microphone goes to Vosk instead, so "hey Jarvis, volume 40" still w
 (app/desktop/offline.py) answers. After a failure Deepgram is skipped for RETRY_AFTER seconds, so each
 wake doesn't wait for another failed connection first.
 
-Setup (once; about 40 MB per language):
+Setup (once; about 40-60 MB per language):
     pip install vosk
     Download a small model from https://alphacephei.com/vosk/models and unzip it so the folder
     <data dir>/vosk/en (or hi, te...) holds its "am" and "conf" folders. Indian English:
-    vosk-model-small-en-in-0.4; Hindi: vosk-model-small-hi-0.22.
+    vosk-model-small-en-in-0.4; Hindi: vosk-model-small-hi-0.22; Telugu: vosk-model-small-te-0.42.
+In auto language mode every installed language listens at once (MultiSession); the Telugu and Hindi
+models are limited to their offline commands' words for the command check, like English.
 Nothing changes until both are there.
 """
 
@@ -41,6 +43,32 @@ COMMAND_WORDS = {"en": (
     "minute hour an half copy paste undo save remind me in at note to do add percent full and go back "
     "reload scroll zoom new tab " + _NUMBERS)}
 UNKNOWN = "[unk]"
+
+
+def command_words(language: str) -> str | None:
+    """The words a model's second recognizer is limited to: the English list, or for Telugu / Hindi every word
+    in their offline commands (app/desktop/offline.SPOKEN_FAST), so the two never drift apart."""
+    if language in COMMAND_WORDS:
+        return COMMAND_WORDS[language]
+    script = {"te": "\u0c00-\u0c7f", "hi": "\u0900-\u097f"}.get(language)
+    if script is None:
+        return None
+    import re
+
+    from app.desktop.offline import SPOKEN_FAST
+
+    words = {w.strip("\u200c") for pattern, _ in SPOKEN_FAST for w in re.findall(f"[{script}\u200c]+", pattern.pattern)}
+    words = {w for w in words if len(w) > 1 and "\u200c" not in w}  # not "అన్‌" from "అన్‌?మ్యూట్"
+    return " ".join(sorted(words)) or None
+
+
+def understood_in(language: str):
+    """Is this text an offline command? English: the offline commands; Telugu / Hindi: their spoken ones."""
+    if language in ("te", "hi"):
+        from app.desktop.offline import spoken_fast
+
+        return lambda text: spoken_fast(text) is not None
+    return None  # pick_text's default: app.desktop.offline.understands
 
 
 def pick_text(open_text: str, command_text: str, understood=None) -> str:
@@ -81,20 +109,118 @@ class VoskSTT:
                    sample_rate: int = 16000, keyterms: list[str] | None = None) -> VoskSession:
         if encoding != "linear16":
             raise ValueError("offline speech recognition needs 16-bit PCM (the laptop microphone)")
+        if (language or "").split("-")[0].lower() in ("multi", "auto", ""):
+            languages = installed_models()
+            if len(languages) > 1:  # English, Telugu, Hindi... all hear it; the one that's a command wins
+                order = sorted(languages, key=lambda k: LANGUAGE_ORDER.index(k) if k in LANGUAGE_ORDER else 99)
+                return await MultiSession.open(self, order, on_event, sample_rate)
         path = model_dir(language)
         if path is None:
             raise RuntimeError("no offline speech model (see app/voice/offline_stt.py)")
+        return await self._session(path, on_event, sample_rate)
+
+    async def _session(self, path: Path, on_event: OnEvent, sample_rate: int) -> VoskSession:
         if path not in self._models:
             self._models[path] = await asyncio.to_thread(self._load_model, path)
+        words = command_words(path.name)
+        if path.name in COMMANDS_ONLY and words:
+            # Offline, Telugu / Hindi are understood only as commands, so one recognizer limited to their words
+            # is enough (11/11 and 10/10 on spoken commands, against 6/11 and 6/10 for the open one) and costs
+            # far less than two. Other speech comes out as "[unk]", which is dropped.
+            recognizer = self._make_recognizer(self._models[path], sample_rate, words)
+            return VoskSession(recognizer, on_event, None, understood_in(path.name), drop_unknown=True)
         recognizer = self._make_recognizer(self._models[path], sample_rate)
-        words = COMMAND_WORDS.get(path.name)
         commands = self._make_recognizer(self._models[path], sample_rate, words) if words else None
-        return VoskSession(recognizer, on_event, commands)
+        return VoskSession(recognizer, on_event, commands, understood_in(path.name))
+
+
+COMMANDS_ONLY = ("te", "hi")  # languages whose offline model only listens for the offline commands' words
+
+
+# Auto mode: which language's command wins when more than one model heard one (English first: its model
+# rarely turns Telugu or Hindi into an English command; then the owner's Telugu).
+LANGUAGE_ORDER = ["en", "te", "hi"]
+MULTI_GRACE = 0.7  # seconds to wait for the other models' final words after the first one's
+
+
+class MultiSession:
+    """Several languages' models hear the same audio. Each ends its sentence on its own; once all have (or
+    MULTI_GRACE after the first), the first text that is an offline command in its language is the one
+    heard, else the first language's text. Partial words come from the first language only."""
+
+    def __init__(self, on_event: OnEvent, languages: list[str], clock=None) -> None:
+        self.on_event, self.languages = on_event, languages
+        self.sessions: dict[str, VoskSession] = {}
+        self._finals: dict[str, str] = {}
+        self._decide: asyncio.Task | None = None
+        self.closed = False
+
+    @classmethod
+    async def open(cls, stt: VoskSTT, languages: list[str], on_event: OnEvent, sample_rate: int) -> MultiSession:
+        from app.tools._shell import data_dir
+
+        self = cls(on_event, languages)
+        for lang in languages:
+            self.sessions[lang] = await stt._session(data_dir() / "vosk" / lang, self._heard(lang), sample_rate)
+        return self
+
+    def _heard(self, lang: str) -> OnEvent:
+        async def on_event(event) -> None:
+            if not isinstance(event, Transcript):
+                return
+            if not event.is_final:
+                if lang == self.languages[0]:
+                    await self.on_event(event)
+                return
+            self._finals[lang] = event.text
+            if len(self._finals) == len(self.sessions):
+                await self._choose()
+            elif self._decide is None:
+                self._decide = asyncio.ensure_future(self._choose_later())
+        return on_event
+
+    async def _choose_later(self) -> None:
+        await asyncio.sleep(MULTI_GRACE)
+        await self._choose()
+
+    async def _choose(self) -> None:
+        if self._decide is not None and self._decide is not asyncio.current_task():
+            self._decide.cancel()
+        self._decide = None
+        finals, self._finals = self._finals, {}
+        text = choose(finals, self.languages)
+        if text and not self.closed:
+            await self.on_event(Transcript(text, is_final=True, speech_final=True))
+
+    async def send(self, audio: bytes) -> None:
+        if not self.closed:
+            await asyncio.gather(*(s.send(audio) for s in self.sessions.values()))
+
+    async def close(self) -> None:
+        self.closed = True
+        if self._decide is not None:
+            self._decide.cancel()
+        for s in self.sessions.values():
+            await s.close()
+
+
+def choose(finals: dict[str, str], languages: list[str]) -> str:
+    """The text that was heard: the first language (in order) whose words are one of its offline commands,
+    else the first language's words, else whatever any model heard."""
+    from app.desktop.offline import understands
+
+    for lang in languages:
+        text = finals.get(lang, "")
+        check = understood_in(lang) or understands
+        if text and check(text):
+            return text
+    return finals.get(languages[0]) or next((t for t in finals.values() if t), "")
 
 
 class VoskSession:
-    def __init__(self, recognizer, on_event: OnEvent, commands=None) -> None:
+    def __init__(self, recognizer, on_event: OnEvent, commands=None, understood=None, drop_unknown=False) -> None:
         self.recognizer, self.on_event, self.commands = recognizer, on_event, commands
+        self.understood, self.drop_unknown = understood, drop_unknown
         self._command_parts: list[str] = []
         self._lock = asyncio.Lock()  # FIFO: audio is recognised in the order it was sent
         self._partial = ""
@@ -107,16 +233,20 @@ class VoskSession:
             ended = await asyncio.to_thread(self._accept, audio)
             if ended:
                 text = json.loads(self.recognizer.Result()).get("text", "").strip()
+                if self.drop_unknown:
+                    text = " ".join(w for w in text.split() if w != UNKNOWN)
                 if self.commands is not None:
                     parts = [*self._command_parts, json.loads(self.commands.FinalResult()).get("text", "")]
                     self._command_parts = []
                     self.commands.Reset()
-                    text = pick_text(text, " ".join(p for p in parts if p).strip())
+                    text = pick_text(text, " ".join(p for p in parts if p).strip(), self.understood)
                 self._partial = ""
                 if text:
                     await self.on_event(Transcript(text, is_final=True, speech_final=True))
                 return
             partial = json.loads(self.recognizer.PartialResult()).get("partial", "").strip()
+            if self.drop_unknown:
+                partial = " ".join(w for w in partial.split() if w != UNKNOWN)
             if partial and partial != self._partial:
                 self._partial = partial
                 await self.on_event(Transcript(partial, is_final=False))
@@ -184,5 +314,6 @@ def _vosk_recognizer(model, sample_rate: int, words: str = ""):
     import vosk
 
     if words:
-        return vosk.KaldiRecognizer(model, sample_rate, json.dumps([words, UNKNOWN]))
+        # ensure_ascii=False: Vosk doesn't decode "\u0c35" escapes, so Telugu / Hindi words would all be "missing"
+        return vosk.KaldiRecognizer(model, sample_rate, json.dumps([words, UNKNOWN], ensure_ascii=False))
     return vosk.KaldiRecognizer(model, sample_rate)
