@@ -128,6 +128,8 @@ Confirmations:
   with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
   original_request that are still left; if {owner} said no, skip the steps that depended on it.
 - If you can't do something, say so plainly. Never claim something was done unless a tool said so.
+- If {owner} asks for the same thing again, do it again with the tool. Never answer that it's
+  "already open" or "already done": your earlier reply may not have worked.
 - An agent's result has tools_used: what it really did. Trust that, not its summary. If none of
   them does what was asked (e.g. it says it clicked a button, but it only read the screen and typed),
   tell {owner} it couldn't be done, and don't try the same thing again. A result with not_done
@@ -252,6 +254,55 @@ def is_stop(text: str) -> bool:
     return bool(kept) and " ".join(kept) in _STOP_PHRASES
 
 
+# Answers to "Should I...?". A clear one is applied in code: left to the model, "Go ahead." sometimes got
+# the same question again instead of confirm_action (4 Dec log; 1 in 3 with real Gemini on 10 Dec).
+_YES = frozenset({
+    "yes", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "go ahead", "go", "do it", "proceed",
+    "confirm", "yes go ahead", "ok go ahead", "okay go ahead", "yes do it", "yes please", "please do",
+    "haan", "han", "ha", "haa", "ji haan", "theek hai", "thik hai", "kar do", "avunu", "sare", "cheyyi",
+    "हाँ", "हां", "हा", "जी हाँ", "जी हां", "ठीक है", "कर दो", "करो",
+    "అవును", "సరే", "హా", "హాం", "ఓకే", "చెయ్", "చెయ్యి", "చేయి", "చేయండి", "కానివ్వు", "అవును చెయ్",
+    "సరే చెయ్", "ఓకే చెయ్",
+})
+_NO = frozenset({
+    "no", "nope", "nah", "cancel", "cancel it", "don't", "dont", "do not", "don't do it", "no don't",
+    "leave it", "not now", "stop", "nahi", "nahin", "mat karo", "rehne do", "vaddu", "ledu",
+    "नहीं", "नही", "मत करो", "रहने दो", "कैंसल",
+    "వద్దు", "వద్దులే", "లేదు", "ఆపు", "చేయొద్దు", "చెయ్యొద్దు", "క్యాన్సిల్",
+})
+_ANSWER_FILLERS = frozenset({"jarvis", "hey", "please", "sir", "ji", "జీ", "సార్", "ప్లీజ్", "प्लीज़", "सर"})
+
+
+def clear_answer(text: str) -> bool | None:
+    """True / False for a plain yes / no ("Go ahead.", "సరే", "नहीं"), None for anything else."""
+    words = [w for w in _STOP_PUNCT.sub(" ", (text or "").lower()).split() if w not in _ANSWER_FILLERS]
+    if not words or len(words) > 4:
+        return None
+    said = " ".join(words)
+    if said in _YES:
+        return True
+    if said in _NO:
+        return False
+    return None
+
+
+ANSWERED_MARK = "It is already applied"
+
+
+def answered_note(pending: dict, approved: bool, result: dict) -> str:
+    """What the model is told after a yes/no was applied in code, so it only finishes what's left."""
+    note = (f"(That answers your question \"{pending.get('question', '')}\": "
+            f"{'yes' if approved else 'no'}. {ANSWERED_MARK}: "
+            f"{json.dumps(result, ensure_ascii=False, default=str)[:1500]}. Don't call confirm_action or "
+            f"ask again. Finish only the steps of the original request still left: "
+            f"\"{pending.get('original_request', '')}\".")
+    if pending.get("already_done"):
+        note += f" Already done before the question, don't do again: {', '.join(pending['already_done'])}."
+    if not approved:
+        note += " The owner said no: skip the steps that depended on it."
+    return note + " Then reply in one short sentence.)"
+
+
 class Inbox:
     """What the owner adds while a background request is running (GAIA plan #2)."""
 
@@ -296,6 +347,48 @@ class InboxLLM:
             # messages is the loop's own list, so the note stays for the rest of the request
             messages.append(LLMMessage(role="user", content=inbox_note(self.owner, items)))
         return await self.inner.generate(system=system, messages=messages, tools=tools)
+
+
+# "Opening Chrome" with no tool call opens nothing. Earlier replies sit in the history as plain text
+# ("Opening Edge."), so the model can copy that and only *say* it (10 Dec log: 0/13 with real Gemini).
+_CLAIM = re.compile(
+    r"\b(opening|closing|searching|playing|launching|switching to|turning (on|off)|starting|sending|"
+    r"calling|setting (the |an? |your )?(volume|alarm|reminder|brightness|timer))\b"
+    r"|\bI'?ve (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
+    r"|చేస్తున్నాను|చేశాను|చేసాను|పెడుతున్నాను|పెట్టాను|తెరుస్తున్నాను|తెరిచాను"
+    r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी",
+    re.I)
+CLAIM_NUDGE = ("You said {said!r} but called no tool, so nothing happened. If a tool can do it, call it now; "
+               "otherwise say plainly that you can't.")
+
+
+def claims_action(text: str) -> bool:
+    return bool(text) and bool(_CLAIM.search(text))
+
+
+class ActLLM:
+    """The Coordinator's LLM: if the first answer to a request claims an action ("Opening Chrome")
+    without calling any tool, ask once more, so the tool really runs (or it says it can't)."""
+
+    def __init__(self, inner: LLM) -> None:
+        self.inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]):
+        response = await self.inner.generate(system=system, messages=messages, tools=tools)
+        first_step = bool(messages) and messages[-1].role == "user"  # no tool has run in this request yet
+        if first_step and ANSWERED_MARK in messages[-1].content:  # a yes was applied in code: "Done" is true
+            return response
+        if not (first_step and tools and not response.tool_calls and claims_action(response.text)):
+            return response
+        log.info("coordinator claimed an action without a tool (%r): asking again", response.text[:80])
+        # Without the earlier turns: their plain-text "Opening Edge." replies are what it copies.
+        # The request and its own claim ("Opening Chrome") still say what to do.
+        again = [messages[-1], LLMMessage(role="assistant", content=response.text),
+                 LLMMessage(role="user", content=CLAIM_NUDGE.format(said=response.text))]
+        return await self.inner.generate(system=system, messages=again, tools=tools)
 
 
 # What a specialist really did. Its reply is its own words ("I clicked Enable Editing"), so the
@@ -565,7 +658,8 @@ class CoordinatorBrain:
                 coordinator.tools[tool.name] = tool
             coordinator.instructions += TOOL_SEARCH_RULE
             llm = ToolSearchLLM(llm, index)
-        coordinator.llm = InboxLLM(llm, self.owner)  # the inbox note goes in first, then tools are chosen
+        # the inbox note goes in first, then tools are chosen; a claim with no tool is asked again
+        coordinator.llm = ActLLM(InboxLLM(llm, self.owner))
         return coordinator
 
     @property
@@ -786,26 +880,39 @@ class CoordinatorBrain:
         except Exception:  # memory is a bonus: never fail the reply because of it
             log.exception("memory lookup failed")
         log.info("timing memory_lookup=%.2fs", time.monotonic() - started)
+        coordinator = self.coordinator if on_laptop else self.phone_coordinator
         pending = self._get_pending(ctx.call_id)
-        if pending:
+        answer = clear_answer(user_text) if pending else None
+        applied: dict | None = None
+        said = user_text
+        if answer is not None:  # a plain yes/no to "Should I...?": apply it here, not via the model
+            applied = await coordinator.tools["confirm_action"].handler(
+                confirmation_id=pending["confirmation_id"], approved=answer)
+            log.info("confirmation %s answered %s in code", pending["confirmation_id"], answer)
+            said = f"{user_text}\n\n{answered_note(pending, answer, applied)}"
+        elif pending:
             context["pending_confirmation"] = pending
         messages = _messages(history)
-        messages.append(LLMMessage(role="user", content=f"{user_text}\n\nContext: "
+        messages.append(LLMMessage(role="user", content=f"{said}\n\nContext: "
                                    + json.dumps(context, ensure_ascii=False)))
+        asked_at = len(messages)  # the loop appends this request's steps to `messages`
 
-        coordinator = self.coordinator if on_laptop else self.phone_coordinator
         # Fixed sentences (English, Telugu, Hindi): only for a one-thing request on the laptop.
         instant = on_laptop and single_request(user_text)
         result = await coordinator.chat(messages, instant=instant, language=ctx.language or "en-IN")
         if inbox is not None:
             result = await self._finish_inbox(ctx.call_id, coordinator, messages, result, inbox)
         log.info("timing turn=%.2fs", time.monotonic() - started)
+        if applied is not None:
+            result.data.setdefault("confirm_action", applied)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
         request = pending["original_request"] if continuing else user_text
         if inbox is not None and inbox.received:
             request += " Also: " + "; ".join(inbox.received)  # so a "yes" later finishes these too
-        self._update_pending(ctx.call_id, result, request)
+        ran = [m.name for m in messages[asked_at:] if m.role == "tool" and m.name != "confirm_action"
+               and "needs_confirmation" not in m.content]  # a question asked is not a step done
+        self._update_pending(ctx.call_id, result, request, ran)
         if result.error == "max_steps":
             return _localized(TOO_MANY_STEPS, ctx.language)
         if result.error and result.error.startswith("llm_error"):
@@ -823,11 +930,17 @@ class CoordinatorBrain:
         self._pending.pop(call_id, None)
         return None
 
-    def _update_pending(self, call_id: str, result: AgentResult, request: str) -> None:
+    def _update_pending(self, call_id: str, result: AgentResult, request: str,
+                        ran: list[str] | None = None) -> None:
         asked = _confirmations(result)
         if asked:
             # keep the whole request, so after "yes" the coordinator can finish the steps left
-            self._pending[call_id] = ({**asked[-1], "original_request": request}, time.monotonic())
+            # (and what was already done, so a "yes" doesn't do those twice)
+            done = list(dict.fromkeys([*(ran or []), *(
+                name for name, value in result.data.items() if name != "confirm_action"
+                and not (isinstance(value, dict) and value.get("needs_confirmation")))]))
+            self._pending[call_id] = ({**asked[-1], "original_request": request, "already_done": done},
+                                      time.monotonic())
         elif "confirm_action" in result.data:
             self._pending.pop(call_id, None)
 
