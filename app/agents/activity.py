@@ -21,7 +21,8 @@ _lock = threading.Lock()
 
 # Reading and looking around: not "something I did" when the owner asks what happened.
 READ_ONLY_PREFIXES = ("read_", "list_", "get_", "find_", "recent_", "search_", "web_look", "youtube_choices",
-                      "download_status", "radio_status", "battery_status", "disk_space", "system_usage", "recall")
+                      "download_status", "radio_status", "battery_status", "disk_space", "system_usage", "recall",
+                      "self_check")
 INTERNAL = {"find_tool", "run_tool", "recent_activity"}
 
 

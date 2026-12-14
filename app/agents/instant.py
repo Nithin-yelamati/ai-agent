@@ -53,7 +53,10 @@ INSTANT_REPLIES: dict[str, Reply] = {
     if r.get("battery") and "percent" in r and not r.get("note") else None,
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
+    "self_check": lambda a, r: r.get("summary"),
 }
+# Results said in English only: in Telugu / Hindi the LLM words them (a fixed "done" would hide them).
+ENGLISH_ONLY = {"self_check"}
 
 # Telugu / Hindi (Jai Surya): a short fixed sentence too, so a command said in Telugu doesn't wait
 # for one more Gemini call. Names stay as said ("YouTube ఓపెన్ చేశాను"); anything else is "done".
@@ -98,7 +101,7 @@ def instant_reply(calls: list[tuple[Any, dict]], language: str = "en-IN") -> str
     parts = []
     for call, result in calls:
         make = INSTANT_REPLIES.get(call.name)
-        if make is None or not _clean(result):
+        if make is None or not _clean(result) or (localized and call.name in ENGLISH_ONLY):
             return None
         try:
             sentence = make(call.args or {}, result)

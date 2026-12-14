@@ -5,16 +5,42 @@ Imported lazily so the server and CI never need audio libraries.
 
 from __future__ import annotations
 
+import array
 import asyncio
 import logging
 import queue
 import threading
+import time
+from collections import deque
 
 from app.desktop.assistant import MIC_SAMPLE_RATE
 
 log = logging.getLogger(__name__)
 
 FRAME_SAMPLES = 1280  # 80 ms at 16 kHz: what openWakeWord expects, fine for Deepgram
+
+# (time.monotonic(), loudest sample) of the last ~10 s of mic frames, for "Jarvis, check yourself".
+_levels: deque[tuple[float, int]] = deque(maxlen=125)
+LEVEL_WINDOW = 10.0
+
+
+def mic_stats() -> dict | None:
+    """How the microphone has sounded lately, or None if no microphone has been opened."""
+    if not _levels:
+        return None
+    now = time.monotonic()
+    recent = [peak for at, peak in list(_levels) if now - at <= LEVEL_WINDOW]
+    return {"seconds_since_sound": round(now - _levels[-1][0], 1), "loudest": max(recent, default=0)}
+
+
+def default_input_name() -> str | None:
+    """The default recording device's name (from the list PortAudio already read)."""
+    try:
+        import sounddevice as sd
+
+        return str(sd.query_devices(kind="input")["name"])
+    except Exception:
+        return None
 
 
 def list_devices() -> str:
@@ -77,7 +103,10 @@ class MicInput:
     def _callback(self, indata, frames, time_info, status) -> None:  # PortAudio thread
         if status:
             log.debug("mic status: %s", status)
-        self._loop.call_soon_threadsafe(self._put, bytes(indata))
+        frame = bytes(indata)
+        samples = array.array("h", frame)
+        _levels.append((time.monotonic(), max(map(abs, samples), default=0)))
+        self._loop.call_soon_threadsafe(self._put, frame)
 
     def _put(self, frame: bytes) -> None:  # event-loop thread
         if self.queue.full():  # never block the audio thread; drop the oldest frame

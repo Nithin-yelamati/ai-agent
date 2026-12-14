@@ -181,6 +181,7 @@ small or unusual font may not be read; then say a nearby label, or scroll and tr
 |---|---|---|
 | "how much battery?" | `battery_status` | Answered at once, without the AI (also "బ్యాటరీ ఎంత ఉంది", "बैटरी कितनी है"). |
 | "how much space is left?" | `disk_space` | Every fixed drive; warns when one is under 10% free. |
+| "check yourself", "are you working?" | `self_check` | Answered at once, without the AI, online or offline: microphone (sending sound? muted?), internet, whether the Gemini and Deepgram keys work (a free request each; keys are never said), offline listening, the Gmail/Calendar sign-in and the hourly send limits. A slow service is mentioned, not called broken. Also `python -m app.tools.health`. |
 | "why is it slow?" | `system_usage` | Processor and memory use, and the apps using the most memory. |
 | "what's taking space in Downloads?" | `largest_files` | Biggest files and the folder's total. Read-only: it never deletes. Say "delete the second one" after, and that asks first. |
 | "how full is the Recycle Bin?" / "empty it" | `recycle_bin`, `empty_recycle_bin` | Emptying always asks first: it can't be undone. |

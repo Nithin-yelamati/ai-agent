@@ -144,6 +144,12 @@ async def _battery(m: re.Match) -> str:
     return said + (f" {r['note']}" if r.get("note") else "")
 
 
+async def _self_check(m: re.Match) -> str:
+    from app.tools.health import self_check
+
+    return (await self_check())["summary"]
+
+
 async def _battery_in(language: str) -> str:
     from app.agents.instant import BATTERY
 
@@ -333,6 +339,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
      _pause_listening),
     (_p(r"(?:how much |what(?:'s| is) (?:the |my )?)?(?:battery|charge)(?: (?:left|level|percentage|status))?|"
         r"how much (?:battery|charge) (?:do i have|is left)(?: now)?|(?:is it|am i) charging"), _battery),
+    (_p(r"(?:check|test|diagnose) yourself|(?:run )?(?:a )?(?:self[- ]?check|self[- ]?test|health check)|"
+        r"are you (?:working|ok|okay|alright)(?: properly)?|is everything (?:working|ok|okay)"), _self_check),
     (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
         r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
         r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
@@ -375,7 +383,8 @@ _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous 
             "Scrolling. Say stop when you want me to stop."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
-                             _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening})
+                             _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
+                             _self_check})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
