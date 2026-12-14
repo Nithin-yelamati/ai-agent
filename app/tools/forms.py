@@ -671,9 +671,37 @@ async def press_on_page(button: str, number: int = 0) -> dict:
     return await _guard(_click(button, int(number or 0), may_send=True))
 
 
+# Facts the owner asked Jarvis to remember ("remember my college is CBIT") that a form may need. Only these
+# kinds, and never anything _SECRET_WORDS / _DONT_SAVE would refuse to save.
+_FORM_FACT = re.compile(
+    r"\b(?:name|e-?mail|phone|mobile|number|address|city|town|state|pin ?code|zip|born|birthday|birth|age|"
+    r"gender|father|mother|college|university|school|degree|course|branch|semester|year|roll|cgpa|gpa|"
+    r"percentage|company|job|role|experience|skills?|linkedin|github|portfolio|website|nationality)\b", re.I)
+
+
+def _remembered_details() -> list[str]:
+    """Form-ish facts from the laptop's own memory file (memory.json; empty when memories are in Firestore)."""
+    from app.tools._shell import JsonStore
+
+    facts = JsonStore("memory.json", {"facts": {}}).load().get("facts") or {}
+    out = []
+    for items in facts.values():
+        for fact in items:
+            text = str(fact.get("text", "")).strip()
+            if text and _FORM_FACT.search(text) and not (_SECRET_WORDS.search(text) or _DONT_SAVE.search(text)):
+                out.append(text)
+    return out[:30]
+
+
 async def get_my_details() -> dict:
     details = PROFILE.load()["details"]
-    return {"details": details} if details else {"details": {}, "note": "No details saved yet."}
+    out: dict = {"details": details}
+    remembered = _remembered_details()
+    if remembered:  # "remember my college is CBIT" is here too, so the form doesn't ask again
+        out["remembered"] = remembered
+    if not details and not remembered:
+        out["note"] = "No details saved yet."
+    return out
 
 
 def _detail_key(name: str) -> str:
@@ -748,7 +776,9 @@ def get_tools() -> list[Tool]:
                     number={"type": "integer", "description": "which match, if several (1 = first)"}),
              press_on_page, confirm='Press "{button}" on the page now?', timeout=60),
         Tool("get_my_details",
-             "The owner's saved details for forms: name, email, phone, address, date of birth, etc.",
+             "The owner's saved details for forms: name, email, phone, address, date of birth, etc., plus "
+             "'remembered': things the owner asked you to remember that a form may need (use them; save a "
+             "missing detail with save_my_details only after asking).",
              params(), get_my_details),
         Tool("save_my_details",
              "Save one of the owner's details for future forms, e.g. name='email', value='me@example.com', or "

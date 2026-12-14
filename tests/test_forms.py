@@ -148,6 +148,25 @@ def test_my_details_never_store_secrets_or_ids():
     assert run(forms.forget_my_detail("My phone number")) == {"forgot": "phone_number"}
 
 
+def test_form_details_include_what_the_owner_asked_to_remember():
+    import asyncio as aio
+
+    from app.brain.memory import Fact, FileMemoryStore
+
+    store = FileMemoryStore()
+    for text in ("My college is CBIT, Hyderabad", "My father's name is Ramesh", "The wifi password is on the fridge",
+                 "My PAN number is ABCDE1234F", "I like filter coffee", "My github is github.com/jai"):
+        aio.run(store.save_fact("owner", Fact(text=text)))
+    out = run(forms.get_my_details())
+    assert sorted(out["remembered"]) == ["My college is CBIT, Hyderabad", "My father's name is Ramesh",
+                                         "My github is github.com/jai"]  # no password, no PAN, no coffee
+    assert "note" not in out
+
+
+def test_no_details_anywhere_says_so():
+    assert run(forms.get_my_details()) == {"details": {}, "note": "No details saved yet."}
+
+
 def test_agent_submits_only_after_yes(browser):
     llm = ScriptedLLM(call(("submit_form", {})))
     result = run(LaptopAgent(llm).run(Task("submit the form")))
