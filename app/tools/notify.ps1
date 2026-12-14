@@ -10,7 +10,21 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$data = Get-Content -LiteralPath $Store -Raw -Encoding UTF8 | ConvertFrom-Json
+# Jarvis's files are sealed with Windows DPAPI for this account (app/tools/sealed.py); plain ones still read.
+function Read-JarvisJson([string]$Path) {
+    $raw = (Get-Content -LiteralPath $Path -Raw -Encoding UTF8).Trim()
+    $prefix = 'JARVIS-DPAPI-1:'
+    if ($raw.StartsWith($prefix)) {
+        Add-Type -AssemblyName System.Security
+        $sealedBytes = [Convert]::FromBase64String($raw.Substring($prefix.Length))
+        $entropy = [Text.Encoding]::UTF8.GetBytes('ai-agent/jarvis')
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect($sealedBytes, $entropy, 'CurrentUser')
+        $raw = [Text.Encoding]::UTF8.GetString($plain)
+    }
+    return $raw | ConvertFrom-Json
+}
+
+$data = Read-JarvisJson $Store
 $item = $data.items.$Id
 if (-not $item) { exit 0 }  # cancelled meanwhile
 
@@ -34,7 +48,7 @@ if ($DryRun) { $xml; exit 0 }
 $tgFile = Join-Path (Split-Path -Parent $Store) 'telegram.json'
 if (Test-Path -LiteralPath $tgFile) {
     try {
-        $tg = Get-Content -LiteralPath $tgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $tg = Read-JarvisJson $tgFile
         if ($tg.token -and $tg.chat_id) {
             # Windows PowerShell 5.1 may still default to TLS 1.0, which Telegram refuses
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12

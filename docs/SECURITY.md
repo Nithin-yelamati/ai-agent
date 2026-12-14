@@ -82,6 +82,19 @@ text can't run commands by itself.
 - A microphone that stops sending audio for 15 s restarts the voice loop instead of leaving Jarvis deaf
   (`app/desktop/__main__.py`).
 
+## Files on the laptop
+
+What Jarvis keeps on the laptop is sealed with Windows DPAPI (`app/tools/sealed.py`): memories and contacts,
+routines, notes and to-dos, reminders, the form profile, applied jobs, the Telegram setting, the Google sign-in
+token and the activity log. Only the owner's Windows account can read them; another account on the laptop, or
+someone who copies the files off it, sees `JARVIS-DPAPI-1:` and unreadable text. There is no password to keep:
+Windows unlocks them when the owner signs in. Files from before are sealed at the next start.
+
+- If an administrator *resets* the Windows password (instead of the owner changing it), Windows can't unlock
+  them any more; Jarvis keeps the old file aside as `<name>.broken-<time>` and starts empty.
+- The files don't move to another laptop: there Jarvis starts empty.
+- Not sealed: `.env` (the keys; keep it private) and `google_client_secret.json` (Google's library reads it).
+
 ## Reporting a problem
 
 Tell Jai Surya (tools, laptop agent, desktop app), Nithin (voice, phone calls) or Hemanth (brain). Don't

@@ -580,6 +580,19 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
     return 0
 
 
+def _seal_existing_files() -> None:
+    """Files from before sealing: only this Windows account can read them from now on (app/tools/sealed.py)."""
+    try:
+        from app.tools import sealed
+        from app.tools._shell import data_dir
+
+        done = sealed.seal_existing(data_dir())
+        if done:
+            log.info("Sealed for this Windows account only: %s", ", ".join(done))
+    except Exception:
+        log.warning("couldn't seal the existing files; they are sealed when next saved", exc_info=True)
+
+
 def main_background(args: argparse.Namespace) -> int:
     from app.desktop.background import SingleInstance, setup_logging
 
@@ -589,6 +602,7 @@ def main_background(args: argparse.Namespace) -> int:
         log.info("Jarvis is already running; exiting")
         return 0
     log.info("Jarvis starting (background)")
+    _seal_existing_files()
     try:
         return asyncio.run(run_background(args, get_settings(), log_file))
     except KeyboardInterrupt:
