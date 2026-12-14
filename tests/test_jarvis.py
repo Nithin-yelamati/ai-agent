@@ -171,6 +171,76 @@ def test_background_waits_instead_of_looping_on_setup_errors(monkeypatch, tmp_pa
     assert code == 0 and attempts == [1]
 
 
+def test_background_waits_for_a_microphone_then_starts(monkeypatch, tmp_path):
+    from app.desktop import __main__ as desktop_main
+    from app.desktop import audio
+
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    monkeypatch.setattr(desktop_main, "MIC_POLL_SECONDS", 0)
+    checks = iter([False, False, True])  # headset connected on the third look
+    looked = []
+
+    def fake_mic_available(device=None, *, refresh=False):
+        looked.append((device, refresh))
+        return next(checks)
+
+    monkeypatch.setattr(audio, "mic_available", fake_mic_available)
+    attempts = []
+
+    async def fake_run(args, settings, controls=None, extra_status=None):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise audio.NoMicrophone("no microphone found")
+        controls.quit()
+        return 0
+
+    monkeypatch.setattr("app.desktop.__main__.run", fake_run)
+    monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
+    code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None, tmp_path / "j.log"), 5))
+    assert code == 0 and len(attempts) == 2
+    assert looked == [(None, True)] * 3  # re-reads the device list each time
+
+
+def _fake_sounddevice(default_input):
+    class PortAudioError(Exception):
+        pass
+
+    calls = []
+
+    def query_devices(device=None, kind=None):
+        dev = default_input if device is None else device
+        if dev == -1:
+            raise PortAudioError("Error querying device -1")
+        if isinstance(dev, str) and dev != "Headset":
+            raise ValueError("No input device matching")
+        return {"name": str(dev)}
+
+    return types.SimpleNamespace(PortAudioError=PortAudioError, query_devices=query_devices, calls=calls,
+                                 _terminate=lambda: calls.append("terminate"),
+                                 _initialize=lambda: calls.append("initialize"))
+
+
+def test_mic_available_spots_a_missing_default_microphone(monkeypatch):
+    from app.desktop import audio
+
+    sd = _fake_sounddevice(default_input=-1)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    assert audio.mic_available() is False
+    assert audio.mic_available("Headset") is True and audio.mic_available("Nope") is False
+    assert sd.calls == []
+    audio.mic_available(refresh=True)
+    assert sd.calls == ["terminate", "initialize"]
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(audio.NoMicrophone):
+            audio.MicInput(loop)
+    finally:
+        loop.close()
+
+    monkeypatch.setitem(sys.modules, "sounddevice", _fake_sounddevice(default_input=3))
+    assert audio.mic_available() is True
+
+
 # ---- start with Windows ---------------------------------------------------------------
 
 

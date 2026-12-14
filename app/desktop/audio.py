@@ -23,12 +23,39 @@ def list_devices() -> str:
     return str(sd.query_devices())
 
 
+class NoMicrophone(RuntimeError):
+    """No microphone to listen with: none plugged in, or Windows has no default recording device."""
+
+
+def mic_available(device: int | str | None = None, *, refresh: bool = False) -> bool:
+    """True if `device` (None = the default recording device) can be used as a microphone.
+
+    PortAudio reads the device list only once, so refresh=True re-reads it to notice a headset
+    that was connected since. Only refresh while no audio stream is open: it closes them all.
+    """
+    import sounddevice as sd
+
+    if refresh:
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception:
+            log.debug("re-reading audio devices failed", exc_info=True)
+    try:
+        sd.query_devices(device, kind="input")  # the default input is -1 when there is none
+        return True
+    except (sd.PortAudioError, ValueError):
+        return False
+
+
 class MicInput:
     """Pushes 80 ms frames of 16 kHz mono PCM into an asyncio.Queue."""
 
     def __init__(self, loop: asyncio.AbstractEventLoop, device: int | str | None = None) -> None:
         import sounddevice as sd
 
+        if not mic_available(device):
+            raise NoMicrophone(f"microphone {device!r} not found" if device is not None else "no microphone found")
         self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=200)  # ~16 s
         self.dropped = 0
         self._loop = loop

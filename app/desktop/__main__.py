@@ -455,10 +455,25 @@ async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.
     await assistant.on_audio(frame)
 
 
+MIC_POLL_SECONDS = 3
+
+
+async def _wait_for_mic(device, controls) -> None:
+    """Returns once a microphone can be used (or Quit was clicked)."""
+    from app.desktop.audio import mic_available
+
+    while not controls.quit_requested.is_set():
+        if await asyncio.to_thread(mic_available, device, refresh=True):
+            log.info("Microphone found; starting")
+            return
+        await asyncio.sleep(MIC_POLL_SECONDS)
+
+
 async def run_background(args: argparse.Namespace, settings: Settings, log_file) -> int:
     """Jarvis mode: tray icon + keep the assistant running, restarting it if it stops."""
     import time
 
+    from app.desktop.audio import NoMicrophone
     from app.desktop.background import Controls, Tray, retry_delay
 
     controls = Controls()
@@ -492,6 +507,18 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
                 code = await current["run"]
             except asyncio.CancelledError:
                 break
+            except NoMicrophone:
+                # nothing to listen with: wait for a mic instead of failing every minute
+                log.warning("No microphone found; waiting for one to be plugged in or connected")
+                tray.set_state("error")
+                tray.notify("No microphone found. Plug in or connect a headset and Jarvis will start.")
+                current["run"] = asyncio.ensure_future(_wait_for_mic(_device(args.input_device), controls))
+                try:
+                    await current["run"]
+                except asyncio.CancelledError:
+                    break
+                attempt = 0
+                continue
             except Exception:
                 log.exception("Jarvis stopped with an error; restarting soon")
                 tray.set_state("error")
