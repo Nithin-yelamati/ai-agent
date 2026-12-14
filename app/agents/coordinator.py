@@ -296,6 +296,8 @@ def answered_note(pending: dict, approved: bool, result: dict) -> str:
             f"{json.dumps(result, ensure_ascii=False, default=str)[:1500]}. Don't call confirm_action or "
             f"ask again. Finish only the steps of the original request still left: "
             f"\"{pending.get('original_request', '')}\".")
+    if pending.get("already_done"):
+        note += f" Already done before the question, don't do again: {', '.join(pending['already_done'])}."
     if not approved:
         note += " The owner said no: skip the steps that depended on it."
     return note + " Then reply in one short sentence.)"
@@ -893,6 +895,7 @@ class CoordinatorBrain:
         messages = _messages(history)
         messages.append(LLMMessage(role="user", content=f"{said}\n\nContext: "
                                    + json.dumps(context, ensure_ascii=False)))
+        asked_at = len(messages)  # the loop appends this request's steps to `messages`
 
         # Fixed sentences (English, Telugu, Hindi): only for a one-thing request on the laptop.
         instant = on_laptop and single_request(user_text)
@@ -907,7 +910,9 @@ class CoordinatorBrain:
         request = pending["original_request"] if continuing else user_text
         if inbox is not None and inbox.received:
             request += " Also: " + "; ".join(inbox.received)  # so a "yes" later finishes these too
-        self._update_pending(ctx.call_id, result, request)
+        ran = [m.name for m in messages[asked_at:] if m.role == "tool" and m.name != "confirm_action"
+               and "needs_confirmation" not in m.content]  # a question asked is not a step done
+        self._update_pending(ctx.call_id, result, request, ran)
         if result.error == "max_steps":
             return _localized(TOO_MANY_STEPS, ctx.language)
         if result.error and result.error.startswith("llm_error"):
@@ -925,11 +930,17 @@ class CoordinatorBrain:
         self._pending.pop(call_id, None)
         return None
 
-    def _update_pending(self, call_id: str, result: AgentResult, request: str) -> None:
+    def _update_pending(self, call_id: str, result: AgentResult, request: str,
+                        ran: list[str] | None = None) -> None:
         asked = _confirmations(result)
         if asked:
             # keep the whole request, so after "yes" the coordinator can finish the steps left
-            self._pending[call_id] = ({**asked[-1], "original_request": request}, time.monotonic())
+            # (and what was already done, so a "yes" doesn't do those twice)
+            done = list(dict.fromkeys([*(ran or []), *(
+                name for name, value in result.data.items() if name != "confirm_action"
+                and not (isinstance(value, dict) and value.get("needs_confirmation")))]))
+            self._pending[call_id] = ({**asked[-1], "original_request": request, "already_done": done},
+                                      time.monotonic())
         elif "confirm_action" in result.data:
             self._pending.pop(call_id, None)
 

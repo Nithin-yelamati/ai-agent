@@ -58,7 +58,7 @@ def test_go_ahead_closes_it_without_asking_again():
     assert ask(b, "Go ahead.", history) == "Done, sir."
     assert ran == [("set_volume", 50), ("close_app", "YouTube")]  # closed once, volume not set again
     told = last_user(llm, 2)
-    assert "already applied" in told
+    assert "already applied" in told and "set_volume" in told  # told what was done before the question
     assert "pending_confirmation" not in told
 
 
