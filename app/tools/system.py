@@ -352,14 +352,16 @@ def get_tools() -> list[Tool]:
              params(["level"], level=percent), set_volume),
         Tool("change_volume",
              "Turn the volume up or down by an amount: positive is louder, negative is quieter. "
-             "Use about 20 for a plain 'louder' / 'quieter'.",
+             "Use about 20 for a plain 'louder' / 'quieter', about 10 for 'a little' (కొంచెం, thoda, zara) and "
+             "about 40 for 'a lot' (బాగా, చాలా, bahut).",
              params(["by"], by={"type": "integer", "description": "-100 to 100"}), change_volume),
         Tool("toggle_mute", "Mute the speakers, or unmute them if they are muted.", params(), toggle_mute),
         Tool("set_brightness", "Set the laptop screen brightness from 0 to 100.",
              params(["level"], level=percent), set_brightness),
         Tool("change_brightness",
              "Make the screen brighter or dimmer by an amount: positive is brighter, negative is dimmer. "
-             "Use about 20 for a plain 'brighter' / 'dimmer'.",
+             "Use about 20 for a plain 'brighter' / 'dimmer', about 10 for 'a little' (కొంచెం, thoda, zara) and "
+             "about 40 for 'a lot' (బాగా, చాలా, bahut).",
              params(["by"], by={"type": "integer", "description": "-100 to 100"}), change_brightness),
         Tool("lock_screen", "Lock the laptop (shows the sign-in screen). Nothing is closed.",
              params(), lock_screen),
