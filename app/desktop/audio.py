@@ -106,7 +106,10 @@ class MicInput:
         frame = bytes(indata)
         samples = array.array("h", frame)
         _levels.append((time.monotonic(), max(map(abs, samples), default=0)))
-        self._loop.call_soon_threadsafe(self._put, frame)
+        try:
+            self._loop.call_soon_threadsafe(self._put, frame)
+        except RuntimeError:  # the event loop already closed (Jarvis restarting): a last frame, drop it
+            pass
 
     def _put(self, frame: bytes) -> None:  # event-loop thread
         if self.queue.full():  # never block the audio thread; drop the oldest frame

@@ -53,14 +53,14 @@ def last_user_text(request) -> str:
 
 def test_added_mid_task_is_read_before_the_next_step():
     async def scenario():
-        llm = SlowLLM(0.2, call("ask_web_agent", instruction="Find the cheapest train to Delhi on Friday"),
+        llm = SlowLLM(0.5, call("ask_web_agent", instruction="Find the cheapest train to Delhi on Friday"),
                       say("The cheapest train is the Telangana Express at 8 am, and Spotify is open."))
         b, announced = slow_brain(llm)
         assert await ask(b, "find the cheapest train to Delhi on Friday") == [
             "On it, sir. I'll tell you when it's done."]
         await asyncio.sleep(0.1)  # step 1 is still thinking
         assert await ask(b, "also open Spotify") == ["Okay, sir, I'll do that too."]
-        await asyncio.sleep(0.5)
+        await until(lambda: announced and b.background_tasks() == 0)
 
         assert len(llm.requests) == 2  # no extra LLM call: it rode along with step 2
         assert last_user_text(llm.requests[1]) == inbox_note("Hemanth", ["also open Spotify"])
@@ -72,14 +72,14 @@ def test_added_mid_task_is_read_before_the_next_step():
 
 def test_added_after_the_last_step_gets_one_more_round():
     async def scenario():
-        llm = SlowLLM(0.2, say("The cheapest train is at 8 am."),
+        llm = SlowLLM(0.5, say("The cheapest train is at 8 am."),
                       say("The cheapest train is at 8 am, and I set an alarm for 7."))
         b, announced = slow_brain(llm)
         await ask(b, "find the cheapest train to Delhi")
         await asyncio.sleep(0.1)  # its only step is running: too late to ride along
         await ask(b, "and set an alarm for 7")
         await ask(b, "and lower the volume")
-        await asyncio.sleep(0.6)
+        await until(lambda: announced and b.background_tasks() == 0)
 
         assert len(llm.requests) == 2
         second = llm.requests[1]["messages"]
@@ -95,8 +95,8 @@ def test_after_the_job_is_done_a_new_message_is_a_new_request():
         llm = SlowLLM(0.1, say("Found it."), say("It's 5 pm."))
         b, announced = slow_brain(llm)
         await ask(b, "find the train")
-        await asyncio.sleep(0.2)
-        assert announced == ["Found it."] and b._inboxes == {}
+        await until(lambda: announced and b._inboxes == {})
+        assert announced == ["Found it."]
         llm.delay = 0.0
         assert await ask(b, "what time is it in London") == ["It's 5 pm."]  # answered, not "I'll do that too"
 
@@ -119,25 +119,25 @@ def test_quick_replies_and_phone_calls_have_no_inbox():
 
 def test_each_conversation_has_its_own_inbox():
     async def scenario():
-        llm = SlowLLM(0.2, say("Found it."), say("It's 5 pm."))
+        llm = SlowLLM(0.5, say("Found it."), say("It's 5 pm."))
         b, _ = slow_brain(llm)
         await ask(b, "find the train", local(call_id="local_1"))
         await asyncio.sleep(0.08)
         out = await ask(b, "what time is it in London", local(call_id="local_2"))
         assert out == ["On it, sir. I'll tell you when it's done."]  # its own request, not an addition
-        await asyncio.sleep(0.5)
+        await until(lambda: b.background_tasks() == 0)
 
     asyncio.run(scenario())
 
 
 def test_added_in_telugu_gets_a_telugu_reply():
     async def scenario():
-        b, _ = slow_brain(SlowLLM(0.2, say("సరే"), say("అయింది")))
+        b, _ = slow_brain(SlowLLM(0.5, say("సరే"), say("అయింది")))
         await ask(b, "ట్రైన్ వెతుకు", local(language="te-IN"))
         await asyncio.sleep(0.08)
         assert await ask(b, "స్పాటిఫై కూడా ఓపెన్ చెయ్", local(language="te-IN")) == [
             "సరే, sir, అది కూడా చేస్తాను."]
-        await asyncio.sleep(0.6)
+        await until(lambda: b.background_tasks() == 0)
 
     asyncio.run(scenario())
 
@@ -145,13 +145,14 @@ def test_added_in_telugu_gets_a_telugu_reply():
 def test_waiting_for_a_yes_keeps_the_added_items_for_after_it():
     async def scenario():
         comm = FakeAgent()  # asks to confirm, like place_call
-        llm = SlowLLM(0.2, call("ask_communication_agent", instruction="Call Amma and ask about dinner"),
+        llm = SlowLLM(0.5, call("ask_communication_agent", instruction="Call Amma and ask about dinner"),
                       say("Should I call Amma and ask about dinner?"))
         b, announced = slow_brain(llm, [comm])
         await ask(b, "call Amma and ask if she had dinner")
-        await asyncio.sleep(0.3)  # step 2 (the question) is running
+        await until(lambda: len(llm.requests) == 1)  # step 1 answered (a request is counted when it answers)
+        await asyncio.sleep(0.1)  # step 2 (the question) is running: 0.5 s, so 0.4 s of margin
         await ask(b, "also text Ravi I'm late")
-        await asyncio.sleep(0.3)
+        await until(lambda: announced)
 
         assert announced == ["Should I call Amma and ask about dinner?"]  # the question comes first
         assert len(llm.requests) == 2  # no extra round while waiting for the yes

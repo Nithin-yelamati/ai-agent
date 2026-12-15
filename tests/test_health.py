@@ -197,3 +197,12 @@ def test_self_check_is_a_laptop_tool_and_a_fast_one():
 
     tool = next(t for t in laptop_tools() if t.name == "self_check")
     assert not getattr(tool, "confirm", None) and "self_check" in FAST_TOOLS
+
+
+def test_a_last_mic_frame_after_the_loop_closed_is_dropped_quietly(monkeypatch):
+    monkeypatch.setattr(audio, "_levels", audio.deque(maxlen=125))
+    loop = asyncio.new_event_loop()
+    loop.close()
+    mic = audio.MicInput.__new__(audio.MicInput)
+    mic._loop = loop
+    mic._callback(b"\x01\x00", 1, None, None)  # used to raise "Event loop is closed" in PortAudio's thread
