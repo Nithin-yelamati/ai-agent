@@ -15,6 +15,8 @@ import time
 log = logging.getLogger(__name__)
 
 CHUNK = 4096  # bytes of PCM per piece handed to the speaker
+# Why ElevenLabs last refused (for "Jarvis, check yourself"); empty while it speaks.
+voice_state: dict = {"refused_at": None, "reason": ""}
 SKIP_SECONDS = 600.0  # after ElevenLabs refuses, use the free voice for 10 minutes before trying again
 
 
@@ -60,11 +62,15 @@ class LaptopVoice:
                 async for chunk in self.primary.stream(text, language):
                     spoke = True
                     yield chunk
+                voice_state.update(refused_at=None, reason="")
                 return
             except Exception as exc:
                 if spoke or self.backup is None:
                     raise  # half a sentence already out (or no backup): nothing better to do
                 self._skip_until = self.clock() + SKIP_SECONDS
+                import datetime as dt
+
+                voice_state.update(refused_at=dt.datetime.now(), reason=str(exc))
                 log.warning("voice: ElevenLabs failed (%s); using the free voice for the next %d min",
                             (str(exc).splitlines() or [type(exc).__name__])[0], SKIP_SECONDS // 60)
         if self.backup is None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import os
 import re
 import threading
@@ -55,6 +56,18 @@ def client_secrets_path() -> Path:
     return Path(os.environ.get("GOOGLE_CLIENT_SECRETS") or data_dir() / "google_client_secret.json")
 
 
+def _read_token() -> dict:
+    from app.tools import sealed
+
+    return json.loads(sealed.unseal(token_path().read_text(encoding="utf-8")))
+
+
+def _save_token(text: str) -> None:
+    from app.tools import sealed
+
+    token_path().write_text(sealed.seal(text), encoding="utf-8")  # only this Windows account can read it
+
+
 def is_connected() -> bool:
     return bool(_services) or token_path().exists()
 
@@ -63,10 +76,10 @@ def _credentials():
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
-    creds = Credentials.from_authorized_user_file(str(token_path()), SCOPES)
+    creds = Credentials.from_authorized_user_info(_read_token(), SCOPES)
     if not creds.valid and creds.expired and creds.refresh_token:
         creds.refresh(Request())
-        token_path().write_text(creds.to_json(), encoding="utf-8")
+        _save_token(creds.to_json())
     return creds
 
 
@@ -97,7 +110,7 @@ def login() -> None:
     if not secrets.exists():
         raise SystemExit(f"Put your OAuth client file at {secrets} first (see docs/TOOLS.md).")
     creds = InstalledAppFlow.from_client_secrets_file(str(secrets), SCOPES).run_local_server(port=0)
-    token_path().write_text(creds.to_json(), encoding="utf-8")
+    _save_token(creds.to_json())
     print(f"Google connected. Login saved to {token_path()}")
 
 

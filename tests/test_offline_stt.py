@@ -171,5 +171,134 @@ def test_english_sessions_also_run_the_command_recognizer():
         await session.send(b"END")
         await stt.open("hi-IN", "", on_event)
     run(go())
-    assert made == [False, True, False]  # Hindi: no command list for it
+    assert made == [False, True, True]  # Hindi: one recognizer, limited to its offline commands' words
     assert events[-1] == Transcript("volume forty", True, True)  # the open words: already a command
+
+
+# ---- Telugu / Hindi offline: every installed language listens in auto mode ----------------------------------
+
+
+def test_telugu_and_hindi_command_words_come_from_their_offline_commands():
+    te, hi = offline_stt.command_words("te").split(), offline_stt.command_words("hi").split()
+    assert {"వాల్యూమ్", "పెంచు", "చెయ్యి", "బ్యాటరీ", "వినడం", "ఆపు"} <= set(te)
+    assert {"आवाज़", "बढ़ाओ", "करो", "अगला", "गाना", "सुनना"} <= set(hi)
+    assert not any("‌" in w or len(w) < 2 for w in te + hi)  # no regex fragments
+    assert offline_stt.command_words("ta") is None
+
+
+@pytest.mark.parametrize("finals, heard", [
+    ({"en": "when i do", "te": "వెనక్కి వెళ్ళు", "hi": "विनय की केवल"}, "వెనక్కి వెళ్ళు"),  # Telugu command
+    ({"en": "ghana", "te": "పిచ్", "hi": "पिछला गाना"}, "पिछला गाना"),  # Hindi command
+    ({"en": "how much battery", "te": "మార్చ్ బ్యాటరీ", "hi": "बैटरी"}, "how much battery"),  # English first
+    ({"en": "call mother", "te": "కాల్", "hi": "कॉल"}, "call mother"),  # nobody's command: the English words
+    ({"te": "వాల్యూమ్ పెంచు"}, "వాల్యూమ్ పెంచు"),  # only one model heard anything
+])
+def test_the_language_whose_words_are_a_command_wins(finals, heard):
+    assert offline_stt.choose(finals, ["en", "te", "hi"]) == heard
+
+
+class SaysPerModel(FakeRecognizer):
+    """Each language's model hears something different; the command-word recognizer hears nothing useful."""
+
+    TEXT = {"en": "when i do", "te": "వెనక్కి వెళ్ళు", "hi": "विनय की केवल"}
+
+    def Result(self):
+        return json.dumps({"text": self.TEXT[self.model]})
+
+    def FinalResult(self):
+        return json.dumps({"text": "[unk]"})
+
+    def PartialResult(self):
+        return json.dumps({"partial": f"{self.model}…" if self.heard else ""})
+
+
+def test_auto_mode_listens_in_every_installed_language_and_reports_one_sentence(monkeypatch):
+    for lang in ("en", "te", "hi"):
+        install_model(lang)
+    events = []
+
+    async def on_event(e):
+        events.append(e)
+
+    async def go():
+        stt = offline_stt.VoskSTT(load_model=lambda path: path.name, make_recognizer=SaysPerModel)
+        session = await stt.open("multi", "", on_event)
+        assert isinstance(session, offline_stt.MultiSession) and session.languages == ["en", "te", "hi"]
+        await session.send(b"vol")
+        await session.send(b"END")
+        await session.close()
+    run(go())
+    partials = [e.text for e in events if not e.is_final]
+    finals = [e.text for e in events if e.is_final]
+    assert partials == ["en…"]  # partial words from the first language only
+    assert finals == ["వెనక్కి వెళ్ళు"]  # one sentence: the one that is a command
+
+
+def test_a_model_that_heard_nothing_doesnt_hold_up_the_answer(monkeypatch):
+    install_model("en")
+    install_model("te")
+    monkeypatch.setattr(offline_stt, "MULTI_GRACE", 0.05)
+    events = []
+
+    class TeluguOnly(SaysPerModel):
+        TEXT = {"en": "", "te": "వాల్యూమ్ పెంచు"}
+
+    async def on_event(e):
+        events.append(e)
+
+    async def go():
+        stt = offline_stt.VoskSTT(load_model=lambda path: path.name, make_recognizer=TeluguOnly)
+        session = await stt.open("multi", "", on_event)
+        await session.send(b"END")
+        await asyncio.sleep(0.2)
+        await session.close()
+    run(go())
+    assert [e.text for e in events if e.is_final] == ["వాల్యూమ్ పెంచు"]
+
+
+def test_telugu_listens_only_for_its_command_words_and_drops_unknown_speech():
+    install_model("te")
+    made, events = [], []
+
+    class Heard(FakeRecognizer):
+        def Result(self):
+            return json.dumps({"text": "[unk] వాల్యూమ్ పెంచు [unk]"})
+
+    def make(model, rate, words=""):
+        made.append(words)
+        return Heard(model, rate, words)
+
+    async def on_event(e):
+        events.append(e)
+
+    async def go():
+        stt = offline_stt.VoskSTT(load_model=lambda p: "m", make_recognizer=make)
+        session = await stt.open("te-IN", "", on_event)
+        await session.send(b"END")
+    run(go())
+    assert len(made) == 1 and "వాల్యూమ్" in made[0]  # only the command-word recognizer
+    assert events[-1] == Transcript("వాల్యూమ్ పెంచు", True, True)
+
+
+def test_command_words_reach_vosk_unescaped(monkeypatch):
+    seen = {}
+
+    class FakeVosk:
+        @staticmethod
+        def KaldiRecognizer(model, rate, grammar=None):
+            seen["grammar"] = grammar
+
+    monkeypatch.setitem(sys.modules, "vosk", FakeVosk)
+    offline_stt._vosk_recognizer("m", 16000, "వాల్యూమ్ पेंचु")
+    assert "వాల్యూమ్" in seen["grammar"] and "\\u" not in seen["grammar"]  # Vosk can't read "\u0c35" escapes
+
+
+def test_a_fixed_language_or_one_model_still_uses_a_single_session():
+    install_model("en")
+
+    async def go():
+        stt = offline_stt.VoskSTT(load_model=lambda path: path.name, make_recognizer=FakeRecognizer)
+        assert isinstance(await stt.open("multi", "", lambda e: None), offline_stt.VoskSession)  # only English
+        install_model("te")
+        assert isinstance(await stt.open("te-IN", "", lambda e: None), offline_stt.VoskSession)
+    run(go())

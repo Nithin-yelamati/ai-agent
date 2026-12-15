@@ -235,6 +235,14 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
               "or use --language en-IN / hi-IN.")
         return 1
 
+    # The wake word model loads alongside the rest of the start: right after login it is the slowest part
+    # (~15 s while the disk is busy), and nothing else needs it until listening begins.
+    # (run_in_executor starts the thread now; to_thread would wait for the event loop's next turn, after all of it)
+    wake = (asyncio.get_running_loop().run_in_executor(None, load_wake_detector, settings)
+            if args.mode == "wake" else None)
+    if wake is not None:
+        wake.add_done_callback(lambda t: t.cancelled() or t.exception())  # a failed start: no "never retrieved"
+
     from app.desktop.audio import NullOutput, NullTTS
 
     brain = load_brain(settings)
@@ -314,7 +322,7 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     mic = None
     try:
         # load the wake word first: "ready" (and the green tray icon) must mean it can hear you
-        detector = await asyncio.to_thread(load_wake_detector, settings) if args.mode == "wake" else None
+        detector = await wake if wake is not None else None
         await assistant.start()
         if text_mode:
             await _text_loop(assistant)
@@ -455,10 +463,42 @@ async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.
     await assistant.on_audio(frame)
 
 
+MIC_POLL_SECONDS = 3
+
+
+async def _mic_ready(device) -> bool:
+    """Re-reads the audio devices (a headset may have come or gone) and says if there's a mic to use."""
+    try:
+        from app.desktop.audio import mic_available
+
+        return await asyncio.to_thread(mic_available, device, refresh=True)
+    except Exception:  # no audio library here: let run() find out
+        log.debug("checking for a microphone failed", exc_info=True)
+        return True
+
+
+async def _wait_for_mic(device, controls, on_missing=None) -> None:
+    """Returns once a microphone can be used (or Quit was clicked). on_missing runs once if there's none yet.
+
+    Call it only while no audio stream is open: re-reading the device list closes them."""
+    told = False
+    while not controls.quit_requested.is_set():
+        if await _mic_ready(device):
+            if told:
+                log.info("Microphone found; starting")
+            return
+        if not told:
+            told = True
+            if on_missing is not None:
+                on_missing()
+        await asyncio.sleep(MIC_POLL_SECONDS)
+
+
 async def run_background(args: argparse.Namespace, settings: Settings, log_file) -> int:
     """Jarvis mode: tray icon + keep the assistant running, restarting it if it stops."""
     import time
 
+    from app.desktop.audio import NoMicrophone
     from app.desktop.background import Controls, Tray, retry_delay
 
     controls = Controls()
@@ -482,16 +522,37 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
             greeted = True
             tray.notify('Ready. Say "hey Jarvis".')
 
+    def no_mic() -> None:
+        log.warning("No microphone found; waiting for one to be plugged in or connected")
+        tray.set_state("error")
+        tray.notify("No microphone found. Plug in or connect a headset and Jarvis will start.")
+
+    device = _device(args.input_device)
     attempt = 0
     try:
         while not controls.quit_requested.is_set():
             attempt += 1
+            if attempt > 1:
+                # a restart: Windows may have renumbered its audio devices since (a headset plugged in or
+                # gone), and the old list would point at a device that isn't there. Re-read it first.
+                current["run"] = asyncio.ensure_future(_wait_for_mic(device, controls, no_mic))
+                try:
+                    await current["run"]
+                except asyncio.CancelledError:
+                    break
+                if controls.quit_requested.is_set():
+                    break
             started = time.monotonic()
             current["run"] = asyncio.ensure_future(run(args, settings, controls=controls, extra_status=status))
             try:
                 code = await current["run"]
             except asyncio.CancelledError:
                 break
+            except NoMicrophone:
+                attempt = 1  # the next round waits for a mic (and says so), with no extra delay
+                continue
+            except MicStopped:  # already logged; not a crash: start again with the mic that's there now
+                tray.set_state("starting")
             except Exception:
                 log.exception("Jarvis stopped with an error; restarting soon")
                 tray.set_state("error")
@@ -519,6 +580,19 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
     return 0
 
 
+def _seal_existing_files() -> None:
+    """Files from before sealing: only this Windows account can read them from now on (app/tools/sealed.py)."""
+    try:
+        from app.tools import sealed
+        from app.tools._shell import data_dir
+
+        done = sealed.seal_existing(data_dir())
+        if done:
+            log.info("Sealed for this Windows account only: %s", ", ".join(done))
+    except Exception:
+        log.warning("couldn't seal the existing files; they are sealed when next saved", exc_info=True)
+
+
 def main_background(args: argparse.Namespace) -> int:
     from app.desktop.background import SingleInstance, setup_logging
 
@@ -528,6 +602,7 @@ def main_background(args: argparse.Namespace) -> int:
         log.info("Jarvis is already running; exiting")
         return 0
     log.info("Jarvis starting (background)")
+    _seal_existing_files()
     try:
         return asyncio.run(run_background(args, get_settings(), log_file))
     except KeyboardInterrupt:

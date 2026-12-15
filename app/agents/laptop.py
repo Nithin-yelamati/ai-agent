@@ -18,6 +18,7 @@ from app.tools import (
     downloads,
     files,
     forms,
+    health,
     jobs,
     keyboard,
     screen,
@@ -140,6 +141,7 @@ Rules:
   When a drive is nearly full, offer largest_files (Downloads first) and recycle_bin, and delete only
   what the owner names (delete_file / empty_recycle_bin ask first). Never close apps to free memory
   unless the owner says which.
+- "Check yourself", "are you working?", "why can't you hear me?": self_check.
 - "Undo that" / "put it back" right after a move or rename is undo_file_change.
 - "What did you do today?" / "did you send it?" is recent_activity: answer from it, never from memory.
 - If a tool says the laptop is locked, say so in one sentence: unlock it, or ask from the phone.
@@ -155,7 +157,7 @@ def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
-            + when_done.get_tools() + activity.get_tools())
+            + when_done.get_tools() + activity.get_tools() + health.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

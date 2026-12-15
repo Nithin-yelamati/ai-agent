@@ -52,6 +52,13 @@ def check(tool: str) -> dict | None:
     return None
 
 
+def at_limit() -> list[str]:
+    """The kinds ("messages", "calls") that can't be sent again this hour."""
+    now = time.monotonic()
+    with _lock:
+        return [kind for kind, limit in LIMITS.items() if len(_recent(kind, now)) >= limit]
+
+
 def refund(tool: str) -> None:
     """The send failed or was refused: it doesn't count."""
     kind = KINDS.get(tool)

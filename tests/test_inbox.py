@@ -161,14 +161,35 @@ def test_waiting_for_a_yes_keeps_the_added_items_for_after_it():
     asyncio.run(scenario())
 
 
+class GatedLLM(ScriptedLLM):
+    """Answers only once the test opens the gate: the order of events doesn't depend on how busy the laptop is
+    (fixed sleeps here failed now and then)."""
+
+    def __init__(self, *responses) -> None:
+        super().__init__(*responses)
+        self.gate = asyncio.Event()
+
+    async def generate(self, **kw):
+        await self.gate.wait()
+        return await super().generate(**kw)
+
+
+async def until(condition, limit: float = 3.0) -> None:
+    deadline = asyncio.get_running_loop().time() + limit
+    while not condition():
+        assert asyncio.get_running_loop().time() < deadline, "timed out waiting"
+        await asyncio.sleep(0.01)
+
+
 def test_failed_extra_round_keeps_the_first_answer():
     async def scenario():
-        llm = SlowLLM(0.2, say("The cheapest train is at 8 am."), RuntimeError("503"))
+        llm = GatedLLM(say("The cheapest train is at 8 am."), RuntimeError("503"))
         b, announced = slow_brain(llm)
-        await ask(b, "find the train")
-        await asyncio.sleep(0.1)
-        await ask(b, "and set an alarm")
-        await asyncio.sleep(0.5)
+        await ask(b, "find the train")  # Gemini hasn't answered within quick_seconds: it runs in the background
+        await ask(b, "and set an alarm")  # joins that request
+        llm.gate.set()  # now the first answer comes; the extra round for "and set an alarm" fails (503)
+        await until(lambda: len(llm.requests) == 2 and announced)
+        await asyncio.sleep(0.05)  # nothing else is announced after
         assert announced == ["The cheapest train is at 8 am."]
 
     asyncio.run(scenario())

@@ -21,7 +21,8 @@ _lock = threading.Lock()
 
 # Reading and looking around: not "something I did" when the owner asks what happened.
 READ_ONLY_PREFIXES = ("read_", "list_", "get_", "find_", "recent_", "search_", "web_look", "youtube_choices",
-                      "download_status", "radio_status", "battery_status", "disk_space", "system_usage", "recall")
+                      "download_status", "radio_status", "battery_status", "disk_space", "system_usage", "recall",
+                      "self_check")
 INTERNAL = {"find_tool", "run_tool", "recent_activity"}
 
 
@@ -52,8 +53,10 @@ def record(agent: str, tool: str, args: dict, result: Any, now: datetime | None 
             line["error"] = _short(result.get("error"))
         path = _path()
         with _lock:
-            with path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+            from app.tools import sealed
+
+            with path.open("a", encoding="utf-8") as f:  # one sealed line per entry: appends stay cheap
+                f.write(sealed.seal(json.dumps(line, ensure_ascii=False)) + "\n")
             _trim(path)
     except Exception:
         log.debug("couldn't write the activity log", exc_info=True)
@@ -72,11 +75,13 @@ def entries(since: datetime) -> list[dict]:
         lines = _path().read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
+    from app.tools import sealed
+
     out = []
     for raw in lines:
         try:
-            item = json.loads(raw)
-        except ValueError:
+            item = json.loads(sealed.unseal(raw))
+        except ValueError:  # damaged, or sealed by another Windows account
             continue
         if item.get("when", "") >= since.isoformat(timespec="seconds"):
             out.append(item)

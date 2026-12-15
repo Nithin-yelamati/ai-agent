@@ -105,3 +105,36 @@ def test_windows_voice_is_in_the_chain_on_windows(monkeypatch):
         last = last.backup
         chain.append(last)
     assert isinstance(chain[-1], WindowsVoice)
+
+
+def test_laptop_voice_remembers_why_elevenlabs_refused_until_it_speaks_again():
+    import asyncio
+
+    from app.voice import free_voice
+
+    class Refuses:
+        fail = True
+
+        async def stream(self, text, language):
+            if self.fail:
+                raise RuntimeError("ElevenLabs refused (401) quota_exceeded: 0 credits")
+            yield b"eleven"
+
+    class Free:
+        async def stream(self, text, language):
+            yield b"free"
+
+    now = [0.0]
+    primary = Refuses()
+    voice = free_voice.LaptopVoice(primary, Free(), clock=lambda: now[0])
+    free_voice.voice_state.update(refused_at=None, reason="")
+
+    async def say():
+        return [c async for c in voice.stream("hi", "en-IN")]
+
+    assert asyncio.run(say()) == [b"free"]
+    assert "quota_exceeded" in free_voice.voice_state["reason"] and free_voice.voice_state["refused_at"]
+    primary.fail = False
+    now[0] = free_voice.SKIP_SECONDS + 1
+    assert asyncio.run(say()) == [b"eleven"]
+    assert free_voice.voice_state == {"refused_at": None, "reason": ""}

@@ -95,7 +95,8 @@ def test_wake_listen_reply_followup_then_idle():
 
         await a.on_audio(FRAME)  # during the beep: ignored so it doesn't hear itself
         assert bytes(stt.session.audio) == b""
-        await asyncio.sleep(0.12)
+        # past the beep; the margin is wider than Windows' ~16 ms clock step, by which a sleep can end early
+        await asyncio.sleep(a._beep_seconds + 0.05)
         await a.on_audio(FRAME)
         assert bytes(stt.session.audio) == FRAME  # mic audio streamed to STT
 

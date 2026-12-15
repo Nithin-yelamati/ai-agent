@@ -275,3 +275,46 @@ def test_communication_agent_sms_needs_yes():
         assert tel.sms == [("+918000000000", "Running late")]
 
     run(scenario())
+
+
+# ---- search text in a script the owner doesn't use --------------------------------
+
+
+def test_foreign_script_spots_cyrillic_but_not_the_owners_scripts():
+    from app.agents.base import foreign_script
+
+    assert foreign_script("Бутта Бомма song") == "CYRILLIC"
+    for fine in ("Butta Bomma song", "బుట్ట బొమ్మ పాట", "बुट्टा बोम्मा गाना", "café 2026 #1", "", "Ala Vaikunthapurramuloo"):
+        assert foreign_script(fine) is None, fine
+
+
+def test_search_in_a_foreign_script_goes_back_to_the_model_and_nothing_runs():
+    ran = []
+
+    async def play(query: str) -> dict:
+        ran.append(query)
+        return {"playing": query}
+
+    tool = Tool("play_youtube", "Play a video.", params(["query"], query={"type": "string"}), play)
+    llm = ScriptedLLM(call(("play_youtube", {"query": "Бутта Бомма song"})),
+                      call(("play_youtube", {"query": "Butta Bomma song"})), say("Playing Butta Bomma."))
+    agent = ToolLoopAgent(name="t", description="d", instructions="i", llm=llm, tools=[tool])
+    result = asyncio.run(agent.run(Task(instruction="బుట్ట బొమ్మ పాట పెట్టు")))
+    assert ran == ["Butta Bomma song"]  # only the corrected search ran
+    told = [m.content for m in llm.requests[1]["messages"] if m.role == "tool"][-1]
+    assert "Cyrillic letters" in told and "call play_youtube again" in told
+    assert result.ok
+
+
+def test_other_text_in_any_script_is_left_alone():
+    sent = []
+
+    async def message(text: str) -> dict:
+        sent.append(text)
+        return {"sent": True}
+
+    tool = Tool("send_note", "Send.", params(["text"], text={"type": "string"}), message)
+    agent = ToolLoopAgent(name="t", description="d", instructions="i",
+                          llm=ScriptedLLM(call(("send_note", {"text": "Привет"})), say("Sent.")), tools=[tool])
+    asyncio.run(agent.run(Task(instruction="send hi in russian")))
+    assert sent == ["Привет"]  # only search text is checked: a message can be in any language

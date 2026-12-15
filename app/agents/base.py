@@ -320,11 +320,37 @@ class ToolLoopAgent:
             del self._pending[cid]
 
 
+# Search text in a script the owner doesn't use is a model slip, not a request: asked in Telugu for
+# "బుట్ట బొమ్మ", Gemini once searched YouTube for "Бутта Бомма" (Cyrillic). The owner speaks English,
+# Telugu and Hindi; a search in another script finds the wrong thing.
+SEARCH_ARGS = ("query", "topic")
+OWNER_SCRIPTS = ("LATIN", "TELUGU", "DEVANAGARI")
+
+
+def foreign_script(text: str) -> str | None:
+    """The first script in `text` that isn't one of OWNER_SCRIPTS (e.g. "CYRILLIC"), else None."""
+    import unicodedata
+
+    for ch in text:
+        if ch.isalpha():
+            script = unicodedata.name(ch, "").split(" ")[0]
+            if script and script not in OWNER_SCRIPTS:
+                return script
+    return None
+
+
 def _check_args(tool: Tool, args: dict) -> tuple[dict, str | None]:
     props = tool.parameters.get("properties", {})
     missing = [r for r in tool.parameters.get("required", []) if r not in args]
     if missing:
         return {}, f"missing required argument(s) for {tool.name}: {missing}"
+    for key in SEARCH_ARGS:
+        value = args.get(key)
+        script = foreign_script(value) if isinstance(value, str) else None
+        if script:
+            return {}, (f"the {key} {value!r} is in {script.title()} letters, which the owner doesn't use. Write it "
+                        f"in English letters (as it's known, e.g. the song's usual name) or in the owner's own "
+                        f"script, and call {tool.name} again.")
     return {k: v for k, v in args.items() if k in props}, None  # drop invented arguments
 
 

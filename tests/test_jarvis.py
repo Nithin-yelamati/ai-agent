@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -139,7 +140,22 @@ def test_tray_menu_mute_and_quit(monkeypatch, tmp_path):
     assert controls.quit_requested.is_set()
 
 
-def test_background_restarts_after_errors_and_quits(monkeypatch, tmp_path):
+@pytest.fixture
+def mics(monkeypatch):
+    """Every look for a microphone (each one re-reads the device list) and what it finds."""
+    from app.desktop import audio
+
+    found = {"answers": [], "looks": []}
+
+    def fake_mic_available(device=None, *, refresh=False):
+        found["looks"].append((device, refresh))
+        return found["answers"].pop(0) if found["answers"] else True
+
+    monkeypatch.setattr(audio, "mic_available", fake_mic_available)
+    return found
+
+
+def test_background_restarts_after_errors_and_quits(monkeypatch, tmp_path, mics):
     monkeypatch.setitem(sys.modules, "pystray", None)
     monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
     attempts = []
@@ -169,6 +185,94 @@ def test_background_waits_instead_of_looping_on_setup_errors(monkeypatch, tmp_pa
     monkeypatch.setattr("app.desktop.__main__.run", fake_run)
     code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None, tmp_path / "j.log"), 5))
     assert code == 0 and attempts == [1]
+
+
+def test_background_waits_for_a_microphone_then_starts(monkeypatch, tmp_path, mics):
+    from app.desktop import __main__ as desktop_main
+    from app.desktop import audio
+
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    monkeypatch.setattr(desktop_main, "MIC_POLL_SECONDS", 0)
+    mics["answers"] = [False, False, True]  # headset connected on the third look
+    attempts = []
+
+    async def fake_run(args, settings, controls=None, extra_status=None):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise audio.NoMicrophone("no microphone found")
+        controls.quit()
+        return 0
+
+    monkeypatch.setattr("app.desktop.__main__.run", fake_run)
+    monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
+    code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None, tmp_path / "j.log"), 5))
+    assert code == 0 and len(attempts) == 2
+    assert mics["looks"] == [(None, True)] * 3  # re-reads the device list each time
+
+
+def test_background_restarts_quietly_with_the_new_mic_when_the_old_one_goes_silent(monkeypatch, tmp_path, mics,
+                                                                                  caplog):
+    from app.desktop.__main__ import MicStopped
+
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    monkeypatch.setattr(background, "retry_delay", lambda attempt: 0)
+    attempts = []
+
+    async def fake_run(args, settings, controls=None, extra_status=None):
+        attempts.append(1)
+        if len(attempts) == 1:
+            assert mics["looks"] == []  # the first start uses the fresh list PortAudio just read
+            raise MicStopped("the microphone stopped sending sound")  # headset unplugged
+        assert mics["looks"] == [(None, True)]  # the restart re-read the devices first
+        controls.quit()
+        return 0
+
+    monkeypatch.setattr("app.desktop.__main__.run", fake_run)
+    with caplog.at_level(logging.INFO):
+        code = asyncio.run(asyncio.wait_for(run_background(parse_args(["--background"]), None,
+                                                           tmp_path / "j.log"), 5))
+    assert code == 0 and len(attempts) == 2
+    assert "stopped with an error" not in caplog.text and "Traceback" not in caplog.text
+
+
+def _fake_sounddevice(default_input):
+    class PortAudioError(Exception):
+        pass
+
+    calls = []
+
+    def query_devices(device=None, kind=None):
+        dev = default_input if device is None else device
+        if dev == -1:
+            raise PortAudioError("Error querying device -1")
+        if isinstance(dev, str) and dev != "Headset":
+            raise ValueError("No input device matching")
+        return {"name": str(dev)}
+
+    return types.SimpleNamespace(PortAudioError=PortAudioError, query_devices=query_devices, calls=calls,
+                                 _terminate=lambda: calls.append("terminate"),
+                                 _initialize=lambda: calls.append("initialize"))
+
+
+def test_mic_available_spots_a_missing_default_microphone(monkeypatch):
+    from app.desktop import audio
+
+    sd = _fake_sounddevice(default_input=-1)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    assert audio.mic_available() is False
+    assert audio.mic_available("Headset") is True and audio.mic_available("Nope") is False
+    assert sd.calls == []
+    audio.mic_available(refresh=True)
+    assert sd.calls == ["terminate", "initialize"]
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(audio.NoMicrophone):
+            audio.MicInput(loop)
+    finally:
+        loop.close()
+
+    monkeypatch.setitem(sys.modules, "sounddevice", _fake_sounddevice(default_input=3))
+    assert audio.mic_available() is True
 
 
 # ---- start with Windows ---------------------------------------------------------------
@@ -241,6 +345,45 @@ def test_ready_only_after_the_wake_word_model_is_loaded(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(desktop.run(args, settings))
     assert events == ["wake model loaded", "ready", "listening with det"]
+
+
+def test_wake_word_model_loads_while_the_rest_starts(monkeypatch):
+    """Right after login the wake model takes ~15 s: it loads alongside the brain, not after it."""
+    import threading
+
+    from app.config import Settings
+    from app.desktop import __main__ as desktop
+    from app.desktop.assistant import LocalAssistant
+
+    loading = threading.Event()
+    seen = {}
+
+    def slow_wake(settings):
+        loading.set()
+        time.sleep(0.3)
+        return "det"
+
+    real_load_brain = desktop.load_brain
+
+    def load_brain(settings):
+        seen["wake loading while the brain was built"] = loading.wait(2)
+        return real_load_brain(settings)
+
+    async def fake_start(self):
+        pass
+
+    async def fake_voice_loop(assistant, args, settings, controls=None, detector=None):
+        seen["detector"] = detector
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(desktop, "load_wake_detector", slow_wake)
+    monkeypatch.setattr(desktop, "load_brain", load_brain)
+    monkeypatch.setattr(LocalAssistant, "start", fake_start)
+    monkeypatch.setattr(desktop, "_voice_loop", fake_voice_loop)
+    settings = Settings(deepgram_api_key="dg", use_firestore=False, brain_impl="app.brain.stub:StubBrain")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(desktop.run(parse_args(["--background", "--silent", "--no-offline"]), settings))
+    assert seen == {"wake loading while the brain was built": True, "detector": "det"}
 
 
 def test_a_silent_microphone_restarts_jarvis_instead_of_leaving_it_deaf():

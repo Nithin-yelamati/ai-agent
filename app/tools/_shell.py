@@ -139,7 +139,8 @@ def new_id() -> str:
 
 class JsonStore:
     """A small JSON file, read and written whole. Writes are atomic, so a crash never leaves
-    half a file. Fine for hundreds of items; it is per laptop, not shared."""
+    half a file. Fine for hundreds of items; it is per laptop, not shared. On Windows it is sealed
+    (app/tools/sealed.py): only the owner's Windows account can read it."""
 
     _lock = threading.Lock()
 
@@ -152,9 +153,11 @@ class JsonStore:
         return data_dir() / self.name
 
     def load(self) -> dict:
+        from app.tools import sealed
+
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except ValueError:
+            return json.loads(sealed.unseal(self.path.read_text(encoding="utf-8")))
+        except ValueError:  # damaged, or sealed by another Windows account (sealed.Unreadable)
             self._keep_broken_copy()
         except OSError:
             pass
@@ -173,5 +176,7 @@ class JsonStore:
     def save(self, data: dict) -> None:
         with self._lock:
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            from app.tools import sealed
+
+            tmp.write_text(sealed.seal(json.dumps(data, ensure_ascii=False, indent=1)), encoding="utf-8")
             os.replace(tmp, self.path)
