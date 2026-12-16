@@ -88,12 +88,12 @@ def mic_mode() -> str:
     return mode if mode in MIC_MODES else "speech"
 
 
-def wasapi_input(device: int | str | None = None) -> int | None:
+def wasapi_input(device: int | str | None = None, sd=None) -> int | None:
     """The WASAPI twin of `device` (None = the default recording device): same microphone, opened through
     WASAPI so a stream category can be set. None if there isn't one (not Windows, no WASAPI)."""
-    import sounddevice as sd
-
     try:
+        if sd is None:
+            import sounddevice as sd
         wasapi = next(i for i, api in enumerate(sd.query_hostapis()) if "WASAPI" in api["name"])
         info = sd.query_devices(device, kind="input")
     except Exception:  # no WASAPI, no default mic, an older sounddevice: open it the plain way
@@ -111,7 +111,7 @@ def _open_stream(sd, device, callback):
     """The mic stream: through WASAPI in MIC_MODE when possible, else as before."""
     mode = mic_mode()
     if mode != "normal":
-        twin = wasapi_input(device)
+        twin = wasapi_input(device, sd)
         if twin is not None:
             settings = sd.WasapiSettings(auto_convert=True)  # Windows converts to 16 kHz mono for us
             settings._streaminfo.streamCategory = MIC_MODES[mode]
