@@ -89,3 +89,10 @@ def fresh_send_limits():
 def no_watchers(monkeypatch):
     """Tests that start Jarvis don't watch the real battery and Downloads folder (test_watchers turns them on)."""
     monkeypatch.setenv("WATCHERS", "off")
+
+
+@pytest.fixture(autouse=True)
+def no_search_index(monkeypatch):
+    """find_file tests search their own temp folders, not the laptop's Windows Search index (test_files_index
+    tests the index part itself)."""
+    monkeypatch.setattr("app.tools.files.index_search", lambda words, roots: None)
