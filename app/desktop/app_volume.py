@@ -135,31 +135,45 @@ def ducking_enabled() -> bool:
     return os.environ.get("DUCK", "on").strip().lower() not in ("off", "0", "false", "no")
 
 
-def duck_on_status(on_status, ducker: Ducker | None = None):
-    """Wraps the assistant's status callback: listening / answering ducks the other apps, idle restores them.
-    One worker thread does it in order, always toward the latest state, so a quick listen-then-idle can't
-    leave the video quiet."""
+def duck_on_status(on_status, ducker: Ducker | None = None, pauser=None):
+    """Wraps the assistant's status callback: listening / answering ducks the other apps (and pauses a playing
+    video, app/desktop/media_pause.py), idle puts them back. One worker thread does it in order, always toward
+    the latest state, so a quick listen-then-idle can't leave the video quiet or paused."""
     from concurrent.futures import ThreadPoolExecutor
 
-    ducker = ducker or Ducker()
+    ducker = ducker if ducker is not None else (Ducker() if ducking_enabled() else None)
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="duck")
-    want = {"ducked": False}
+    want = {"busy": False, "applied": False}
 
     def apply() -> None:
-        if want["ducked"] and not ducker.ducked:
-            ducker.duck()
-        elif not want["ducked"] and ducker.ducked:
-            ducker.restore()
+        if want["busy"] and not want["applied"]:
+            want["applied"] = True
+            if ducker is not None:
+                ducker.duck()  # instant
+            if pauser is not None:
+                pauser.pause()  # ~0.5 s: Windows' media controls
+        elif not want["busy"] and want["applied"]:
+            want["applied"] = False
+            if ducker is not None:
+                ducker.restore()  # volume first, so the video doesn't come back at 20%
+            if pauser is not None:
+                pauser.resume()
 
     def status(kind: str, text: str) -> None:
         if kind == "state" and text in ("listening", "responding", "idle", "paused", "muted"):
             busy = text in ("listening", "responding")
-            if busy != want["ducked"]:
-                want["ducked"] = busy
+            if busy != want["busy"]:
+                want["busy"] = busy
                 worker.submit(apply)
         if on_status is not None:
             on_status(kind, text)
 
+    def put_back() -> None:
+        """Jarvis is stopping: restore the volumes and resume what it paused."""
+        want["busy"] = False
+        apply()
+
     status.ducker = ducker
     status.worker = worker
+    status.put_back = put_back
     return status

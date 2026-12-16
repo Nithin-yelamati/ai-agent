@@ -90,6 +90,7 @@ def no_watchers(monkeypatch):
     """Tests that start Jarvis don't watch the real battery and Downloads folder (test_watchers turns them on)."""
     monkeypatch.setenv("WATCHERS", "off")
     monkeypatch.setenv("DUCK", "off")  # and don't lower the laptop's real apps while Jarvis "listens"
+    monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setattr("app.desktop.app_volume.other_sessions", lambda only_playing=True: [])
 
 

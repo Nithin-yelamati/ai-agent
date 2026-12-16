@@ -304,11 +304,12 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
             on_status = tee(on_status, widget)
         else:
             print("(The widget needs a desktop with tkinter; continuing without it.)")
-    from app.desktop import app_volume
+    from app.desktop import app_volume, media_pause
 
-    if voice_in and app_volume.ducking_enabled():
-        # other apps (a video, music) go down while Jarvis listens and answers, then back
-        on_status = app_volume.duck_on_status(on_status)
+    if voice_in and (app_volume.ducking_enabled() or media_pause.enabled()):
+        # while Jarvis listens and answers: music goes down, a video pauses; then both come back
+        on_status = app_volume.duck_on_status(on_status,
+                                              pauser=media_pause.Pauser() if media_pause.enabled() else None)
     assistant = LocalAssistant(brain=brain, stt=stt, tts=tts, output=output, language=lang,
                                options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
@@ -348,9 +349,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     finally:
         if watching is not None:
             watching.cancel()
-        ducker = getattr(on_status, "ducker", None)
-        if ducker is not None and ducker.ducked:  # never leave the video quiet when Jarvis stops
-            await asyncio.to_thread(ducker.restore)
+        put_back = getattr(on_status, "put_back", None)
+        if put_back is not None:  # never leave the video quiet or paused when Jarvis stops
+            await asyncio.to_thread(put_back)
         await assistant.close()
         if mic is not None:
             mic.close()

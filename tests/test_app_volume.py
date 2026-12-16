@@ -87,3 +87,86 @@ def test_no_pycaw_means_no_sessions(monkeypatch):
     monkeypatch.setattr(app_volume, "_com", lambda: None)
     assert app_volume.other_sessions() == [] and app_volume.playing_apps() == []
     assert time.monotonic()  # nothing to wait for
+
+
+# ---- a playing video is paused while Jarvis listens, then resumed ---------------------------------------------
+
+
+def test_pauser_resumes_only_what_it_paused():
+    from app.desktop import media_pause
+
+    calls = []
+
+    def run(script, **args):
+        calls.append(("pause" if script is media_pause.PAUSE else "resume", args.get("ids")))
+        return ["Chrome"] if script is media_pause.PAUSE else []
+
+    p = media_pause.Pauser(run=run)
+    p.pause()
+    p.pause()  # already paused: not asked again
+    p.resume()
+    p.resume()  # nothing left to resume
+    assert calls == [("pause", None), ("resume", "Chrome")]
+
+
+def test_music_apps_are_never_paused_only_ducked():
+    from app.desktop import media_pause
+
+    assert "spotify" in media_pause.MUSIC_APPS
+    assert "$music | Where-Object" in media_pause.PAUSE and "TryPauseAsync" in media_pause.PAUSE
+    assert "-eq 'Paused'" in media_pause.RESUME  # resumes only what is still paused (not what the owner stopped)
+
+
+def test_listening_ducks_then_pauses_and_idle_restores_then_resumes():
+    order = []
+
+    class D:
+        ducked = False
+
+        def duck(self):
+            order.append("duck")
+
+        def restore(self):
+            order.append("restore")
+
+    class P:
+        def pause(self):
+            order.append("pause")
+
+        def resume(self):
+            order.append("resume")
+
+    status = app_volume.duck_on_status(None, D(), P())
+
+    async def go():
+        status("state", "listening")
+        status("state", "responding")
+        await asyncio.sleep(0.1)
+        status("state", "idle")
+        await asyncio.sleep(0.1)
+
+    asyncio.run(go())
+    status.worker.shutdown(wait=True)
+    assert order == ["duck", "pause", "restore", "resume"]
+
+
+def test_stopping_jarvis_puts_everything_back():
+    order = []
+
+    class P:
+        def pause(self):
+            order.append("pause")
+
+        def resume(self):
+            order.append("resume")
+
+    status = app_volume.duck_on_status(None, None, P())
+
+    async def go():
+        status("state", "listening")
+        await asyncio.sleep(0.1)
+
+    asyncio.run(go())
+    status.worker.shutdown(wait=True)
+    status.put_back()
+    assert order == ["pause", "resume"]
