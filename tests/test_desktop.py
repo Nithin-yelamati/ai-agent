@@ -667,8 +667,40 @@ def test_echo_with_numbers_and_short_scraps_from_a_real_log():
         assert is_echo(heard, said) and not is_barge_in(heard, said)
     said = _spoken_words("Yes, sir, it is Saturday, 5 December 2026, 4:48 PM.")
     assert is_echo("five december twenty twenty six", said)
-    for heard in ["open spotify", "stop", "what's the weather", "no, open youtube"]:
+    for heard in ["open spotify", "stop", "Jarvis, what's the weather", "no, open youtube"]:
         assert not is_echo(heard, said) and is_barge_in(heard, said)
+    # talk in the room is not the owner interrupting (the real log of 16 Dec: these cut Jarvis off)
+    for heard in ["what's the weather like there", "అరేయ్ అది ఇది వేసుందిరా", "ಹ್ಮ್ ಕೈಂದ್ರು ಅಂತಂಗೆ ಕ್ಲಿಕ್"]:
+        assert not is_barge_in(heard, said)
+    assert is_barge_in("వాల్యూమ్ తగ్గించు", said, "te-IN")  # a command still is
+
+
+def test_without_the_wake_word_long_room_talk_is_not_a_command():
+    from app.desktop.assistant import addressed_to_jarvis
+
+    room = "పిఆర్ వచ్చినా నువ్వు పెట్టిన ఇచ్చింది ఫస్ట్ పిఆర్ నేను ఫెయిల్ అయ్యాను అందుకే"
+    assert not addressed_to_jarvis(room)  # this muted the laptop
+    for meant in ("yes", "no, the other one", "play the video", "Jarvis, open the PR page in Chrome please now",
+                  "set the volume to forty", "అవును"):
+        assert addressed_to_jarvis(meant), meant
+
+
+def test_follow_up_room_talk_is_ignored_but_a_wake_word_turn_is_not():
+    async def scenario():
+        a, stt, tts, out, store, events = make(followup_seconds=1.0, max_turn_seconds=3.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        long_question = "what do you think about the new phone that my cousin bought last week in the city"
+        await say(stt, long_question)  # after the wake word: it counts, however long
+        await a.wait_idle()
+        assert tts.spoken == [f"Echo {long_question}."]
+        await until(lambda: a.state is State.LISTENING)  # the follow-up window
+        await say(stt, "and then he said the screen broke on the second day and nobody would fix it")
+        await until(lambda: a.state is State.IDLE)
+        assert len(tts.spoken) == 1  # people talking: ignored, nothing done
+        await a.close()
+
+    asyncio.run(scenario())
 
 
 # ---- half a sentence: "open VS Code and..." waits for the rest ---------------------------------------------
