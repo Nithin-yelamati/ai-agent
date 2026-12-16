@@ -36,10 +36,24 @@ def _clamp(value: float, low: int = 0, high: int = 100) -> int:
     return max(low, min(high, round(value)))
 
 
+async def _playing_app(change, *args) -> dict | None:
+    """While another app plays sound (a video, music), its own volume is changed rather than the laptop's, so
+    Jarvis's voice stays as loud (app/desktop/app_volume.py; None when nothing plays or pycaw is missing)."""
+    try:
+        from app.desktop import app_volume
+
+        return await asyncio.to_thread(getattr(app_volume, change), *args)
+    except Exception:
+        return None
+
+
 async def set_volume(level: int) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     level = _clamp(level)
+    app = await _playing_app("set_playing", level)
+    if app:
+        return {"volume": app["volume"], "app": ", ".join(app["apps"])}
     # We can't read the current level without extra packages, so go to 0 and count up.
     await asyncio.to_thread(_press, VK_VOLUME_DOWN, 100 // VOLUME_STEP)
     await asyncio.to_thread(_press, VK_VOLUME_UP, level // VOLUME_STEP)
@@ -50,6 +64,9 @@ async def change_volume(by: int) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     by = _clamp(by, -100, 100)
+    app = await _playing_app("change_playing", by)
+    if app and not app["at_max"]:  # already at 100% and asked for louder: the laptop's volume goes up instead
+        return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])}
     presses = abs(by) // VOLUME_STEP
     if presses:
         await asyncio.to_thread(_press, VK_VOLUME_UP if by > 0 else VK_VOLUME_DOWN, presses)

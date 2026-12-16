@@ -669,3 +669,52 @@ def test_echo_with_numbers_and_short_scraps_from_a_real_log():
     assert is_echo("five december twenty twenty six", said)
     for heard in ["open spotify", "stop", "what's the weather", "no, open youtube"]:
         assert not is_echo(heard, said) and is_barge_in(heard, said)
+
+
+# ---- half a sentence: "open VS Code and..." waits for the rest ---------------------------------------------
+
+
+def test_sounds_unfinished():
+    from app.desktop.assistant import sounds_unfinished
+
+    for said in ("open VS Code and", "Jarvis VS Code window open చేసి", "पहले YouTube खोलो फिर", "set an alarm for"):
+        assert sounds_unfinished(said), said
+    for said in ("open VS Code", "వాల్యూమ్ పెంచు", "अगला गाना चलाओ", "what's the time?", ""):
+        assert not sounds_unfinished(said), said
+
+
+def test_a_pause_after_and_waits_for_the_rest_then_answers_once(monkeypatch):
+    from app.desktop import assistant as module
+
+    monkeypatch.setattr(module, "MORE_WORDS_SECONDS", 0.3)
+
+    async def scenario():
+        a, stt, tts, out, store, events = make(followup_seconds=1.0, max_turn_seconds=3.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        await say(stt, "open VS Code and")
+        assert a.state is State.LISTENING  # not answered yet: it's waiting for the rest
+        await asyncio.sleep(0.1)
+        await say(stt, "the ai-agent folder")
+        await a.wait_idle()
+        assert tts.spoken == ["Echo open VS Code and the ai-agent folder."]  # one request, the whole sentence
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_after_the_pause_half_a_sentence_is_still_answered(monkeypatch):
+    from app.desktop import assistant as module
+
+    monkeypatch.setattr(module, "MORE_WORDS_SECONDS", 0.1)
+
+    async def scenario():
+        a, stt, tts, out, store, events = make(followup_seconds=1.0, max_turn_seconds=3.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        await say(stt, "open YouTube and")
+        await until(lambda: tts.spoken)
+        assert tts.spoken == ["Echo open YouTube and."]
+        await a.close()
+
+    asyncio.run(scenario())

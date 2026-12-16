@@ -304,14 +304,32 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
             on_status = tee(on_status, widget)
         else:
             print("(The widget needs a desktop with tkinter; continuing without it.)")
+    from app.desktop import app_volume, media_pause
+
+    if voice_in and (app_volume.ducking_enabled() or media_pause.enabled()):
+        # while Jarvis listens and answers: music goes down, a video pauses; then both come back
+        on_status = app_volume.duck_on_status(on_status,
+                                              pauser=media_pause.Pauser() if media_pause.enabled() else None)
     assistant = LocalAssistant(brain=brain, stt=stt, tts=tts, output=output, language=lang,
                                options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
     real_brain = _unwrap(brain)
     if hasattr(real_brain, "announce"):
-        # slow requests finish in the background and are announced when done ("On it, sir")
-        real_brain.announce = assistant.announce
+        # slow requests finish in the background and are announced when done ("On it, sir"); when the owner
+        # is away from the laptop (locked, or idle 5 min) the result also goes to their phone
+        from app.desktop.away import also_to_phone
+
+        announce = also_to_phone(assistant.announce)
+        if hasattr(brain, "offline_announce"):  # "the AI is down" for a background request: do it offline if we can
+            announce = brain.offline_announce(announce)
+        real_brain.announce = announce
+    watching = None
+    from app.desktop import watchers
+
+    if watchers.enabled() and hasattr(real_brain, "announce") and real_brain.announce is not None:
+        # battery low, a download finished: said without being asked (and sent to the phone when away)
+        watching = asyncio.ensure_future(watchers.watch(real_brain.announce))
     if settings.learn_from_conversations and hasattr(real_brain, "memory") and hasattr(real_brain, "llm"):
         from app.brain.learning import learn_safely
 
@@ -329,6 +347,11 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         else:
             mic = await _voice_loop(assistant, args, settings, controls, detector)
     finally:
+        if watching is not None:
+            watching.cancel()
+        put_back = getattr(on_status, "put_back", None)
+        if put_back is not None:  # never leave the video quiet or paused when Jarvis stops
+            await asyncio.to_thread(put_back)
         await assistant.close()
         if mic is not None:
             mic.close()
@@ -379,6 +402,15 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
 
         threading.Thread(target=keyboard, name="push-to-talk", daemon=True).start()
 
+    talk = None
+    from app.desktop import talk_key
+
+    if args.mode in ("wake", "push") and talk_key.setting():
+        # Ctrl+Alt+J (TALK_KEY) does what "hey Jarvis" does, from any app: for a room too loud for the wake word
+        talk = talk_key.TalkKey(talk_key.setting(),
+                                lambda: loop.call_soon_threadsafe(lambda: asyncio.ensure_future(assistant.on_wake())))
+        talk.start()
+
     mic.start()
     if args.mode == "always":
         await assistant.on_wake()
@@ -388,6 +420,8 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
             frame = await next_frame(mic)
             await _handle_frame(frame, assistant, args, controls, detector)
     finally:
+        if talk is not None:
+            talk.stop()
         mic.close()
 
 

@@ -119,6 +119,9 @@ Requests with several steps ("check my calendar, then text Ravi when I'm free"):
 - Do every step you can first. If a step needs {owner}'s confirmation, ask once at the end, and say
   briefly what is already done ("I've saved Ravi. Should I text him that you're late?").
 - If one step fails, still do the others that don't depend on it, then say what failed.
+- When something fails and there's an obvious other way (the website instead of the app, other search
+  words, another site), try it once. Never repeat the exact call that failed. Then say plainly what
+  worked and what is left for {owner} to do.
 
 Confirmations:
 - If an agent returns needs_confirmation, ask {owner} that question in your own words and stop.
@@ -537,7 +540,7 @@ FAST_TOOLS = frozenset({
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
-    "recent_activity", "send_file_to_my_phone", "self_check",
+    "recent_activity", "send_file_to_my_phone", "self_check", "video_control", "browser_control",
 })
 
 

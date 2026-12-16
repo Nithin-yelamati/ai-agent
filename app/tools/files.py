@@ -87,6 +87,58 @@ def _matches(name: str, words: list[str]) -> bool:
     return all(w in plain for w in words)
 
 
+# Windows' own search index answers in well under a second (the folder walk below took 8-10 s and only looks in
+# the standard folders, so "open my ai-agent folder" in the home folder was never found). The words reach the
+# query only through environment variables, quoted for SQL inside PowerShell: never pasted into a command.
+INDEX_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$c = New-Object -ComObject ADODB.Connection
+$c.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+$where = ($env:ARG_WORDS -split "`n" | Where-Object { $_ } | ForEach-Object {
+    "System.FileName LIKE '%" + ($_ -replace "'", "''") + "%'" }) -join ' AND '
+$scope = ($env:ARG_SCOPES -split "`n" | Where-Object { $_ } | ForEach-Object {
+    "SCOPE='file:" + ($_ -replace "'", "''") + "'" }) -join ' OR '
+$rs = $c.Execute("SELECT TOP 200 System.ItemPathDisplay FROM SystemIndex WHERE ($where) AND ($scope)")
+while (-not $rs.EOF) { $rs.Fields.Item(0).Value; $rs.MoveNext() }
+"""
+INDEX_SECONDS = 6.0
+
+
+def index_search(words: list[str], roots: list[Path]) -> list[Path] | None:
+    """Names containing every word, from the Windows Search index under `roots`; None if the index can't be asked
+    (not Windows, the search service off, an error), so the caller walks the folders instead."""
+    if sys.platform != "win32" or not words or not roots:
+        return None
+    safe = [re.sub(r"[%\[\]'\x00-\x1f]", "", w) for w in words]
+    if not all(safe):
+        return None
+    env = {**os.environ, "ARG_WORDS": "\n".join(safe), "ARG_SCOPES": "\n".join(str(r) for r in roots)}
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", INDEX_SCRIPT],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+                             timeout=INDEX_SECONDS, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        log.debug("search index unavailable: %s", out.stderr.strip()[:200])
+        return None
+    hits = []
+    for line in out.stdout.splitlines():
+        if not line.strip():
+            continue
+        path = Path(line.strip())
+        root = next((r for r in roots if r == path or r in path.parents), None)
+        if root is None:
+            continue
+        below = path.relative_to(root).parts[:-1]  # the folders between the root and the hit (not the root's own)
+        if any(part in SKIP_DIRS or part.startswith((".", "~$")) for part in below) or path.name.startswith("~$"):
+            continue
+        if _matches(path.name, words) and path.exists():
+            hits.append(path)
+    return hits
+
+
 def search(query: str, roots: list[Path], *, deadline: float) -> tuple[list[Path], bool]:
     """Files and folders whose name contains every word of `query`. Returns (hits, finished)."""
     words = _query_words(query)
@@ -131,8 +183,14 @@ async def find_file(query: str, folder: str = "") -> dict:
     roots = search_roots(folder)
     if not roots:
         return {"error": f"I couldn't find a folder called {folder!r}."}
-    deadline = time.monotonic() + SEARCH_SECONDS
-    hits, finished = await asyncio.to_thread(search, query, roots, deadline=deadline)
+    # the index first, over the whole home folder (or the folder asked for); the walk when it can't help
+    index_roots = roots if folder else list(dict.fromkeys([home(), *roots]))
+    indexed = await asyncio.to_thread(index_search, _query_words(query), index_roots)
+    if indexed:
+        hits, finished = indexed, True
+    else:
+        deadline = time.monotonic() + SEARCH_SECONDS
+        hits, finished = await asyncio.to_thread(search, query, roots, deadline=deadline)
     hits.sort(key=_modified, reverse=True)  # newest first: usually the one they mean
     _recent["found"] = hits[:MAX_RESULTS]  # "open the second one" next
     out: dict = {"files": _listing(hits[:MAX_RESULTS]), "total_found": len(hits)}

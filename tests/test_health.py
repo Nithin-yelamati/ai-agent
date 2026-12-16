@@ -1,6 +1,7 @@
 """'Jarvis, check yourself': every check with fakes (no network, no microphone, no keys)."""
 
 import asyncio
+import sys
 import time
 import types
 
@@ -197,3 +198,68 @@ def test_self_check_is_a_laptop_tool_and_a_fast_one():
 
     tool = next(t for t in laptop_tools() if t.name == "self_check")
     assert not getattr(tool, "confirm", None) and "self_check" in FAST_TOOLS
+
+
+def test_a_last_mic_frame_after_the_loop_closed_is_dropped_quietly(monkeypatch):
+    monkeypatch.setattr(audio, "_levels", audio.deque(maxlen=125))
+    loop = asyncio.new_event_loop()
+    loop.close()
+    mic = audio.MicInput.__new__(audio.MicInput)
+    mic._loop = loop
+    mic._callback(b"\x01\x00", 1, None, None)  # used to raise "Event loop is closed" in PortAudio's thread
+
+
+# ---- the mic through WASAPI in speech mode --------------------------------------------------------------------
+
+
+def _fake_sd_with_wasapi(opened):
+    class Settings:
+        def __init__(self, auto_convert=False):
+            self._streaminfo = types.SimpleNamespace(streamCategory=0)
+
+    devices = [{"index": 0, "name": "Microphone Array (2- AMD Audio ", "hostapi": 0, "max_input_channels": 2},
+               {"index": 1, "name": "Microphone Array (2- AMD Audio Device)", "hostapi": 1, "max_input_channels": 2}]
+
+    def query_devices(device=None, kind=None):
+        if device is None and kind == "input":
+            return devices[0]
+        if device is None:
+            return devices
+        return devices[device]
+
+    def stream(**kw):
+        opened.append(kw)
+        return types.SimpleNamespace(start=lambda: None)
+
+    return types.SimpleNamespace(query_hostapis=lambda: [{"name": "MME"}, {"name": "Windows WASAPI"}],
+                                 query_devices=query_devices, WasapiSettings=Settings, RawInputStream=stream,
+                                 PortAudioError=RuntimeError)
+
+
+def test_mic_opens_through_wasapi_in_speech_mode(monkeypatch):
+    opened = []
+    sd = _fake_sd_with_wasapi(opened)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    monkeypatch.delenv("MIC_MODE", raising=False)
+    assert audio.wasapi_input() == 1  # the same mic, matched by the start of MME's cut-off name
+    audio._open_stream(sd, None, lambda *a: None)
+    assert opened[-1]["device"] == 1 and opened[-1]["extra_settings"]._streaminfo.streamCategory == 9
+    monkeypatch.setenv("MIC_MODE", "normal")
+    audio._open_stream(sd, None, lambda *a: None)
+    assert opened[-1]["device"] is None and "extra_settings" not in opened[-1]
+
+
+def test_mic_falls_back_to_the_plain_way(monkeypatch):
+    opened = []
+    sd = _fake_sd_with_wasapi(opened)
+    real = sd.RawInputStream
+
+    def picky(**kw):
+        if "extra_settings" in kw:
+            raise RuntimeError("Invalid device")
+        return real(**kw)
+
+    sd.RawInputStream = picky
+    monkeypatch.delenv("MIC_MODE", raising=False)
+    audio._open_stream(sd, None, lambda *a: None)
+    assert opened[-1]["device"] is None  # speech mode failed: opened as before

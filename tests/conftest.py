@@ -83,3 +83,22 @@ def fresh_send_limits():
     limits.reset()
     yield
     limits.reset()
+
+
+@pytest.fixture(autouse=True)
+def no_watchers(monkeypatch):
+    """Tests that start Jarvis don't watch the real battery and Downloads folder (test_watchers turns them on)."""
+    monkeypatch.setenv("WATCHERS", "off")
+    monkeypatch.setenv("DUCK", "off")  # and don't lower the laptop's real apps while Jarvis "listens"
+    monkeypatch.setenv("PAUSE_VIDEOS", "off")
+    monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
+    monkeypatch.setattr("app.desktop.app_volume.other_sessions", lambda only_playing=True: [])
+    monkeypatch.setattr("app.desktop.app_volume.current_ducker", None)
+    monkeypatch.setattr("app.desktop.media_pause.current", None)
+
+
+@pytest.fixture(autouse=True)
+def no_search_index(monkeypatch):
+    """find_file tests search their own temp folders, not the laptop's Windows Search index (test_files_index
+    tests the index part itself)."""
+    monkeypatch.setattr("app.tools.files.index_search", lambda words, roots: None)

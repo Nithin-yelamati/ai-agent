@@ -212,6 +212,23 @@ def is_goodbye(text: str) -> bool:
     return any(f" {g} " in joined for g in _GOODBYES)
 
 
+# A pause after one of these words usually isn't the end ("open VS Code and...", "VS Code ఓపెన్ చేసి..."): the
+# turn waits a little longer for the rest instead of answering half a sentence.
+CONTINUES = {
+    "and", "then", "to", "the", "a", "an", "of", "for", "with", "in", "on", "at", "my", "also", "or", "but",
+    "so", "because", "after", "before", "into", "from",
+    "చేసి", "చేశాక", "తర్వాత", "తరువాత", "మరియు", "అండ్", "ఇంకా", "కానీ", "వెళ్ళి", "వెళ్లి", "తీసి", "పెట్టి",
+    "और", "फिर", "के", "की", "का", "को", "से", "में", "तो", "लेकिन", "करके", "बाद",
+}
+MORE_WORDS_SECONDS = 2.5  # how long to wait for the rest after such a word
+
+
+def sounds_unfinished(text: str) -> bool:
+    """True when what was said so far ends with a word that needs more after it."""
+    words = re.sub(r"[.,!?।;:]+", " ", text.lower()).split()
+    return bool(words) and words[-1] in CONTINUES
+
+
 def strip_wake_phrase(text: str, phrases: list[str]) -> str:
     """Remove a wake phrase said again at the start: "Hey, Jarvis. What's the time?" -> "What's the time?"."""
     for phrase in phrases:
@@ -282,6 +299,7 @@ class LocalAssistant:
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
+        self._hold: asyncio.Task | None = None  # waiting for the rest of a sentence (sounds_unfinished)
         self._responding: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._closed = False
@@ -356,6 +374,7 @@ class LocalAssistant:
         self._closed = True
         if self.state is State.RESPONDING:
             await self._interrupt()
+        self._cancel_hold()
         self._cancel_timer()
         self._close_stt()
         if self._background:
@@ -440,14 +459,39 @@ class LocalAssistant:
             if text:
                 self._restart_timer(self.opts.max_turn_seconds)  # they're talking: stop the no-speech timer
             if event.is_final and text:
+                self._cancel_hold()  # more words came: the sentence goes on
                 self._words.append(text)
                 self._status("hearing", " ".join(self._words))
             if event.speech_final:
-                await self._end_user_turn()
+                await self._maybe_end_user_turn()
         elif isinstance(event, UtteranceEnd) and self.state is State.LISTENING:
+            await self._maybe_end_user_turn()
+
+    async def _maybe_end_user_turn(self) -> None:
+        """End the turn, unless it stopped on "and" / "చేసి" / "फिर": then give the rest a moment first."""
+        if self._hold is not None:
+            return  # already waiting
+        if self._words and sounds_unfinished(" ".join(self._words)):
+            self._hold = asyncio.create_task(self._end_after_pause())
+            return
+        await self._end_user_turn()
+
+    async def _end_after_pause(self) -> None:
+        try:
+            await asyncio.sleep(MORE_WORDS_SECONDS)
+        except asyncio.CancelledError:
+            return
+        self._hold = None
+        if self.state is State.LISTENING:
             await self._end_user_turn()
 
+    def _cancel_hold(self) -> None:
+        hold, self._hold = self._hold, None
+        if hold is not None and hold is not asyncio.current_task():
+            hold.cancel()
+
     async def _end_user_turn(self) -> None:
+        self._cancel_hold()
         if not self._words:
             return
         text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)

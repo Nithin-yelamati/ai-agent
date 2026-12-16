@@ -74,6 +74,58 @@ def mic_available(device: int | str | None = None, *, refresh: bool = False) -> 
         return False
 
 
+# Windows audio stream categories (AUDIO_STREAM_CATEGORY). "speech" asks Windows for its speech-recognition
+# processing on the microphone (echo cancellation / noise suppression where the driver has them) without the
+# "communications" ducking of other apps. Some mics give near-silence in the default mode and only work in a
+# processing mode: this laptop's AMD microphone array gave peaks of 2 (of 32767) by default, 7000+ as "speech".
+MIC_MODES = {"speech": 9, "communications": 3, "normal": 0}
+
+
+def mic_mode() -> str:
+    import os
+
+    mode = os.environ.get("MIC_MODE", "speech").strip().lower()
+    return mode if mode in MIC_MODES else "speech"
+
+
+def wasapi_input(device: int | str | None = None, sd=None) -> int | None:
+    """The WASAPI twin of `device` (None = the default recording device): same microphone, opened through
+    WASAPI so a stream category can be set. None if there isn't one (not Windows, no WASAPI)."""
+    try:
+        if sd is None:
+            import sounddevice as sd
+        wasapi = next(i for i, api in enumerate(sd.query_hostapis()) if "WASAPI" in api["name"])
+        info = sd.query_devices(device, kind="input")
+    except Exception:  # no WASAPI, no default mic, an older sounddevice: open it the plain way
+        return None
+    if info["hostapi"] == wasapi:
+        return info["index"]
+    name = info["name"].strip()  # MME cuts names at 31 characters: match the start
+    for i, d in enumerate(sd.query_devices()):
+        if d["hostapi"] == wasapi and d["max_input_channels"] > 0 and d["name"].startswith(name):
+            return i
+    return None
+
+
+def _open_stream(sd, device, callback):
+    """The mic stream: through WASAPI in MIC_MODE when possible, else as before."""
+    mode = mic_mode()
+    if mode != "normal":
+        twin = wasapi_input(device, sd)
+        if twin is not None:
+            settings = sd.WasapiSettings(auto_convert=True)  # Windows converts to 16 kHz mono for us
+            settings._streaminfo.streamCategory = MIC_MODES[mode]
+            try:
+                stream = sd.RawInputStream(samplerate=MIC_SAMPLE_RATE, blocksize=FRAME_SAMPLES, channels=1,
+                                           dtype="int16", device=twin, extra_settings=settings, callback=callback)
+                log.info("microphone: %s (WASAPI, %s mode)", sd.query_devices(twin)["name"], mode)
+                return stream
+            except Exception:
+                log.warning("microphone: %s mode didn't open; using the plain one", mode, exc_info=True)
+    return sd.RawInputStream(samplerate=MIC_SAMPLE_RATE, blocksize=FRAME_SAMPLES, channels=1, dtype="int16",
+                             device=device, callback=callback)
+
+
 class MicInput:
     """Pushes 80 ms frames of 16 kHz mono PCM into an asyncio.Queue."""
 
@@ -85,10 +137,7 @@ class MicInput:
         self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=200)  # ~16 s
         self.dropped = 0
         self._loop = loop
-        self._stream = sd.RawInputStream(
-            samplerate=MIC_SAMPLE_RATE, blocksize=FRAME_SAMPLES, channels=1, dtype="int16",
-            device=device, callback=self._callback,
-        )
+        self._stream = _open_stream(sd, device, self._callback)
 
     def start(self) -> None:
         self._stream.start()
@@ -106,7 +155,10 @@ class MicInput:
         frame = bytes(indata)
         samples = array.array("h", frame)
         _levels.append((time.monotonic(), max(map(abs, samples), default=0)))
-        self._loop.call_soon_threadsafe(self._put, frame)
+        try:
+            self._loop.call_soon_threadsafe(self._put, frame)
+        except RuntimeError:  # the event loop already closed (Jarvis restarting): a last frame, drop it
+            pass
 
     def _put(self, frame: bytes) -> None:  # event-loop thread
         if self.queue.full():  # never block the audio thread; drop the oldest frame

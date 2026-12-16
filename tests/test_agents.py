@@ -318,3 +318,48 @@ def test_other_text_in_any_script_is_left_alone():
                           llm=ScriptedLLM(call(("send_note", {"text": "Привет"})), say("Sent.")), tools=[tool])
     asyncio.run(agent.run(Task(instruction="send hi in russian")))
     assert sent == ["Привет"]  # only search text is checked: a message can be in any language
+
+
+# ---- a call that failed is not repeated as it was ---------------------------------------------------------
+
+
+def _counting_tool(name, result):
+    ran = []
+
+    async def handler(**kw):
+        ran.append(kw)
+        return result(len(ran)) if callable(result) else result
+
+    return Tool(name, "t", params([], name={"type": "string"}, site={"type": "string"}), handler), ran
+
+
+def test_the_exact_failed_call_is_not_run_again_but_another_way_is():
+    open_app, app_ran = _counting_tool("open_app", {"error": "No app called Hotstar is installed."})
+    open_site, site_ran = _counting_tool("open_website", {"opened": "https://hotstar.com"})
+    llm = ScriptedLLM(call(("open_app", {"name": "Hotstar"})), call(("open_app", {"name": "Hotstar"})),
+                      call(("open_website", {"site": "hotstar.com"})), say("Opened Hotstar in the browser."))
+    agent = ToolLoopAgent(name="t", description="d", instructions="i", llm=llm, tools=[open_app, open_site])
+    result = asyncio.run(agent.run(Task(instruction="open hotstar")))
+    assert app_ran == [{"name": "Hotstar"}]  # the repeat was not run
+    told = [m.content for m in llm.requests[2]["messages"] if m.role == "tool"][-1]
+    assert "already failed" in told and "try a different way" in told
+    assert site_ran == [{"site": "hotstar.com"}] and result.summary == "Opened Hotstar in the browser."
+
+
+def test_a_timeout_gets_one_identical_retry():
+    def flaky(n):
+        return {"error": "open_app timed out after 15s"} if n == 1 else {"opened": "Chrome"}
+
+    tool, ran = _counting_tool("open_app", flaky)
+    llm = ScriptedLLM(call(("open_app", {"name": "Chrome"})), call(("open_app", {"name": "Chrome"})), say("Opened."))
+    agent = ToolLoopAgent(name="t", description="d", instructions="i", llm=llm, tools=[tool])
+    asyncio.run(agent.run(Task(instruction="open chrome")))
+    assert len(ran) == 2  # a timeout may be passing: one more try
+
+
+def test_same_tool_with_other_arguments_still_runs():
+    tool, ran = _counting_tool("open_app", lambda n: {"error": "not installed"} if n == 1 else {"opened": "x"})
+    llm = ScriptedLLM(call(("open_app", {"name": "Hotstar"})), call(("open_app", {"name": "JioHotstar"})), say("ok"))
+    agent = ToolLoopAgent(name="t", description="d", instructions="i", llm=llm, tools=[tool])
+    asyncio.run(agent.run(Task(instruction="open hotstar")))
+    assert ran == [{"name": "Hotstar"}, {"name": "JioHotstar"}]
