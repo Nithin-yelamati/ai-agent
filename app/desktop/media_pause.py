@@ -53,7 +53,22 @@ foreach ($s in $mgr.GetSessions()) {
   }
 }
 """
+# "Pause it" / "play it" said to Jarvis: a real pause or play (Windows' media controls), never the play/pause
+# key, which toggles: with the video already paused for listening, the key started it again.
+PAUSE_ANY = _HEAD + r"""
+foreach ($s in $mgr.GetSessions()) {
+  if ($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') {
+    if (Await ($s.TryPauseAsync()) ([bool])) { $s.SourceAppUserModelId } }
+}
+"""
+PLAY_CURRENT = _HEAD + r"""
+$s = $mgr.GetCurrentSession()
+if ($s -and $s.GetPlaybackInfo().PlaybackStatus -ne 'Playing') {
+  if (Await ($s.TryPlayAsync()) ([bool])) { $s.SourceAppUserModelId }
+}
+"""
 TIMEOUT = 8.0
+current = None  # the Pauser of the running assistant, if any: "pause it" / "play it" consult it
 
 
 def enabled() -> bool:
@@ -80,8 +95,15 @@ class Pauser:
     """pause() the playing videos; resume() exactly those."""
 
     def __init__(self, run=_run) -> None:
+        global current
         self.run = run
         self.paused: list[str] = []
+        current = self
+
+    def keep_paused(self) -> bool:
+        """The owner said "pause it" while it's paused for listening: don't resume it afterwards."""
+        had, self.paused = bool(self.paused), []
+        return had
 
     def pause(self) -> None:
         if self.paused:
@@ -94,3 +116,17 @@ class Pauser:
         paused, self.paused = self.paused, []
         if paused:
             self.run(RESUME, ids="\n".join(paused))
+
+
+def pause_now() -> bool:
+    """'Pause the video': it stays paused (already paused for listening: just not resumed later)."""
+    if current is not None and current.keep_paused():
+        return True
+    return bool(_run(PAUSE_ANY)) if sys.platform == "win32" else False
+
+
+def play_now() -> bool:
+    """'Play the video': if it's only paused for listening it plays again when Jarvis is done; else play it."""
+    if current is not None and current.paused:
+        return True
+    return bool(_run(PLAY_CURRENT)) if sys.platform == "win32" else False

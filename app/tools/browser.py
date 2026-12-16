@@ -451,6 +451,15 @@ SEEK_STEP = 5  # seconds per arrow press on YouTube (and most web players)
 VIDEO_ACTIONS = ["rewind", "forward", "restart", "previous_video", "next_video", "play_pause"]
 
 
+def _paused_for_listening() -> bool:
+    """A video Jarvis paused while listening: 'pause' keeps it paused instead of toggling it back on."""
+    try:
+        from app.desktop import media_pause
+    except Exception:
+        return False
+    return media_pause.current is not None and media_pause.current.keep_paused()
+
+
 def _player_in_front() -> bool:
     from app.tools._shell import foreground_exe
 
@@ -471,6 +480,8 @@ async def video_control(action: str, seconds: int = 10) -> dict:
         # YouTube without a playlist: the previous video is the page before (the media key only restarts it)
         await asyncio.to_thread(_send, chord(BROWSER_KEYS["go_back"]))
         return {"done": action}
+    if action == "play_pause" and _paused_for_listening():
+        return {"done": "play_pause"}
     if action in ("previous_video", "next_video", "play_pause"):  # media keys reach whatever is playing
         key = {"previous_video": VK_MEDIA_PREV, "next_video": VK_MEDIA_NEXT, "play_pause": VK_MEDIA_PLAY_PAUSE}
         await asyncio.to_thread(_send, chord((key[action],)))
@@ -507,6 +518,8 @@ async def browser_control(action: str, browser: str | None = None, number: int |
         _scrolling["task"] = asyncio.ensure_future(_scroll_loop(AUTO_SCROLL[action], used))
         return {"scrolling": action.removeprefix("auto_scroll_"), "browser": used,
                 "note": "It keeps scrolling until the owner says stop (stop_scrolling)."}
+    if action == "play_pause" and _paused_for_listening():
+        return {"done": "pause"}  # it's paused for listening: "pause" means keep it paused (the key would play it)
     if action in MEDIA_KEYS:
         await asyncio.to_thread(_send, chord((MEDIA_KEYS[action],)))
         return {"done": action}

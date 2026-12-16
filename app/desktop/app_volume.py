@@ -66,9 +66,37 @@ def playing_apps() -> list[str]:
     return sorted({_name(s) for s in other_sessions()} - {""})
 
 
+current_ducker = None  # the running assistant's Ducker: while it listens, "the video" is what it ducked
+
+
+def _ducked_change(level_of) -> dict | None:
+    """While Jarvis listens, the video is ducked (or paused) and so not 'playing': change the level it goes back to."""
+    d = current_ducker
+    if d is None or not d.ducked:
+        return None
+    with d._lock:
+        names, levels = set(), []
+        for pid, (s, before, _low) in list(d._saved.items()):
+            new = min(max(level_of(before), 0.0), 1.0)
+            new_low = new * DUCK_TO
+            try:
+                s.SimpleAudioVolume.SetMasterVolume(new_low, None)
+            except Exception:
+                continue
+            d._saved[pid] = (s, new, new_low)
+            names.add(_name(s))
+            levels.append(round(new * 100))
+    if not levels:
+        return None
+    return {"apps": sorted(names - {""}), "volume": max(levels), "at_max": False}
+
+
 def change_playing(by: int) -> dict | None:
     """Turn the apps that are playing up or down by `by` percent of their own volume; None if none is playing.
     {"apps": [...], "volume": new percent (the loudest), "at_max": True when they were all at 100 already}."""
+    ducked = _ducked_change(lambda before: before + by / 100)
+    if ducked is not None:
+        return ducked
     sessions = other_sessions()
     if not sessions:
         return None
@@ -84,6 +112,9 @@ def change_playing(by: int) -> dict | None:
 
 
 def set_playing(level: int) -> dict | None:
+    ducked = _ducked_change(lambda before: level / 100)
+    if ducked is not None:
+        return ducked
     sessions = other_sessions()
     if not sessions:
         return None
@@ -141,7 +172,9 @@ def duck_on_status(on_status, ducker: Ducker | None = None, pauser=None):
     the latest state, so a quick listen-then-idle can't leave the video quiet or paused."""
     from concurrent.futures import ThreadPoolExecutor
 
+    global current_ducker
     ducker = ducker if ducker is not None else (Ducker() if ducking_enabled() else None)
+    current_ducker = ducker
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="duck")
     want = {"busy": False, "applied": False}
 

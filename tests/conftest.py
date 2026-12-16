@@ -93,6 +93,8 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
     monkeypatch.setattr("app.desktop.app_volume.other_sessions", lambda only_playing=True: [])
+    monkeypatch.setattr("app.desktop.app_volume.current_ducker", None)
+    monkeypatch.setattr("app.desktop.media_pause.current", None)
 
 
 @pytest.fixture(autouse=True)

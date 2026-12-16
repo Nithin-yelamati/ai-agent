@@ -85,6 +85,13 @@ async def _media(m: re.Match) -> str:
             return _done(await browser.browser_control("go_back"), "Previous one.")
         action, ok = "previous_track", "Previous one."
     else:
+        from app.desktop import media_pause
+
+        # a real pause / play, not the toggle key (the video may already be paused for listening)
+        wants_pause = bool(re.search(r"\b(?:pause|stop)\b", said))
+        done = await asyncio.to_thread(media_pause.pause_now if wants_pause else media_pause.play_now)
+        if done:
+            return "Done."
         action, ok = "play_pause", "Done."
     return _done(await browser.browser_control(action), ok)
 

@@ -170,3 +170,58 @@ def test_stopping_jarvis_puts_everything_back():
     status.worker.shutdown(wait=True)
     status.put_back()
     assert order == ["pause", "resume"]
+
+
+# ---- while a video is paused / ducked for listening, "volume" and "pause" mean that video -------------------
+
+
+def test_volume_while_listening_changes_the_level_the_video_returns_to():
+    yt = session("brave", 7, 0.8)
+    d = app_volume.Ducker(sessions=lambda: [yt])
+    app_volume.current_ducker = d
+    try:
+        d.duck()  # "hey Jarvis": the video is at 16% now (and paused, so not 'playing')
+        assert app_volume.set_playing(50) == {"apps": ["brave"], "volume": 50, "at_max": False}
+        assert round(yt.SimpleAudioVolume.level, 2) == 0.1  # still ducked while Jarvis talks
+        d.restore()
+        assert yt.SimpleAudioVolume.level == 0.5  # back at what was asked, not 80%
+        d.duck()
+        assert app_volume.change_playing(20)["volume"] == 70
+        d.restore()
+        assert round(yt.SimpleAudioVolume.level, 2) == 0.7
+    finally:
+        app_volume.current_ducker = None
+
+
+def test_pause_while_paused_for_listening_keeps_it_paused(monkeypatch):
+    from app.desktop import media_pause
+
+    ran = []
+    p = media_pause.Pauser(run=lambda script, **a: ran.append(script) or ["Brave"])
+    try:
+        p.pause()
+        assert media_pause.pause_now() is True  # no toggle key, no second pause
+        p.resume()
+        assert ran == [media_pause.PAUSE]  # and it is NOT resumed afterwards
+        p.pause()
+        assert media_pause.play_now() is True  # "play it": it plays again when Jarvis is done
+        p.resume()
+        assert ran[-1] == media_pause.RESUME
+    finally:
+        media_pause.current = None
+
+
+def test_play_pause_tool_respects_a_video_paused_for_listening(monkeypatch):
+    from app.desktop import media_pause
+    from app.tools import browser
+
+    monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
+    keys = []
+    monkeypatch.setattr("app.tools.keyboard._send", lambda e: keys.append(e))
+    p = media_pause.Pauser(run=lambda script, **a: ["Brave"])
+    try:
+        p.pause()
+        assert asyncio.run(browser.browser_control("play_pause")) == {"done": "pause"}
+        assert keys == [] and p.paused == []  # no toggle key; it stays paused
+    finally:
+        media_pause.current = None
