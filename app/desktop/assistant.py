@@ -161,9 +161,11 @@ ECHO_MEMORY_SECONDS = 10.0  # what we said this recently can still come back (qu
 # One of these interrupts even alone; anything else needs a few words, so a stray echo like "Babu."
 # (our Telugu voice heard back as other words) doesn't cut the reply off.
 STOP_WORDS = {"stop", "wait", "jarvis", "no", "cancel", "enough", "ఆగు", "ఆపు", "ఆపండి", "ఆగండి", "వద్దు",
-              "रुको", "बस", "रुकिए"}
-BARGE_IN_WORDS = 2  # while speaking English
-BARGE_IN_WORDS_OTHER = 3  # while speaking Telugu/Hindi: its echo is transcribed less like the text
+              "रुको", "बस", "रुकिए", "జార్విస్", "जार्विस"}
+# Without the wake word (talking over a reply, or the follow-up window after one), people talking nearby used to
+# be taken as commands: a Telugu chat about a "PR" muted the laptop. Then only these count: a stop word, the
+# name, an offline command, or (follow-up only) a short reply.
+FOLLOWUP_MAX_WORDS = 8
 
 
 def _said_as_number(word: str, speaking: set[str]) -> bool:
@@ -190,15 +192,33 @@ def is_echo(heard: str, speaking: set[str]) -> bool:
     return same / len(words) >= ECHO_SHARE
 
 
+def mentions_jarvis(text: str) -> bool:
+    return any(w.startswith(("jarvi", "జార్వి", "जार्वि")) for w in _words(text))
+
+
+def is_command(text: str) -> bool:
+    """One of the offline commands ("pause the video", "వాల్యూమ్ పెంచు"): clearly meant for Jarvis."""
+    try:
+        from app.desktop.offline import clean, spoken_fast, understands
+    except Exception:
+        return False
+    return bool(text.strip()) and (understands(clean(text)) or spoken_fast(text) is not None)
+
+
 def is_barge_in(heard: str, recent: set[str], speaking_language: str = "en-IN") -> bool:
-    """The owner talking over us (not our own voice, not a stray word)?"""
+    """The owner talking over us: a stop word or "Jarvis", or a command, never just talk in the room (and never
+    our own voice)."""
     if is_echo(heard, recent):
         return False
     words = _words(heard)
-    if any(w in STOP_WORDS for w in words):
+    if any(w in STOP_WORDS for w in words) or mentions_jarvis(heard):
         return True
-    needed = BARGE_IN_WORDS if speaking_language.startswith("en") else BARGE_IN_WORDS_OTHER
-    return len(words) >= needed
+    return is_command(heard)  # (our own voice is already ruled out above)
+
+
+def addressed_to_jarvis(text: str) -> bool:
+    """Heard without the wake word: for Jarvis (a short reply, "Jarvis ...", a command), or people talking?"""
+    return len(_words(text)) <= FOLLOWUP_MAX_WORDS or mentions_jarvis(text) or is_command(text)
 
 
 def is_goodbye(text: str) -> bool:
@@ -300,6 +320,7 @@ class LocalAssistant:
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
         self._hold: asyncio.Task | None = None  # waiting for the rest of a sentence (sounds_unfinished)
+        self._woken = True  # False in the follow-up window / after a barge-in: no wake word this turn
         self._responding: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._closed = False
@@ -335,6 +356,7 @@ class LocalAssistant:
             return
         if self.state is State.RESPONDING:
             await self._interrupt()
+        self._woken = True  # this turn began with the wake word (or the talk key): whatever is said counts
         await self._start_listening(self.opts.no_speech_seconds, beep=True)
 
     async def on_audio(self, frame: bytes) -> None:
@@ -449,6 +471,7 @@ class LocalAssistant:
                     return  # our own voice through the speakers (or a stray word), not the owner
                 log.info("barge-in: %r", text)
                 await self._interrupt()
+                self._woken = False
                 self._words.clear()
                 self._set_state(State.LISTENING)
             if self.state is not State.LISTENING:
@@ -497,7 +520,12 @@ class LocalAssistant:
         text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)
         self._words.clear()
         if not text:  # they only said the wake word again: keep listening
+            self._woken = True
             self._restart_timer(self.opts.no_speech_seconds)
+            return
+        if not self._woken and not addressed_to_jarvis(text):
+            log.info("ignored (people talking nearby?): %s", text)
+            await self._go_idle(beep=False)
             return
         self._cancel_timer()
         if not self.opts.barge_in:
@@ -576,6 +604,7 @@ class LocalAssistant:
         elif self.opts.continuous:
             await self._start_listening(self.opts.max_turn_seconds, beep=False)
         elif self.opts.followup_seconds > 0:
+            self._woken = False  # the follow-up window: no wake word was said
             await self._start_listening(self.opts.followup_seconds, beep=False)
         else:
             await self._go_idle(beep=False)

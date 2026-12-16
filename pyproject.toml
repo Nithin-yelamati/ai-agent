@@ -5,6 +5,8 @@ requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A process, pipe or event loop left unclosed fails its test instead of printing a traceback at the end.
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.ruff]
 line-length = 120
