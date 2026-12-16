@@ -80,10 +80,35 @@ async def _media(m: re.Match) -> str:
     if "next" in said or "skip" in said:
         action, ok = "next_track", "Next one."
     elif "previous" in said or "last" in said or "back" in said:
+        if "video" in said and await asyncio.to_thread(browser._foreground_browser):
+            # YouTube without a playlist: the previous video is the page before (the media key only restarts it)
+            return _done(await browser.browser_control("go_back"), "Previous one.")
         action, ok = "previous_track", "Previous one."
     else:
         action, ok = "play_pause", "Done."
     return _done(await browser.browser_control(action), ok)
+
+
+_SECONDS_WORDS = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+                  "sixty": 60, "a few": 10}
+
+
+async def _seek(m: re.Match) -> str:
+    from app.tools import browser
+
+    said = (m["n"] or m["n2"] or "").lower()
+    seconds = int(said) if said.isdigit() else _SECONDS_WORDS.get(said, 10)
+    if "minute" in (m.group(0) or "").lower():
+        seconds *= 60
+    back = bool(re.search(r"rewind|back", m.group(0), re.I))
+    r = await browser.video_control("rewind" if back else "forward", seconds)
+    return _done(r, f"{'Back' if back else 'Forward'} {r.get('seconds', seconds)} seconds.")
+
+
+async def _replay(m: re.Match) -> str:
+    from app.tools import browser
+
+    return _done(await browser.video_control("restart"), "From the start.")
 
 
 async def _shortcut(m: re.Match) -> str:
@@ -331,9 +356,17 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
     (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
-        r"(?:play |go to )?(?:the )?(?:next|previous|last) (?:song|track|video)|skip(?: this)?(?: song| track)?|"
+        r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
+        r"skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
     (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:rewind|fast forward|forward)(?: (?:it|the video|this|that))?(?:(?: by)? (?P<n>\d+|five|ten|fifteen|"
+        r"twenty|thirty|forty|fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))?|"
+        r"(?:go|skip|jump|move) (?:back|ahead|forward)(?: (?:by )?(?P<n2>\d+|five|ten|fifteen|twenty|thirty|forty|"
+        r"fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))(?: in the video)?|skip ahead|skip forward"), _seek),
+    (_p(r"(?:play|start|watch) (?:it|this|that|the video|the song|this video|that video)? ?(?:again|over)|replay"
+        r"(?: (?:it|this|that|the video))?|restart (?:the |this )?(?:video|song)|(?:play|start)(?: it| the video)? "
+        r"from the (?:beginning|start)|start (?:it )?(?:again|over)"), _replay),
     (_p(r"(?:(?:stop|quit) listening|(?:don't|do not) listen(?:ing)?)(?: to (?:me|us))?(?: for (?P<n>\d+|five|"
         r"ten|fifteen|twenty|thirty|a few|half an hour|an hour|one hour)(?: ?(?:minutes?|mins?|hours?))?)?"),
      _pause_listening),
@@ -380,9 +413,11 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 
 # What the fast commands say when they worked (anything else is a problem, said as it is).
 _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
+            "From the start.", "Back 10 seconds.", "Forward 10 seconds.",
             "Scrolling. Say stop when you want me to stop."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
+                             _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
                              _self_check})
 
@@ -403,6 +438,9 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
     (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
     (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
+    (r"(?:రివైండ్ " + _TE_DO + "|వెనక్కి తిప్పు|కొంచెం వెనక్కి)", "rewind"),
+    (r"(?:ఫార్వర్డ్ " + _TE_DO + "|ముందుకు తిప్పు|కొంచెం ముందుకు)", "skip ahead"),
+    (r"(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి) (?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)", "play it again"),
     (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
     (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
      "volume up"),
@@ -413,6 +451,9 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"पिछला (?:गाना|वीडियो)(?: (?:चलाओ|लगाओ))?", "previous song"),
     (r"(?:पीछे|वापस) (?:जाओ|चलो)", "go back"),
     (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
+    (r"(?:रिवाइंड " + _HI_DO + "|थोड़ा पीछे " + _HI_DO + "|पीछे " + _HI_DO + ")", "rewind"),
+    (r"(?:फॉरवर्ड " + _HI_DO + "|थोड़ा आगे " + _HI_DO + "|आगे " + _HI_DO + ")", "skip ahead"),
+    (r"(?:फिर से|दोबारा|शुरू से) (?:चलाओ|लगाओ|चला दो)", "play it again"),
     (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
     (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
     (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),

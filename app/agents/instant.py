@@ -54,6 +54,10 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "self_check": lambda a, r: r.get("summary"),
+    "video_control": lambda a, r: {"rewind": f"Back {r.get('seconds', 10)} seconds.",
+                                   "forward": f"Forward {r.get('seconds', 10)} seconds.",
+                                   "restart": "From the start.", "previous_video": "Previous one.",
+                                   "next_video": "Next one.", "play_pause": "Done."}.get(r.get("done")),
     "add_todo": lambda a, r: f"Added {r['added_todo']} to your to-do list." if r.get("added_todo")
     else f"{r['already_on_list']} is already on your to-do list." if r.get("already_on_list") else None,
     "add_note": lambda a, r: "Noted." if r.get("saved_note") else None,

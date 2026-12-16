@@ -441,6 +441,54 @@ async def _scroll_loop(vk: int, browser: str) -> None:
         await asyncio.sleep(SCROLL_TICK)
 
 
+# ---- the video in front: rewind, forward, from the start ------------------------------------------------------
+
+# Players that take the same keys as YouTube's (Left/Right seek, Home = start). Keys go only to one of these or a
+# browser in front, never to whatever else has focus (an editor would get arrow presses).
+PLAYERS = {"vlc", "video.ui", "microsoft.media.player", "wmplayer", "mpc-hc64", "mpc-hc", "potplayermini64",
+           "potplayermini", "mpv"}
+SEEK_STEP = 5  # seconds per arrow press on YouTube (and most web players)
+VIDEO_ACTIONS = ["rewind", "forward", "restart", "previous_video", "next_video", "play_pause"]
+
+
+def _player_in_front() -> bool:
+    from app.tools._shell import foreground_exe
+
+    exe = foreground_exe().lower().removesuffix(".exe")
+    return exe in PLAYERS or exe in _BROWSER_PROCESSES
+
+
+async def video_control(action: str, seconds: int = 10) -> dict:
+    """Rewind / forward `seconds`, play again from the start, or the previous / next video, in the video player or
+    browser in front (or the browser, brought to the front)."""
+    from app.tools._shell import NOT_WINDOWS, is_windows
+    from app.tools.keyboard import _send
+
+    if not is_windows():
+        return NOT_WINDOWS
+    action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if action == "previous_video" and await asyncio.to_thread(_foreground_browser):
+        # YouTube without a playlist: the previous video is the page before (the media key only restarts it)
+        await asyncio.to_thread(_send, chord(BROWSER_KEYS["go_back"]))
+        return {"done": action}
+    if action in ("previous_video", "next_video", "play_pause"):  # media keys reach whatever is playing
+        key = {"previous_video": VK_MEDIA_PREV, "next_video": VK_MEDIA_NEXT, "play_pause": VK_MEDIA_PLAY_PAUSE}
+        await asyncio.to_thread(_send, chord((key[action],)))
+        return {"done": action}
+    if action not in ("rewind", "forward", "restart"):
+        return {"error": f"I can't do {action!r} to a video.", "can_do": VIDEO_ACTIONS}
+    if not await asyncio.to_thread(_player_in_front) and await _bring_browser_to_front(None) is None:
+        return {"error": "No video player or browser is open."}
+    if action == "restart":
+        await asyncio.to_thread(_send, chord((VK_HOME,)))
+        return {"done": "restart"}
+    seconds = min(max(int(seconds or 10), 1), 600)
+    presses = min(max(round(seconds / SEEK_STEP), 1), 24)
+    key = VK_LEFT if action == "rewind" else VK_RIGHT
+    await asyncio.to_thread(_send, [event for _ in range(presses) for event in chord((key,))])
+    return {"done": action, "seconds": presses * SEEK_STEP}
+
+
 async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
     from app.tools._shell import NOT_WINDOWS, is_windows
     from app.tools.keyboard import _send
@@ -532,4 +580,11 @@ def get_tools() -> list[Tool]:
              params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
                     number={"type": "integer", "description": "tab number, only for go_to_tab"}),
              browser_control),
+        Tool("video_control",
+             "The video playing in front (YouTube, any site, VLC, Media Player): rewind or forward some seconds "
+             "('go back 10 seconds', 'rewind', 'skip ahead 30 seconds'), restart ('play it again', 'from the "
+             "beginning', 'replay'), previous_video / next_video, play_pause.",
+             params(["action"], action={"type": "string", "enum": VIDEO_ACTIONS},
+                    seconds={"type": "integer", "description": "for rewind / forward, default 10"}),
+             video_control),
     ]
