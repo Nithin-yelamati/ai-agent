@@ -91,6 +91,7 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("WATCHERS", "off")
     monkeypatch.setenv("DUCK", "off")  # and don't lower the laptop's real apps while Jarvis "listens"
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
+    monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
     monkeypatch.setattr("app.desktop.app_volume.other_sessions", lambda only_playing=True: [])
 
 

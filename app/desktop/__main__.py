@@ -402,6 +402,15 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
 
         threading.Thread(target=keyboard, name="push-to-talk", daemon=True).start()
 
+    talk = None
+    from app.desktop import talk_key
+
+    if args.mode in ("wake", "push") and talk_key.setting():
+        # Ctrl+Alt+J (TALK_KEY) does what "hey Jarvis" does, from any app: for a room too loud for the wake word
+        talk = talk_key.TalkKey(talk_key.setting(),
+                                lambda: loop.call_soon_threadsafe(lambda: asyncio.ensure_future(assistant.on_wake())))
+        talk.start()
+
     mic.start()
     if args.mode == "always":
         await assistant.on_wake()
@@ -411,6 +420,8 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
             frame = await next_frame(mic)
             await _handle_frame(frame, assistant, args, controls, detector)
     finally:
+        if talk is not None:
+            talk.stop()
         mic.close()
 
 
