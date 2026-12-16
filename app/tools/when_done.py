@@ -162,6 +162,28 @@ async def wait_program(image: str, *, running=None, poll: float = 10.0, max_wait
 TAIL_LINES = 5  # last lines of output kept for the report
 
 
+async def _stop(proc) -> None:
+    """End the command and everything it started, then reap it. On Windows killing the shell (cmd.exe) leaves
+    the program it ran going, so the whole tree goes (taskkill /T)."""
+    import subprocess
+    import sys
+
+    if proc.returncode is None:
+        try:
+            if sys.platform == "win32":
+                await asyncio.to_thread(subprocess.run, ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                                        capture_output=True, timeout=10,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                proc.kill()
+        except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
+            log.debug("couldn't stop the command", exc_info=True)
+    try:
+        await asyncio.wait_for(proc.wait(), 5)  # reap it: no leaked process handle or pipe
+    except (TimeoutError, ProcessLookupError):
+        log.warning("the command didn't stop within 5 s")
+
+
 async def run_command(command: str, folder: str = "", *, max_wait: float = MAX_WAIT) -> dict:
     """Run `command` in a shell (cmd on Windows) in `folder` and wait for it. Returns the exit code,
     whether it worked, and the last few lines it printed (errors usually end up there)."""
@@ -183,10 +205,10 @@ async def run_command(command: str, folder: str = "", *, max_wait: float = MAX_W
                     tail = (tail + [line])[-TAIL_LINES:]
             code = await proc.wait()
     except TimeoutError:
-        proc.kill()
+        await _stop(proc)
         return {"error": "It was still running after 12 hours, so I stopped it.", "last_output": tail}
     except asyncio.CancelledError:  # the owner said "stop watching": don't leave it running unseen
-        proc.kill()
+        await _stop(proc)
         raise
     return {"ok": code == 0, "exit_code": code, "minutes": round((time.time() - started) / 60),
             "last_output": tail}
@@ -288,9 +310,10 @@ async def cancel_watch(which: str) -> dict:
     if len(found) != 1:
         return {"error": "Say which one; I'm watching: " + (", ".join(j.what for j in JOBS.values()) or "nothing")}
     job = found[0]
-    if job.task:
-        job.task.cancel()
     JOBS.pop(job.id, None)
+    if job.task and not job.task.done():
+        job.task.cancel()
+        await asyncio.wait({job.task}, timeout=15)  # until the command is really stopped
     return {"stopped_watching": job.what}
 
 

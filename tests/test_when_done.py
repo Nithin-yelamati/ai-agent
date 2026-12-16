@@ -2,6 +2,7 @@
 No Windows, no network: the checks and the notifier are faked."""
 
 import asyncio
+import sys
 
 import pytest
 
@@ -292,3 +293,30 @@ def test_tool_search_finds_the_right_watch():
     assert index.search("call me when Blender is done")[0] == "call_me_when_program_done"
     assert index.search("run python train.py and call me when it finishes")[0] == "run_and_call_me"
     assert index.search("డౌన్‌లోడ్ అయిపోయాక కాల్ చెయ్")[0] == "call_me_when_download_done"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process tree")
+def test_cancel_stops_the_program_the_shell_started_too(monkeypatch):
+    import subprocess
+
+    async def notify(text, call=True):
+        pass
+
+    monkeypatch.setattr(when_done, "notify_owner", notify)
+    marker = "127.0.0.42"  # an address only this test pings, to find its ping.exe
+
+    def pings() -> int:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'PING.EXE' -and "
+                              f"$_.CommandLine -like '*{marker}*' }}).Count"],
+                             capture_output=True, text=True, timeout=30)
+        return int(out.stdout.strip() or 0)
+
+    async def scenario():
+        await when_done.run_and_call_me(f"ping -n 30 {marker}", call=False)
+        await asyncio.sleep(1.5)
+        assert pings() == 1  # cmd.exe started ping
+        await when_done.cancel_watch("ping")
+        assert pings() == 0  # stopping the shell stopped ping too (it used to keep running unseen)
+
+    run(scenario())
