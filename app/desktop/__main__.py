@@ -248,8 +248,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     brain = load_brain(settings)
     from app.desktop import ailite
 
-    if ailite.brain_enabled():  # simple commands: AI Lite's brain on this laptop first, then Gemini
+    if ailite.brain_enabled():  # AI Lite's brain on this laptop: offline, and when Gemini struggles
         brain = ailite.AILiteFirst(brain)
+        brain.warm_up()
     start_routines(brain)
     start_call_server(settings)
     if not args.no_offline:

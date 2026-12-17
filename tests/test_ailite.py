@@ -36,6 +36,12 @@ def primary(runner):
                                  call_llm=None, llm=None)
 
 
+def struggling(brain):
+    """As if Gemini just hit its limit: the brain goes first (online it otherwise waits behind Gemini)."""
+    brain._struggling_until = brain.clock() + 60
+    return brain
+
+
 def ctx(language="en-IN", **kw):
     return CallContext(call_id="c1", direction="local", language=language, from_number="local", to_number="local",
                        **kw)
@@ -67,27 +73,30 @@ def test_believable(call, said, ok):
 
 def test_simple_command_runs_through_jarvis_without_gemini():
     runner = Runner("set_alarm")
-    brain = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "set_alarm", "args": {"time": "07:00"}})
+    brain = struggling(ailite.AILiteFirst(primary(runner),
+                                          ask=lambda t, timeout: {"tool": "set_alarm", "args": {"time": "07:00"}}))
     assert say(brain, "set an alarm for 7 am") == ["Alarm set for 7:00 AM tomorrow."]
     assert runner.ran == [("set_alarm", {"time": "07:00"})]
 
 
 def test_a_wrong_or_risky_choice_goes_to_gemini():
     runner = Runner("open_app", "shutdown_computer", confirm=("shutdown_computer",))
-    wrong = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "open_app", "args": {"name": "x"}})
+    wrong = struggling(ailite.AILiteFirst(primary(runner),
+                                          ask=lambda t, timeout: {"tool": "open_app", "args": {"name": "x"}}))
     assert say(wrong, "బాగున్నావా జార్విస్") == ["(Gemini)"] and runner.ran == []
-    asks = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "shutdown_computer", "args": {}})
+    asks = struggling(ailite.AILiteFirst(primary(runner),
+                                         ask=lambda t, timeout: {"tool": "shutdown_computer", "args": {}}))
     assert say(asks, "shut down the laptop") == ["(Gemini)"] and runner.ran == []  # needs a yes: Gemini asks
-    several = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: pytest.fail("brain asked"))
+    several = struggling(ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: pytest.fail("brain asked")))
     assert say(several, "open youtube and then play music") == ["(Gemini)"]
 
 
 def test_ai_lite_closed_or_switched_off_is_just_gemini(monkeypatch):
     runner = Runner("set_alarm")
-    closed = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: None)
+    closed = struggling(ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: None))
     assert say(closed, "set an alarm for 7 am") == ["(Gemini)"]
     monkeypatch.setenv("AILITE_BRAIN", "off")
-    off = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: pytest.fail("brain asked"))
+    off = struggling(ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: pytest.fail("brain asked")))
     assert say(off, "set an alarm for 7 am") == ["(Gemini)"]
     monkeypatch.delenv("AILITE_KEY")
     assert not ailite.brain_enabled()
@@ -113,3 +122,49 @@ def test_ask_brain_without_a_key_or_server_is_none(monkeypatch):
     monkeypatch.setenv("AILITE_KEY", "ailite-x")
     monkeypatch.setenv("AILITE_URL", "http://127.0.0.1:9")  # nothing listens there
     assert ailite.ask_brain("set an alarm", timeout=1) is None
+
+
+def test_online_gemini_goes_first_until_it_struggles():
+    from app.agents.coordinator import RATE_LIMITED
+
+    runner = Runner("set_alarm")
+    now = [100.0]
+    replies = iter([RATE_LIMITED["en-IN"], "(Gemini)"])
+    asked = []
+
+    async def respond(ctx, history, text):
+        yield next(replies)
+
+    p = primary(runner)
+    p.respond = respond
+    brain = ailite.AILiteFirst(p, ask=lambda t, timeout: asked.append(t) or {"tool": "set_alarm",
+                                                                             "args": {"time": "07:00"}},
+                               clock=lambda: now[0])
+    assert say(brain, "set an alarm for 7 am") == [RATE_LIMITED["en-IN"]]  # healthy so far: Gemini first
+    assert asked == []
+    assert say(brain, "set an alarm for 7 am") == ["Alarm set for 7:00 AM tomorrow."]  # it hit its limit: brain
+    now[0] += ailite.STRUGGLE_FOR + 1
+    assert say(brain, "set an alarm for 7 am") == ["(Gemini)"]  # two minutes later: Gemini first again
+
+
+def test_a_slow_gemini_turn_also_hands_over():
+    runner = Runner("set_alarm")
+    now = [0.0]
+
+    async def respond(ctx, history, text):
+        now[0] += ailite.SLOW_TURN + 1  # Gemini took 9 s
+        yield "(Gemini)"
+
+    p = primary(runner)
+    p.respond = respond
+    brain = ailite.AILiteFirst(p, ask=lambda t, timeout: None, clock=lambda: now[0])
+    say(brain, "set an alarm for 7 am")
+    assert brain.gemini_struggling()
+
+
+def test_offline_allows_a_cold_brain():
+    seen = []
+    runner = Runner("set_alarm")
+    brain = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: seen.append(timeout) or None)
+    asyncio.run(brain.offline_reply(ctx(), "set an alarm for 7 am"))
+    assert seen == [ailite.OFFLINE_TIMEOUT]  # 15 s: a cold model load (~6.5 s) still answers

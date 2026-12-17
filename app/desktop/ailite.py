@@ -9,8 +9,9 @@ This is AI Lite's own BrainFirst (brain/jarvis_client.py) with Jarvis-side check
 - Jarvis checks the brain's choice before running it (measured mistakes, 16 Dec): the tool must match what
   was said ("how are you" had opened the browser), and a volume / brightness level must be a number that was
   said ("volume నలభైకి పెట్టు", 40, became 100). Anything else goes to Gemini, as if this step weren't here.
-- Offline (OfflineFallbackBrain): after the basic offline commands, the brain is asked before giving up, and
-  the result is said with a fixed sentence (no Gemini).
+- Online, Gemini goes first while it's healthy (it's faster than the brain); when it hits its limit, fails or is
+  slow, the brain answers simple commands first for two minutes. Offline (OfflineFallbackBrain): after the basic
+  offline commands, the brain is asked before giving up, and the result is said with a fixed sentence.
 
 Setup: AI Lite open (its desktop app or backend), and in Jarvis's .env AILITE_URL and AILITE_KEY (a key from
 AI Lite's API keys page). AILITE_BRAIN=off switches this step off. AI Lite closed or slow: Gemini, at once.
@@ -28,7 +29,12 @@ import urllib.request
 
 log = logging.getLogger(__name__)
 
-TIMEOUT = 6.0
+TIMEOUT = 6.0  # online: Gemini takes ~1-1.5 s, so a slow brain isn't worth waiting for
+OFFLINE_TIMEOUT = 15.0  # offline there's nothing faster: allow a cold model load (~6.5 s measured)
+# Online, Gemini goes first (warm brain ~2 s vs Gemini ~1-1.5 s, measured 17 Dec). When Gemini struggles (its
+# limit, an error, a turn over SLOW_TURN) the brain answers simple commands first for STRUGGLE_FOR seconds.
+SLOW_TURN = 8.0
+STRUGGLE_FOR = 120.0
 
 # What must be said for the brain's tool to be believed (lower-case; English, Telugu, Hindi, Hinglish).
 SAID_FOR = {
@@ -108,9 +114,22 @@ def believable(call: dict, text: str) -> str | None:
 class AILiteFirst:
     """Jarvis brain wrapper: AI Lite's brain for a simple command, the real brain (Gemini) otherwise."""
 
-    def __init__(self, primary, ask=None) -> None:
+    def __init__(self, primary, ask=None, clock=None) -> None:
+        import time
+
         self.primary = primary
         self.ask = ask or ask_brain
+        self.clock = clock or time.monotonic
+        self._struggling_until = 0.0
+
+    def gemini_struggling(self) -> bool:
+        return self.clock() < self._struggling_until
+
+    def warm_up(self) -> None:
+        """Load the brain model now (in a thread), so the first real command doesn't wait ~6 s for it."""
+        import threading
+
+        threading.Thread(target=lambda: self.ask("hello", OFFLINE_TIMEOUT), name="ailite-warm", daemon=True).start()
 
     def __getattr__(self, name: str):  # memory, llm, announce, stop_background, ... stay the real brain's
         return getattr(self.primary, name)
@@ -122,16 +141,34 @@ class AILiteFirst:
         return await self.primary.summarize(ctx, history)
 
     async def respond(self, ctx, history, user_text: str):
-        reply = None
-        try:
-            reply = await self._brain_reply(ctx, user_text, online=True)
-        except Exception:
-            log.exception("AI Lite brain step failed; using Gemini")
-        if reply:
-            yield reply
-            return
+        if self.gemini_struggling():  # Gemini at its limit / failing / slow lately: the brain first
+            reply = None
+            try:
+                reply = await self._brain_reply(ctx, user_text, online=True)
+            except Exception:
+                log.exception("AI Lite brain step failed; using Gemini")
+            if reply:
+                yield reply
+                return
+        started, first = self.clock(), True
         async for out in self.primary.respond(ctx, history, user_text):
+            if first and isinstance(out, str):
+                first = False
+                self._note_gemini(out, self.clock() - started)
             yield out
+
+    def _note_gemini(self, first_reply: str, seconds: float) -> None:
+        try:
+            from app.desktop.offline import _ai_down_messages
+
+            down = first_reply.strip() in _ai_down_messages()
+        except Exception:
+            down = False
+        if down or seconds > SLOW_TURN:
+            if not self.gemini_struggling():
+                log.info("Gemini %s: AI Lite's brain goes first for %.0f s", "is down / at its limit" if down
+                         else f"took {seconds:.0f} s", STRUGGLE_FOR)
+            self._struggling_until = self.clock() + STRUGGLE_FOR
 
     async def offline_reply(self, ctx, user_text: str) -> str | None:
         """No internet: the brain on this laptop, said with a fixed sentence (no Gemini)."""
@@ -193,8 +230,9 @@ class AILiteFirst:
     async def _brain_reply(self, ctx, user_text: str, *, online: bool) -> str | None:
         if not self._may_answer(ctx, user_text) or await self._laptop_locked(ctx):
             return None
+        limit = TIMEOUT if online else OFFLINE_TIMEOUT
         try:
-            call = await asyncio.wait_for(asyncio.to_thread(self.ask, user_text, TIMEOUT), timeout=TIMEOUT + 1)
+            call = await asyncio.wait_for(asyncio.to_thread(self.ask, user_text, limit), timeout=limit + 1)
         except TimeoutError:
             return None
         if not call:
