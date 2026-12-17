@@ -1,0 +1,241 @@
+"""AI Lite's brain for simple commands, before Gemini (Jai Surya; AI Lite: jaisuryakunchala/ai-lite).
+
+AI Lite runs a small model on this laptop (Ollama, "ailite-brain") behind POST /v1/brain: "set an alarm for 7",
+"రేపు వాతావరణం ఎలా ఉంది" -> one tool call in about a second, with no Gemini request, and it works offline.
+This is AI Lite's own BrainFirst (brain/jarvis_client.py) with Jarvis-side checks added:
+
+- It answers only on the laptop, one request at a time, never for a tool that asks first, never while Windows is
+  locked, and the tool runs through Jarvis's own runner (argument checks, send limits, activity log).
+- Jarvis checks the brain's choice before running it (measured mistakes, 16 Dec): the tool must match what
+  was said ("how are you" had opened the browser), and a volume / brightness level must be a number that was
+  said ("volume నలభైకి పెట్టు", 40, became 100). Anything else goes to Gemini, as if this step weren't here.
+- Offline (OfflineFallbackBrain): after the basic offline commands, the brain is asked before giving up, and
+  the result is said with a fixed sentence (no Gemini).
+
+Setup: AI Lite open (its desktop app or backend), and in Jarvis's .env AILITE_URL and AILITE_KEY (a key from
+AI Lite's API keys page). AILITE_BRAIN=off switches this step off. AI Lite closed or slow: Gemini, at once.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import urllib.error
+import urllib.request
+
+log = logging.getLogger(__name__)
+
+TIMEOUT = 6.0
+
+# What must be said for the brain's tool to be believed (lower-case; English, Telugu, Hindi, Hinglish).
+SAID_FOR = {
+    "open_app": r"open|launch|start|ఓపెన్|తెరువు|खोल|ओपन|chalu|kholo",
+    "open_website": r"open|go to|ఓపెన్|खोल|ओपन|\.com|\.in|site|website",
+    "switch_to_app": r"switch|go to|show|మార్చు|स्विच",
+    "close_app": r"close|quit|exit|క్లోజ్|మూసి|बंद",
+    "play_youtube": r"play|youtube|song|video|పెట్టు|ప్లే|పాట|चला|गाना|बजा",
+    "web_search": r"search|google|find|look up|వెతుకు|సెర్చ్|खोज|सर्च",
+    "get_weather": r"weather|rain|temperature|hot|cold|వాతావరణ|వర్షం|ఎండ|మౌసమ|मौसम|बारिश|weather",
+    "get_news": r"news|headlines|వార్త|న్యూస్|खबर|समाचार|न्यूज़",
+    "set_alarm": r"alarm|wake|అలార్మ్|అలారం|లేపు|अलार्म|जगा",
+    "set_reminder": r"remind|reminder|గుర్తు|రిమైండ్|याद|रिमाइंड",
+    "list_reminders": r"remind|reminder|alarm|గుర్తు|రిమైండ్|అలార్మ్|याद|रिमाइंड|अलार्म",
+    "set_volume": r"volume|sound|వాల్యూమ్|సౌండ్|आवाज|वॉल्यूम|साउंड",
+    "change_volume": r"volume|sound|louder|quieter|loud|వాల్యూమ్|సౌండ్|आवाज|वॉल्यूम|साउंड",
+    "toggle_mute": r"mute|మ్యూట్|म्यूट",
+    "set_brightness": r"bright|screen|బ్రైట్|ब्राइट|रोशनी",
+    "change_brightness": r"bright|dim|screen|బ్రైట్|ब्राइट|रोशनी",
+    "add_note": r"note|నోట్|नोट|write down|రాసుకో",
+    "add_todo": r"to ?do|task|list|టు ?డు|टू ?डू|काम",
+    "list_todos": r"to ?do|task|టు ?డు|टू ?डू",
+    "take_screenshot": r"screenshot|screen ?shot|స్క్రీన్‌?షాట్|स्क्रीनशॉट",
+    "lock_screen": r"lock|లాక్|लॉक",
+    "set_bluetooth": r"bluetooth|బ్లూటూత్|ब्लूटूथ",
+    "find_file": r"find|file|folder|search|ఫైల్|వెతుకు|फ़ाइल|फाइल|खोज",
+    "remember": r"remember|గుర్తుంచు|याद रख",
+    "recall": r"remember|what did i|నేను చెప్పిన|याद",
+}
+LEVEL_ARGS = {"set_volume": "level", "set_brightness": "level", "change_volume": "by", "change_brightness": "by"}
+
+
+def brain_enabled() -> bool:
+    return bool(os.environ.get("AILITE_KEY")) and os.environ.get("AILITE_BRAIN", "on").strip().lower() not in (
+        "off", "0", "false", "no")
+
+
+def ask_brain(text: str, timeout: float = TIMEOUT) -> dict | None:
+    """{"tool": ..., "args": {...}} for a simple command, or None (not simple, AI Lite closed, no key)."""
+    url = os.environ.get("AILITE_URL", "http://127.0.0.1:8000").rstrip("/") + "/v1/brain"
+    key = os.environ.get("AILITE_KEY", "")
+    if not key or not text.strip() or not url.startswith(("http://", "https://")):
+        return None
+    req = urllib.request.Request(  # noqa: S310 (http(s) only, checked above)
+        url, data=json.dumps({"text": text[:500]}).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+            data = json.loads(r.read())
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    if not isinstance(data, dict) or data.get("tool") in (None, "none"):
+        return None
+    args = data.get("args") or {}
+    return {"tool": data["tool"], "args": args if isinstance(args, dict) else {}}
+
+
+def believable(call: dict, text: str) -> str | None:
+    """None if the brain's choice fits what was said; else why not (then Gemini decides)."""
+    tool, args, said = call["tool"], call.get("args") or {}, text.lower()
+    need = SAID_FOR.get(tool)
+    if need is None:
+        return f"{tool} isn't one the brain answers alone"
+    if not re.search(need, said):
+        return f"{tool} doesn't fit what was said"
+    if tool in LEVEL_ARGS:  # a level must be a number that was said ("నలభై" -> 100 happened)
+        value = args.get(LEVEL_ARGS[tool])
+        numbers = {int(n) for n in re.findall(r"\d+", said)}
+        if tool.startswith("set_") and (not isinstance(value, (int, float)) or int(value) not in numbers):
+            return f"the level {value!r} isn't a number that was said"
+        stepped = isinstance(value, (int, float)) and abs(int(value)) in numbers
+        if tool.startswith("change_") and numbers and not stepped:
+            return f"the step {value!r} isn't the number that was said"
+    return None
+
+
+class AILiteFirst:
+    """Jarvis brain wrapper: AI Lite's brain for a simple command, the real brain (Gemini) otherwise."""
+
+    def __init__(self, primary, ask=None) -> None:
+        self.primary = primary
+        self.ask = ask or ask_brain
+
+    def __getattr__(self, name: str):  # memory, llm, announce, stop_background, ... stay the real brain's
+        return getattr(self.primary, name)
+
+    def opening(self, ctx):
+        return self.primary.opening(ctx)
+
+    async def summarize(self, ctx, history):
+        return await self.primary.summarize(ctx, history)
+
+    async def respond(self, ctx, history, user_text: str):
+        reply = None
+        try:
+            reply = await self._brain_reply(ctx, user_text, online=True)
+        except Exception:
+            log.exception("AI Lite brain step failed; using Gemini")
+        if reply:
+            yield reply
+            return
+        async for out in self.primary.respond(ctx, history, user_text):
+            yield out
+
+    async def offline_reply(self, ctx, user_text: str) -> str | None:
+        """No internet: the brain on this laptop, said with a fixed sentence (no Gemini)."""
+        try:
+            return await self._brain_reply(ctx, user_text, online=False)
+        except Exception:
+            log.exception("AI Lite brain step failed offline")
+            return None
+
+    # -- when the brain may answer ------------------------------------------------------------------------
+
+    def _may_answer(self, ctx, user_text: str) -> bool:
+        if not brain_enabled() or ctx.direction != "local" or getattr(ctx, "task", None):
+            return False
+        from app.agents.instant import single_request
+
+        if not single_request(user_text):  # several steps: Gemini plans them
+            return False
+        p = self.primary
+        get_pending = getattr(p, "_get_pending", None)
+        if callable(get_pending) and get_pending(ctx.call_id):  # "yes" to a question Gemini asked
+            return False
+        inbox = getattr(p, "_inboxes", {}).get(ctx.call_id)
+        if inbox is not None and not inbox.closed:  # a request is still running: it joins that one
+            return False
+        try:
+            from app.agents.clock_answers import clock_answer
+
+            clock = p.clock() if callable(getattr(p, "clock", None)) else None
+            if clock and clock_answer(user_text, ctx.language, clock, getattr(p, "owner_address", None)):
+                return False  # "what's the time": Jarvis answers that itself
+        except Exception:
+            log.debug("clock check skipped", exc_info=True)
+        return True
+
+    def _find_tool(self, name: str):
+        p = self.primary
+        coordinator = getattr(p, "coordinator", None)
+        if coordinator is not None and name in getattr(coordinator, "tools", {}) and not name.startswith("ask_"):
+            return coordinator, coordinator.tools[name]
+        all_agents = getattr(p, "_all_agents", None)
+        for agent in (all_agents() if callable(all_agents) else []):
+            tools = getattr(agent, "tools", {})
+            if name in tools and callable(getattr(agent, "_execute", None)):
+                return agent, tools[name]
+        return None, None
+
+    @staticmethod
+    async def _laptop_locked(ctx) -> bool:
+        if getattr(ctx, "from_number", None) != "local":
+            return False
+        try:
+            from app.tools._shell import session_locked
+
+            return bool(await asyncio.to_thread(session_locked))
+        except Exception:
+            return True
+
+    async def _brain_reply(self, ctx, user_text: str, *, online: bool) -> str | None:
+        if not self._may_answer(ctx, user_text) or await self._laptop_locked(ctx):
+            return None
+        try:
+            call = await asyncio.wait_for(asyncio.to_thread(self.ask, user_text, TIMEOUT), timeout=TIMEOUT + 1)
+        except TimeoutError:
+            return None
+        if not call:
+            return None
+        why_not = believable(call, user_text)
+        if why_not:
+            log.info("AI Lite brain: %s -> %s %s not used (%s)", user_text, call["tool"], call.get("args"), why_not)
+            return None
+        runner, tool = self._find_tool(call["tool"])
+        if tool is None or getattr(tool, "confirm", None):  # unknown here, or needs a yes: Gemini asks
+            return None
+        from app.agents.base import ToolCall
+
+        tool_call = ToolCall(id="ailite-brain", name=call["tool"], args=dict(call["args"]))
+        log.info("AI Lite brain, no Gemini call for choosing: %s -> %s %s", user_text, tool_call.name, tool_call.args)
+        result = await runner._execute(tool_call)
+        return await self._say(ctx, user_text, tool_call, result, online=online)
+
+    async def _say(self, ctx, user_text: str, tool_call, result, *, online: bool) -> str:
+        from app.agents.instant import DONE, instant_reply
+
+        language = ctx.language or "en-IN"
+        fixed = instant_reply([(tool_call, result)], language)
+        if fixed:
+            return fixed
+        if isinstance(result, dict) and result.get("error"):
+            return f"Sorry, that didn't work: {result['error']}"
+        llm = (getattr(self.primary, "call_llm", None) or getattr(self.primary, "llm", None)) if online else None
+        if llm is not None:
+            try:
+                from app.agents.base import LLMMessage
+                from app.agents.coordinator import LANGUAGE_NAMES
+
+                prompt = (f"You are Jarvis, a voice assistant. The user said: {user_text!r}. The {tool_call.name} "
+                          f"tool was run and returned:\n{json.dumps(result, ensure_ascii=False, default=str)[:4000]}"
+                          f"\n\nTell the user the outcome in one or two short spoken sentences in "
+                          f"{LANGUAGE_NAMES.get(language, 'English')}. No markdown. Don't mention tools.")
+                response = await llm.generate(system="Reply as Jarvis.",
+                                              messages=[LLMMessage(role="user", content=prompt)], tools=[])
+                if response.text.strip():
+                    return response.text.strip()
+            except Exception:
+                log.debug("wording the brain's result failed", exc_info=True)
+        return DONE.get(language, "Done.")

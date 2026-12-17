@@ -246,6 +246,10 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     from app.desktop.audio import NullOutput, NullTTS
 
     brain = load_brain(settings)
+    from app.desktop import ailite
+
+    if ailite.brain_enabled():  # simple commands: AI Lite's brain on this laptop first, then Gemini
+        brain = ailite.AILiteFirst(brain)
     start_routines(brain)
     start_call_server(settings)
     if not args.no_offline:

@@ -1,0 +1,115 @@
+"""AI Lite's brain before Gemini: what it may run, what it hands to Gemini, and offline."""
+
+import asyncio
+import types
+
+import pytest
+
+from app.agents.base import Tool, params
+from app.contracts import CallContext
+from app.desktop import ailite
+
+
+@pytest.fixture(autouse=True)
+def key(monkeypatch):
+    monkeypatch.setenv("AILITE_KEY", "ailite-test")
+    monkeypatch.delenv("AILITE_BRAIN", raising=False)
+    monkeypatch.setattr("app.tools._shell.session_locked", lambda: False)
+
+
+class Runner:
+    def __init__(self, *names, confirm=()):
+        self.tools = {n: Tool(n, "t", params(), lambda **kw: {}, confirm="Sure?" if n in confirm else None)
+                      for n in names}
+        self.ran = []
+
+    async def _execute(self, call):
+        self.ran.append((call.name, call.args))
+        return {"when": "7:00 AM tomorrow"} if call.name == "set_alarm" else {"ok": True}
+
+
+def primary(runner):
+    async def respond(ctx, history, text):
+        yield "(Gemini)"
+
+    return types.SimpleNamespace(coordinator=runner, respond=respond, _get_pending=lambda cid: None, _inboxes={},
+                                 call_llm=None, llm=None)
+
+
+def ctx(language="en-IN", **kw):
+    return CallContext(call_id="c1", direction="local", language=language, from_number="local", to_number="local",
+                       **kw)
+
+
+def say(brain, text, c=None):
+    return asyncio.run(_collect(brain.respond(c or ctx(), [], text)))
+
+
+async def _collect(gen):
+    return [x async for x in gen]
+
+
+@pytest.mark.parametrize("call, said, ok", [
+    ({"tool": "set_alarm", "args": {"time": "07:00"}}, "set an alarm for 7 am", True),
+    ({"tool": "set_volume", "args": {"level": 40}}, "volume 40 pe set karo", True),
+    ({"tool": "get_weather", "args": {}}, "రేపు వాతావరణం ఎలా ఉంది", True),
+    ({"tool": "change_volume", "args": {"by": -10}}, "volume thoda kam karo", True),
+    ({"tool": "set_volume", "args": {"level": 100}}, "volume నలభైకి పెట్టు", False),  # 40 said in words
+    ({"tool": "open_app", "args": {"name": "Browser"}}, "బాగున్నావా జార్విస్", False),  # "how are you"
+    ({"tool": "get_weather", "args": {}}, "సూర్యుడు ఎంత దూరంలో ఉన్నాడు", False),  # a question
+    ({"tool": "get_news", "args": {"topic": "world cup"}}, "who won the last world cup", False),
+    ({"tool": "change_volume", "args": {"by": 20}}, "volume up by 10", False),  # not the step that was said
+    ({"tool": "send_whatsapp", "args": {}}, "message amma", False),  # never the brain's alone
+])
+def test_believable(call, said, ok):
+    assert (ailite.believable(call, said) is None) is ok
+
+
+def test_simple_command_runs_through_jarvis_without_gemini():
+    runner = Runner("set_alarm")
+    brain = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "set_alarm", "args": {"time": "07:00"}})
+    assert say(brain, "set an alarm for 7 am") == ["Alarm set for 7:00 AM tomorrow."]
+    assert runner.ran == [("set_alarm", {"time": "07:00"})]
+
+
+def test_a_wrong_or_risky_choice_goes_to_gemini():
+    runner = Runner("open_app", "shutdown_computer", confirm=("shutdown_computer",))
+    wrong = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "open_app", "args": {"name": "x"}})
+    assert say(wrong, "బాగున్నావా జార్విస్") == ["(Gemini)"] and runner.ran == []
+    asks = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "shutdown_computer", "args": {}})
+    assert say(asks, "shut down the laptop") == ["(Gemini)"] and runner.ran == []  # needs a yes: Gemini asks
+    several = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: pytest.fail("brain asked"))
+    assert say(several, "open youtube and then play music") == ["(Gemini)"]
+
+
+def test_ai_lite_closed_or_switched_off_is_just_gemini(monkeypatch):
+    runner = Runner("set_alarm")
+    closed = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: None)
+    assert say(closed, "set an alarm for 7 am") == ["(Gemini)"]
+    monkeypatch.setenv("AILITE_BRAIN", "off")
+    off = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: pytest.fail("brain asked"))
+    assert say(off, "set an alarm for 7 am") == ["(Gemini)"]
+    monkeypatch.delenv("AILITE_KEY")
+    assert not ailite.brain_enabled()
+
+
+def test_offline_the_brain_answers_with_a_fixed_sentence(monkeypatch):
+    from app.desktop.offline import OfflineFallbackBrain
+
+    runner = Runner("get_weather")
+    brain = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: {"tool": "get_weather", "args": {}})
+
+    async def offline():
+        return False
+
+    wrapped = OfflineFallbackBrain(brain, is_online=offline)
+    out = asyncio.run(_collect(wrapped.respond(ctx("te-IN"), [], "రేపు వాతావరణం ఎలా ఉంది")))
+    assert out == ["సరే, అయిపోయింది."] and runner.ran == [("get_weather", {})]  # no Gemini needed
+
+
+def test_ask_brain_without_a_key_or_server_is_none(monkeypatch):
+    monkeypatch.delenv("AILITE_KEY")
+    assert ailite.ask_brain("set an alarm") is None
+    monkeypatch.setenv("AILITE_KEY", "ailite-x")
+    monkeypatch.setenv("AILITE_URL", "http://127.0.0.1:9")  # nothing listens there
+    assert ailite.ask_brain("set an alarm", timeout=1) is None

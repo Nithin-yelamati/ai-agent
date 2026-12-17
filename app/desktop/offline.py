@@ -608,7 +608,11 @@ class OfflineFallbackBrain:
             return
         locked = await _locked_laptop(ctx)  # notes, apps, screenshots: not for a voice at the locked laptop
         if not await self.is_online():
-            yield await handle(user_text, fast_only=locked) or (LOCKED_HELP if locked else OFFLINE_HELP)
+            said = await handle(user_text, fast_only=locked)
+            offline_brain = getattr(self.primary, "offline_reply", None)  # AI Lite's brain, on this laptop
+            if said is None and not locked and callable(offline_brain):
+                said = await offline_brain(ctx, user_text)
+            yield said or (LOCKED_HELP if locked else OFFLINE_HELP)
             return
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):
