@@ -534,3 +534,88 @@ def test_find_file_puts_folders_first_when_a_folder_is_asked_for(tmp_path, monke
     os.utime(folder, (1, 1))
     out = run(files.find_file("screenshot folder"))
     assert out["files"][0]["name"] == "Screenshots" and out["total_found"] == 2
+
+
+# ---- 18 Dec 13:57-14:00: the screenshot folder again, 'open the screenshot' took one, 'how many files' ---------
+
+
+def _shots(tmp_path, monkeypatch):
+    from app.tools import screen
+
+    files, home = _owner_home(tmp_path, monkeypatch)
+    pictures = home / "Pictures"
+    shots = pictures / "Screenshots"
+    shots.mkdir(parents=True)
+    for n in range(3):
+        (shots / f"Screenshot {n}.png").write_bytes(b"png")
+    (shots / "old").mkdir()
+    monkeypatch.setattr(screen, "screenshot_folder", lambda: shots)
+    monkeypatch.setattr("app.tools.files.known_folder",
+                        lambda name: {"pictures": pictures}.get(name.strip().lower().removeprefix("my ")))
+    monkeypatch.setattr(files, "explorer_folder", lambda: None)
+    return files, shots
+
+
+def test_a_short_path_or_plural_is_the_folder(tmp_path, monkeypatch):
+    files, shots = _shots(tmp_path, monkeypatch)
+    for said in ("Pictures/Screenshots", "pictures\\Screenshots", "Screenshots", "my screenshots",
+                 "the screenshot folder"):
+        assert files._target(said) == shots, said
+    assert files._target("the screenshot").parent == shots and files._target("the screenshot").is_file()
+
+
+@pytest.mark.parametrize("said, opened", [
+    ("Can you open the screenshot folder?", "screenshot folder"), ("open my screenshots", "screenshot folder"),
+    ("open the folder where screenshots are saved", "screenshot folder"),
+    ("స్క్రీన్‌షాట్ ఫోల్డర్ ఓపెన్ చేయండి", "screenshot folder"), ("स्क्रीनशॉट फ़ोल्डर खोलो", "screenshot folder"),
+    ("Open the screenshot.", "the screenshot"), ("open my last screenshot", "the screenshot"),
+    ("స్క్రీన్‌షాట్ ఓపెన్ చేయండి", "the screenshot"),
+])
+def test_screenshots_open_without_the_ai(monkeypatch, said, opened):
+    from app.desktop import offline
+    from app.tools import files
+
+    calls = []
+
+    async def open_file(path):
+        calls.append(path)
+        return {"opened": "x.png"}
+
+    monkeypatch.setattr(files, "open_file", open_file)
+    out = asyncio.run(offline.handle(offline.clean(said), fast_only=True))
+    if out is None:
+        out = asyncio.run(offline.handle(offline.spoken_fast(said), fast_only=True))
+    assert calls == [opened] and out
+
+
+def test_how_many_files_in_this_folder(tmp_path, monkeypatch):
+    from app.desktop import offline
+
+    files, shots = _shots(tmp_path, monkeypatch)
+    files._recent.update(last=shots)  # just opened it
+    for said in ("How many files are there in the folder?", "how many files are in this folder",
+                 "How many files are there in the screen folder?", "ఈ ఫోల్డర్లో ఎన్ని ఫైల్స్ ఉన్నాయి",
+                 "इस फ़ोल्डर में कितनी फ़ाइलें हैं"):
+        out = asyncio.run(offline.handle(offline.clean(said), fast_only=True))
+        if out is None:
+            out = asyncio.run(offline.handle(offline.spoken_fast(said), fast_only=True))
+        assert out == "Screenshots has 3 files and 1 folder.", said
+    # nothing opened and no File Explorer window: ask which
+    files._recent.update(last=None)
+    assert "Which folder" in asyncio.run(offline.handle("how many files are in this folder", fast_only=True))
+    # the folder showing in File Explorer
+    monkeypatch.setattr(files, "explorer_folder", lambda: shots)
+    assert "3 files" in asyncio.run(offline.handle("how many files are in this folder", fast_only=True))
+
+
+def test_file_questions_after_an_answer_are_not_room_talk():
+    from app.desktop.assistant import addressed_to_jarvis
+
+    assert addressed_to_jarvis("How many files are there in the screen folder?")
+    assert addressed_to_jarvis("ఆ ఫోల్డర్ లో ఉన్న పాత ఫైల్స్ అన్నీ డిలీట్ చేయండి")
+
+
+def test_the_ai_can_count_a_folder_itself():
+    from app.agents.coordinator import FAST_TOOLS
+
+    assert {"list_folder", "recent_files"} <= FAST_TOOLS

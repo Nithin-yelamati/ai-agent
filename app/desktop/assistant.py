@@ -233,9 +233,13 @@ def is_barge_in(heard: str, recent: set[str], speaking_language: str = "en-IN") 
 # ("ఇప్పుడు వాల్యూమ్ set టు ... 50%" was dropped as room talk, 18 Dec log).
 ACTION_WORDS = re.compile(
     r"\b(?:volume|brightness|mute|unmute|youtube|alarm|remind|reminder|screenshot|bluetooth|wifi|wi-fi|pause|"
-    r"rewind|skip|next song|play|open|close|search|google|call|whatsapp|message|email|jarvis)\b"
+    r"rewind|skip|next song|play|open|close|search|google|call|whatsapp|message|email|jarvis|"
+    # files and the window in front (18 Dec: 'How many files are there in the screen folder?' was dropped)
+    r"files?|folders?|documents?|downloads?|delete|rename|move|copy|paste|enter|post|comment|send|type)\b"
     r"|వాల్యూమ్|సౌండ్|బ్రైట్|యూట్యూబ్|అలార్మ్|అలారం|గుర్తు|స్క్రీన్‌?షాట్|ఓపెన్|ప్లే|వెతుకు|కాల్|మెసేజ్"
-    r"|वॉल्यूम|आवाज|ब्राइटनेस|यूट्यूब|अलार्म|याद|स्क्रीनशॉट|खोल|चला|सर्च|कॉल|मैसेज", re.IGNORECASE)
+    r"|ఫైల్|ఫోల్డర్|డిలీట్|రీనేమ్|ఎంటర్|పోస్ట్|కామెంట్|సెండ్|టైప్"
+    r"|वॉल्यूम|आवाज|ब्राइटनेस|यूट्यूब|अलार्म|याद|स्क्रीनशॉट|खोल|चला|सर्च|कॉल|मैसेज"
+    r"|फ़ाइल|फाइल|फ़ोल्डर|फोल्डर|डिलीट|एंटर|पोस्ट|कमेंट|भेज|टाइप", re.IGNORECASE)
 
 
 def addressed_to_jarvis(text: str) -> bool:

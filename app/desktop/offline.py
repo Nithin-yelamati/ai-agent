@@ -25,6 +25,7 @@ import socket
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from pathlib import Path
 from typing import AsyncIterator
 
 from app.contracts import BrainOutput, CallContext, CallResult, Turn
@@ -135,6 +136,37 @@ async def _shortcut(m: re.Match) -> str:
 
     name = m["key"].lower().replace(" ", "_")
     return _done(await keyboard.press_shortcut(name), "Done.")
+
+
+async def _screenshots(m: re.Match) -> str:
+    """'open the screenshot folder' / 'open my last screenshot': always the right one (18 Dec: the AI opened a
+    screenshot for the folder, and took a new screenshot for 'open the screenshot')."""
+    from app.tools import files
+
+    folder = bool(m["folder"] or m["f2"] or re.search(r"folder|directory", m.group(0), re.I))
+    out = await files.open_file("screenshot folder" if folder else "the screenshot")
+    if "error" in out:
+        return out["error"] if folder else "There are no screenshots yet."
+    return "Opening the Screenshots folder." if folder else f"Opening {out['opened']}."
+
+
+async def _count_files(m: re.Match) -> str:
+    """'how many files are in this folder': the folder just opened, or the one open in File Explorer."""
+    from app.tools import files
+
+    where = (m["where"] or "this").strip().lower()
+    if where in {"this", "that", "the", "it"}:
+        where = "this folder"
+    elif "screen" in where:  # 'the screen folder': 'screenshot' half heard
+        where = "screenshot folder"
+    else:
+        where = re.sub(r"^(?:the|my) ", "", where)
+    out = await files.list_folder(where)
+    if "error" in out:
+        return "Which folder? Open it, or say its name."
+    name = Path(out["folder"]).name or out["folder"]
+    return (f"{name} has {out['files']} file{'s' * (out['files'] != 1)}"
+            + (f" and {out['folders']} folder{'s' * (out['folders'] != 1)}." if out["folders"] else "."))
 
 
 async def _submit(m: re.Match) -> str:
@@ -434,6 +466,15 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
      _browser_key),
     (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|this file|everything))?"),
      _shortcut),
+    (_p(r"(?:open|show)(?: me)?(?: the| my)? (?:screen ?shots?|screenshots) (?P<folder>folder|directory)|"
+        r"(?:open|show)(?: me)?(?: the| my)? (?:folder|directory) (?:with|of|where|that)(?: has| keeps| saves)?"
+        r"(?: the| my)? screen ?shots(?: are(?: saved)?)?|"
+        r"(?:open|show)(?: me)? (?:all )?(?:the |my )?screen ?shot(?P<f2>s)|"
+        r"(?:open|show)(?: me)?(?: the| my| that)?(?: last| latest| newest| recent)? screen ?shot"),
+     _screenshots),
+    (_p(r"how many (?:files|items|things)(?: are)?(?: there)?(?: are)? in (?P<where>this|that|the|it|my [a-z]+|"
+        r"the [a-z ]+?)(?: folder)?"),
+     _count_files),
     (_p(r"(?:press|hit|tap|click|push)(?: the| on)? (?P<button>enter|return)(?: key| button)?(?: now)?|"
         r"(?P<b2>enter) (?:press|dabao|daba do|nokku|nokkandi|kottu)(?: (?:karo|cheyyi|cheyyandi|chey))?"),
      _submit),
@@ -483,12 +524,12 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
             "From the start.", "Back 10 seconds.", "Forward 10 seconds.",
             "Scrolling. Say stop when you want me to stop.", "Pressed Enter.", "Clicked Post.", "Clicked Comment.",
-            "Clicked Send.", "Clicked Reply.", "Clicked Submit."}
+            "Clicked Send.", "Clicked Reply.", "Clicked Submit.", "Opening the Screenshots folder."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
-                             _self_check, _submit})
+                             _self_check, _submit, _screenshots, _count_files})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -536,6 +577,15 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
      "press enter"),
     (r"(?:एंटर|[Ee]nter) (?:दबाओ|दबा दो|दबाइए|दबाइये|मारो|(?:प्रेस|press) " + _HI_DO + ")", "press enter"),
     (r"(?:కామెంట్|పోస్ట్|రివ్యూ|రిప్లై)?\s?(?:పోస్ట్|పబ్లిష్) " + _TE_DO, "post it"),
+    (r"స్క్రీన్‌?షాట్(?:ల|లు|స్)? ఫోల్డర్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot folder"),
+    (r"(?:లాస్ట్ |చివరి )?స్క్రీన్‌?షాట్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot"),
+    (r"स्क्रीनशॉट(?:्स)? (?:का |वाला )?(?:फ़ोल्डर|फोल्डर) (?:खोलो|खोल दो|दिखाओ|ओपन " + _HI_DO + ")",
+     "open the screenshot folder"),
+    (r"(?:आखिरी |लास्ट )?स्क्रीनशॉट (?:खोलो|खोल दो|दिखाओ|ओपन " + _HI_DO + ")", "open the screenshot"),
+    (r"(?:ఈ |ఆ )?ఫోల్డర్‌?(?:లో|లొ) (?:ఎన్ని|ఎంత) (?:ఫైల్స్|ఫైళ్ళు|ఫైల్లు|ఫైళ్లు)(?: ఉన్నాయి)?",
+     "how many files are in this folder"),
+    (r"(?:इस |उस )?(?:फ़ोल्डर|फोल्डर) में (?:कितनी|कितने) (?:फ़ाइलें|फाइलें|फ़ाइल|फाइल)(?: हैं| है)?",
+     "how many files are in this folder"),
     (r"(?:कमेंट|पोस्ट|रिव्यू|रिप्लाई)?\s?(?:पोस्ट|पब्लिश) " + _HI_DO, "post it"),
     *[(rf"(?:{te})(?: బటన్)? (?:నొక్కు|నొక్కండి|క్లిక్ {_TE_DO})", f"click {en}") for te, en in
       [("పోస్ట్", "post"), ("కామెంట్", "comment"), ("సెండ్", "send"), ("రిప్లై", "reply"), ("సబ్మిట్", "submit")]],

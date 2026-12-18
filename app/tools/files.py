@@ -309,13 +309,13 @@ def _from_recent(said: str) -> Path | None:
     return found[n - 1] if n else None
 
 
-_SCREENSHOT = re.compile(r"screen ?shot|స్క్రీన్‌?షాట్|स्क्रीनशॉट", re.IGNORECASE)
+_SCREENSHOT = re.compile(r"screen ?shot(?!s)|స్క్రీన్‌?షాట్(?!లు|ల )|स्क्रीनशॉट(?!्स)", re.IGNORECASE)
 
 
 def _latest_screenshot(said: str) -> Path | None:
     """'the screenshot' / 'that screenshot' / 'my last screenshot': the newest one (18 Dec: 'open the
     screenshot' searched files and gave up)."""
-    if not _SCREENSHOT.search(said or ""):
+    if not _SCREENSHOT.search(said or "") or FOLDER_WORD.search(said or "") or len((said or "").split()) > 5:
         return None
     last = _recent["last"]
     if last is not None and _SCREENSHOT.search(last.name.replace("assistant-", "screenshot ")) and last.exists():
@@ -332,6 +332,55 @@ _SCREENSHOT_FOLDER = re.compile(r"(?:screen ?shots?|స్క్రీన్‌?
                                 re.IGNORECASE)
 
 
+def _in_known_folder(said: str) -> Path | None:
+    """'Pictures/Screenshots' -> D:\\Pictures\\Screenshots: a known folder, then the rest of the path."""
+    parts = [p for p in re.split(r"[\\/]+", said) if p]
+    if len(parts) < 2 or (base := known_folder(parts[0])) is None:
+        return None
+    path = base.joinpath(*parts[1:])
+    return path if path.exists() else None
+
+
+THIS_FOLDER = re.compile(r"^(?:(?:in |inside )?(?:this|that|the|current|open|opened|same)(?: open| opened| current)? "
+                         r"(?:folder|directory|one)|it|here|there|ఈ ఫోల్డర్|ఆ ఫోల్డర్|ఫోల్డర్|इस फ़ोल्डर|इस फोल्डर|"
+                         r"यह फ़ोल्डर|यह फोल्डर|फ़ोल्डर|फोल्डर)(?: (?:in|on) (?:front|the screen))?$", re.IGNORECASE)
+# The folder showing in File Explorer: the window in front if it's Explorer, else the last one used.
+EXPLORER_FOLDER = ("$front = $env:ARG_FRONT; $sh = New-Object -ComObject Shell.Application; $best = $null;"
+                   "foreach ($w in @($sh.Windows())) { try { if ($w.FullName -notlike '*explorer.exe') { continue };"
+                   "$p = $w.Document.Folder.Self.Path; if (-not $p) { continue };"
+                   "if ([string]$w.HWND -eq $front) { $best = $p; break }; if (-not $best) { $best = $p } } catch {} };"
+                   "if ($best) { $best }")
+
+
+def explorer_folder() -> Path | None:
+    """The folder open in File Explorer (the one in front first)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    front = str(ctypes.windll.user32.GetForegroundWindow() or "")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", EXPLORER_FOLDER],
+                             capture_output=True, text=True, timeout=8, env={**os.environ, "ARG_FRONT": front},
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    line = out.stdout.strip().splitlines()[-1:] if out.stdout else []
+    path = Path(line[0]) if line else None
+    return path if path is not None and path.is_dir() else None
+
+
+def this_folder(said: str) -> Path | None:
+    """'this folder', 'the folder', 'it' (18 Dec: 'how many files are there in the folder?' got 7 searches
+    and no answer): the folder Jarvis just opened or listed, else the one open in File Explorer."""
+    if not THIS_FOLDER.match((said or "").strip().rstrip("?.!")):
+        return None
+    last = _recent["last"]
+    if last is not None and last.is_dir():
+        return last
+    return explorer_folder()
+
+
 def _target(path: str) -> Path:
     """What the owner means: a folder's name, a real path (always as it is: 18 Dec, the path of the Screenshots
     folder opened the newest screenshot), 'the screenshot folder', 'the screenshot', 'the second one'."""
@@ -341,6 +390,10 @@ def _target(path: str) -> Path:
     as_path = Path(said).expanduser()
     if said and (as_path.is_absolute() or os.sep in said or "/" in said) and as_path.exists():
         return as_path
+    if (inside := _in_known_folder(said)) is not None:  # 'Pictures/Screenshots', 'documents\\bills'
+        return inside
+    if (this := this_folder(said)) is not None:  # 'this folder', 'the folder' (the one open)
+        return this
     if _SCREENSHOT_FOLDER.search(said):
         from app.tools.screen import screenshot_folder
 
@@ -420,7 +473,14 @@ def _folder(name: str) -> Path | None:
     """'documents', 'D drive', a path, 'the second one' (a folder just listed) -> that folder."""
     name = (name or "").strip()
     folder = known_folder(name) or drive(name) or Path(name).expanduser()
-    if folder.is_dir():
+    if folder.is_dir() and (folder.is_absolute() or os.sep in name or "/" in name):
+        return folder
+    folder = _in_known_folder(name) or this_folder(name)
+    if folder is None and _SCREENSHOT_FOLDER.search(name):
+        from app.tools.screen import screenshot_folder
+
+        folder = screenshot_folder()
+    if folder is not None and folder.is_dir():
         return folder
     recent = _from_recent(name) if name else None
     return recent if recent is not None and recent.is_dir() else None
@@ -626,7 +686,9 @@ async def list_folder(folder: str = "downloads", count: int = LIST_LIMIT) -> dic
         return _couldnt("open", root, exc)
     shown = items[:max(1, min(int(count or LIST_LIMIT), LIST_LIMIT))]
     _recent["found"] = shown  # "open the third one" next
-    return {"folder": str(root), "total": len(items), "items": _listing(shown)}
+    folders = sum(1 for p in items if p.is_dir())
+    return {"folder": str(root), "total": len(items), "files": len(items) - folders, "folders": folders,
+            "items": _listing(shown)}
 
 
 async def copy_file(path: str, to_folder: str) -> dict:
@@ -787,7 +849,8 @@ def get_tools() -> list[Tool]:
              recent_files),
         Tool("open_file",
              "Open a file or folder with its usual app, e.g. a PDF, photo, document, or 'downloads'. "
-             "Use a full path from find_file.",
+             "Use a full path from find_file. 'the screenshot' = the newest screenshot; 'screenshot folder' = the "
+             "folder screenshots are saved in.",
              params(["path"], path={"type": "string"}), open_file),
         Tool("move_file",
              "Move a file or folder into another folder, e.g. into 'documents'. Use a full path from find_file.",
@@ -807,8 +870,9 @@ def get_tools() -> list[Tool]:
                     count={"type": "integer", "description": "how many, at most 25 (10)"}),
              largest_files, timeout=40),
         Tool("list_folder",
-             "List what's in a folder (sub-folders first, then the newest files): 'what's in my documents', "
-             "'show my downloads'. Then open_file, copy_file... take 'the third one'.",
+             "List what's in a folder (sub-folders first, then the newest files) and how many files and folders "
+             "it has: 'what's in my documents', 'how many files are in this folder'. folder 'this folder' = the "
+             "one just opened or open in File Explorer. Then open_file, copy_file... take 'the third one'.",
              params([], folder={"type": "string", "description": folder_hint},
                     count={"type": "integer", "description": f"how many, at most {LIST_LIMIT}"}),
              list_folder),

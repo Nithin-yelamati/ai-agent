@@ -466,7 +466,8 @@ def get_tools() -> list[Tool]:
                     pages={"type": "integer", "description": "screens to read, default 1"}),
              read_aloud, timeout=90),
         Tool("take_screenshot",
-             "Take a screenshot and save it in Pictures/Screenshots: of the whole screen, just the window in "
+             "Take a NEW screenshot (not to open one: 'open the screenshot' is open_file) and save it in "
+             "Pictures/Screenshots: of the whole screen, just the window in "
              "front ('screenshot of this window'), or an area the owner drags over ('snip', 'screenshot of a "
              "part'). copy=true also puts the picture on the clipboard, to paste in a chat or email.",
              params(what={"type": "string", "enum": ["screen", "window", "area"]},
