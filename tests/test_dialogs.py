@@ -74,3 +74,47 @@ def test_no_such_button_falls_back_to_the_words_on_screen(window, monkeypatch):
 def test_unknown_button_is_refused():
     out = asyncio.run(dialogs.press_dialog_button("format the disk"))
     assert "don't know" in out.get("error", "") or out.get("error") == "This only works on Windows for now."
+
+
+# ---- read out reviews / comments / messages as they are -----------------------------------------------------
+
+
+@pytest.fixture
+def screens(monkeypatch):
+    pages = iter([
+        ["Samsung Galaxy M35", "Rs 14,999", "Customer reviews", "4.2 out of 5", "Ravi: Great battery, 2 days.",
+         "Sita: Camera is average."],
+        ["Sita: Camera is average.", "Kiran: Fast delivery, good phone.", "See more reviews"],
+    ])
+    keys = []
+    monkeypatch.setattr("app.tools.screen.is_windows", lambda: True)
+
+    async def lines():
+        return next(pages)
+
+    monkeypatch.setattr("app.tools.screen._screen_lines", lines)
+    monkeypatch.setattr("app.tools.keyboard._send", lambda events: keys.append(events))
+    return keys
+
+
+def test_reads_the_reviews_from_where_they_start_over_two_screens(screens):
+    from app.tools.screen import read_aloud
+
+    out = asyncio.run(read_aloud("reviews", pages=2))
+    assert out["text"].splitlines() == ["Customer reviews", "4.2 out of 5", "Ravi: Great battery, 2 days.",
+                                        "Sita: Camera is average.", "Kiran: Fast delivery, good phone.",
+                                        "See more reviews"]  # no line read twice
+    assert len(screens) == 1 and "Don't summarise" in out["say"]  # one Page Down between the two screens
+
+
+def test_says_so_when_the_section_isnt_on_screen(monkeypatch):
+    from app.tools import screen
+
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+
+    async def lines():
+        return ["Inbox", "Compose"]
+
+    monkeypatch.setattr(screen, "_screen_lines", lines)
+    out = asyncio.run(screen.read_aloud("comments"))
+    assert "couldn't see comments" in out["note"]

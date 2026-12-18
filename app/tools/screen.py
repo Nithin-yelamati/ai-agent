@@ -183,6 +183,58 @@ async def read_screen() -> dict:
     return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT}
 
 
+# "Read the reviews / comments / messages": where that part starts in the text on screen.
+SECTIONS = {
+    "reviews": r"review|ratings|రివ్యూ|సమీక్ష|समीक्षा|रिव्यू",
+    "comments": r"comment|కామెంట్|టిప్పణి|टिप्पणी|कमेंट",
+    "messages": r"message|chat|మెసేజ్|संदेश|मैसेज",
+}
+READ_PAGES_MAX = 5
+
+
+async def _screen_lines() -> list[str] | dict:
+    got = await read_screen()
+    if "error" in got:
+        return got
+    return [line for line in got.get("text", "").splitlines() if line.strip()]
+
+
+async def read_aloud(what: str = "", pages: int = 1) -> dict:
+    """The text on screen to read out as it is: from the reviews / comments / messages if asked, over `pages`
+    screens (scrolling down with Page Down, without repeating lines already read)."""
+    if not is_windows():
+        return NOT_WINDOWS
+    import re
+
+    from app.tools.keyboard import _send, chord
+
+    pages = min(max(int(pages or 1), 1), READ_PAGES_MAX)
+    seen: set[str] = set()
+    lines: list[str] = []
+    for page in range(pages):
+        got = await _screen_lines()
+        if isinstance(got, dict):
+            return got
+        new = [line for line in got if line not in seen]
+        seen.update(got)
+        lines += new
+        if page + 1 < pages:
+            await asyncio.to_thread(_send, chord((0x22,)))  # Page Down
+            await asyncio.sleep(0.8)
+    key = (what or "").strip().lower()
+    pattern = SECTIONS.get(key) or SECTIONS.get(key.rstrip("s") + "s") or (re.escape(key) if key else "")
+    if pattern:
+        start = next((i for i, line in enumerate(lines) if re.search(pattern, line, re.IGNORECASE)), None)
+        if start is None:
+            return {"text": "\n".join(lines)[:MAX_TEXT],
+                    "note": f"I couldn't see {what} on the screen: open or scroll to them, then ask again."}
+        lines = lines[start:]
+    text = "\n".join(lines)
+    return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT, "pages_read": pages,
+            "say": "Read it out as written: who, the rating, their words, one by one. Don't summarise or add "
+                   "anything unless the owner asked for a summary."}
+
+
 def tokens(text: str) -> list[str]:
     """'Add a comment...' -> ['add', 'a', 'comment'] (any language's letters and digits)."""
     return _TOKEN.findall((text or "").lower())
@@ -389,6 +441,14 @@ def get_tools() -> list[Tool]:
              "Read the text currently on the main screen (OCR), to answer 'what's on my screen?', "
              "'read this error', or to help with what the owner is looking at.",
              params(), read_screen, timeout=40),
+        Tool("read_aloud",
+             "Read out what's on screen as it is: reviews or ratings (Amazon, Flipkart, Zomato, Swiggy, BookMyShow, "
+             "Google Maps, the Play Store...), comments (YouTube, Instagram), messages (WhatsApp, Telegram) or the "
+             "page. what = reviews / comments / messages to start there; pages = how many screens to read, "
+             "scrolling down (1-5; 'read more' = call again with more pages).",
+             params(what={"type": "string", "description": "reviews, comments, messages, or empty for all"},
+                    pages={"type": "integer", "description": "screens to read, default 1"}),
+             read_aloud, timeout=90),
         Tool("take_screenshot",
              "Take a screenshot and save it in Pictures/Screenshots: of the whole screen, just the window in "
              "front ('screenshot of this window'), or an area the owner drags over ('snip', 'screenshot of a "

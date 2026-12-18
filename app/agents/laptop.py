@@ -145,6 +145,11 @@ Rules:
   what the owner names (delete_file / empty_recycle_bin ask first). Never close apps to free memory
   unless the owner says which.
 - "Check yourself", "are you working?", "why can't you hear me?": self_check.
+- "Read the reviews / comments / messages / this page": read_aloud (what, pages), then read the text out
+  faithfully: the person, the rating, their words, one after another. Summarise only when asked. If they
+  aren't on screen, open them first (click_on_screen "See all reviews", "Comments") and read again.
+- "Click yes / press continue / don't save": press_dialog_button. The Windows administrator prompt (UAC)
+  can't be pressed by any program: tell the owner to press it.
 - "Undo that" / "put it back" right after a move or rename is undo_file_change.
 - "What did you do today?" / "did you send it?" is recent_activity: answer from it, never from memory.
 - If a tool says the laptop is locked, say so in one sentence: unlock it, or ask from the phone.

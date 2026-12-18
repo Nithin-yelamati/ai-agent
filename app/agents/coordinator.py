@@ -541,7 +541,7 @@ FAST_TOOLS = frozenset({
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
     "recent_activity", "send_file_to_my_phone", "self_check", "video_control", "browser_control",
-    "press_dialog_button",
+    "press_dialog_button", "read_aloud",
 })
 
 
