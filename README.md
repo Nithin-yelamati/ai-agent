@@ -271,8 +271,10 @@ yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, 
 - **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
 - **Real mic + speaker** testing of the hands-free loop is still pending.
 - **Telugu voice notes** are sometimes misheard by Deepgram (short clips); Jarvis should ask before acting.
-- **Not possible / not built:** reading personal WhatsApp messages (no API), custom-widget dropdowns and
-  file uploads in web forms, call recording, live call translation, offline speech recognition.
+- **Not possible / not built:** reading personal WhatsApp messages (no API), call recording, live call
+  translation, booking things by phone, voice recognition of the owner.
+- **Now built** (were limits before): custom dropdowns and "Upload resume" buttons in web forms, and
+  offline listening with Vosk in English, Telugu and Hindi (see docs/TOOLS.md for the models to install).
 
 ## Firebase
 
