@@ -269,7 +269,9 @@ yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, 
 - **Call delay** of about 3–4 s per reply in simple mode, and Twilio's Telugu recognition sometimes gets
   words wrong. Faster option: Gemini Live API (speech in, speech out).
 - **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
-- **Real mic + speaker** testing of the hands-free loop is still pending.
+- **Real mic + speaker** testing of the hands-free loop is still pending. Recent help: the mic opens in
+  Windows' speech mode (WASAPI), a new headset is picked up, people talking nearby are ignored, and
+  Ctrl+Alt+J works like "hey Jarvis".
 - **Telugu voice notes** are sometimes misheard by Deepgram (short clips); Jarvis should ask before acting.
 - **Not possible / not built:** reading personal WhatsApp messages (no API), call recording, live call
   translation, booking things by phone, voice recognition of the owner.
