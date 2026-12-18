@@ -884,6 +884,22 @@ class OfflineFallbackBrain:
         self.is_online = is_online or OnlineCheck()
         self.ai_down = _ai_down_messages()
         self._last_text = ""  # the latest request, for offline_announce
+        self._whatsapp = None
+
+    def whatsapp(self):
+        """WhatsApp from the words alone (app/desktop/whatsapp_local.py), with the real brain's tools."""
+        if self._whatsapp is None:
+            from types import SimpleNamespace
+
+            from app.brain.memory import DEFAULT_USER
+            from app.desktop.ailite import AILiteFirst
+            from app.desktop.whatsapp_local import LocalWhatsApp
+
+            find = getattr(self.primary, "_find_tool", None) or (
+                lambda name: AILiteFirst._find_tool(SimpleNamespace(primary=self.primary), name))
+            self._whatsapp = LocalWhatsApp(find, getattr(self.primary, "memory", None),
+                                           getattr(self.primary, "user_id", DEFAULT_USER))
+        return self._whatsapp
 
     def __getattr__(self, name: str):  # memory, user_id, ... (used for speech key terms)
         return getattr(self.primary, name)
@@ -914,7 +930,21 @@ class OfflineFallbackBrain:
             yield fast
             return
         locked = await _locked_laptop(ctx)  # notes, apps, screenshots: not for a voice at the locked laptop
+        from app.desktop import whatsapp_local
+
+        chat = None
+        if ctx.direction == "local" and not locked:
+            done = await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)  # "yes" to "Should I send...?"
+            chat = whatsapp_local.parse(user_text)
+            if done is None and chat is not None and chat.kind == "open":  # "open daddy chat": no AI needed
+                done = await self.whatsapp().open(chat, ctx.language)
+            if done is not None:
+                yield done
+                return
         if not await self.is_online():
+            if chat is not None and chat.kind == "send":
+                yield self.whatsapp().ask(ctx.call_id, chat, ctx.language)
+                return
             said = await handle(user_text, fast_only=locked)
             offline_brain = getattr(self.primary, "offline_reply", None)  # AI Lite's brain, on this laptop
             if said is None and not locked and callable(offline_brain):
@@ -924,6 +954,9 @@ class OfflineFallbackBrain:
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):
             if first and isinstance(chunk, str) and chunk.strip() in self.ai_down:
+                if chat is not None and chat.kind == "send":  # no AI could: read it back, then send on a yes
+                    yield self.whatsapp().ask(ctx.call_id, chat, ctx.language)
+                    return
                 local = await handle(user_text, fast_only=locked)  # AI is down: maybe we can do it ourselves
                 yield local or chunk
                 return

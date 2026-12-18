@@ -329,6 +329,10 @@ class AILiteFirst:
             return None
         if (ctx.language or "en-IN")[:2] not in LOCAL_CHAT_LANGUAGES:
             return None
+        from app.desktop import offline, whatsapp_local
+
+        if whatsapp_local.parse(user_text) or offline.understands(user_text):
+            return None  # Jarvis can do this one without any AI (OfflineFallbackBrain): don't say it can't
         from app.agents.coordinator import LANGUAGE_NAMES, bare_ok_to_a_request, claims_action
 
         language = LANGUAGE_NAMES.get(ctx.language or "en-IN", "English")
