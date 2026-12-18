@@ -886,3 +886,107 @@ def test_fast_commands_say_what_they_did_in_the_owners_language(english, languag
     from app.desktop.offline import said_in
 
     assert said_in(english, language) == said
+
+
+# ---- 18 Dec 15:49: Gemini's free requests for the day used up; English heard as Telugu --------------------------
+
+
+def _out_for_today(retry_seconds=78047):
+    from google.genai import errors as genai_errors
+
+    return genai_errors.ClientError(429, {"error": {
+        "code": 429, "status": "RESOURCE_EXHAUSTED",
+        "message": "Quota exceeded for metric: generate_content_free_tier_requests, limit: 500, model: x, "
+                   "description: Generate content requests per day limit exceeded on Free Tier. "
+                   f"Please retry in {retry_seconds}s.",
+        "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                     "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": f"{retry_seconds}s"}]}})
+
+
+def test_todays_limit_stops_asking_gemini_and_rests_the_main_model_until_it_resets(monkeypatch):
+    from google.genai import types
+
+    from app.agents import gemini
+    from app.agents.base import LLMMessage
+    from tests.test_gemini import generate, reply, with_fallbacks
+
+    now = [1000.0]
+    monkeypatch.setattr("app.agents.gemini.time.monotonic", lambda: now[0])
+    monkeypatch.setitem(gemini._OUT, "until", 0.0)
+    assert gemini.per_day(_out_for_today()) and gemini._retry_after(_out_for_today()) == 78047
+    # the main model is out for the day, a fallback still answers: the main one isn't asked again for hours
+    llm = with_fallbacks([_out_for_today()], reply(types.Part(text="from fb1")), reply(types.Part(text="fb1 again")))
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "from fb1"
+    now[0] += 3600
+    assert generate(llm, [LLMMessage(role="user", content="y")]).text == "fb1 again"
+    assert [r["model"] for r in llm.client.models.requests] == ["m", "fb1", "fb1"]
+    # every model out: OutForToday, and then nothing is sent for 10 minutes
+    llm = with_fallbacks([_out_for_today(), _out_for_today(), _out_for_today()])
+    with pytest.raises(gemini.OutForToday):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    sent = len(llm.client.models.requests)
+    with pytest.raises(gemini.OutForToday):
+        generate(llm, [LLMMessage(role="user", content="y")])
+    assert len(llm.client.models.requests) == sent and gemini.out_for_now() > 0
+
+
+def test_todays_limit_is_said_plainly_and_the_laptops_brain_goes_first(monkeypatch):
+    from app.agents import coordinator, gemini
+    from app.desktop import ailite
+    from app.desktop.offline import _ai_down_messages
+
+    error = f"llm_error: {gemini.OutForToday()}"
+    assert coordinator._is_daily_limit(error) and coordinator._is_rate_limit(error)
+    assert "today's free limit" in coordinator.OUT_FOR_TODAY["en-IN"]
+    assert coordinator.OUT_FOR_TODAY["te-IN"] in _ai_down_messages()  # AI Lite rescues the command
+    first = ailite.AILiteFirst(primary=None, clock=lambda: 0.0)
+    monkeypatch.setitem(gemini._OUT, "until", 0.0)
+    assert not first.gemini_struggling()
+    monkeypatch.setitem(gemini._OUT, "until", gemini.time.monotonic() + 600)
+    assert first.gemini_struggling()
+
+
+@pytest.mark.parametrize("said, code", [
+    ("switch to Telugu", "te-IN"), ("Switch to English.", "en-IN"), ("speak in Hindi", "hi-IN"),
+    ("talk to me in english please", "en-IN"), ("Jarvis, switch to telugu", "te-IN"),
+    ("change the language to Hindi", "hi-IN"), ("Telugu mode", "te-IN"), ("తెలుగులో మాట్లాడు", "te-IN"),
+    ("ఇంగ్లీష్ లో మాట్లాడండి", "en-IN"), ("ఇంగ్లీష్ కి మారు", "en-IN"), ("हिंदी में बात करो", "hi-IN"),
+    ("इंग्लिश में बोलो", "en-IN"), ("english mein baat karo", "en-IN"), ("telugu lo matladu", "te-IN"),
+    ("అన్మ్యూట్ ది వీడియో వాల్యూమ్", None), ("translate this to telugu", None), ("play telugu songs", None),
+    ("what is telugu for hello", None),
+])
+def test_switch_language_phrases(said, code):
+    from app.voice.languages import language_switch
+
+    assert language_switch(said) == code
+
+
+def test_the_language_stays_until_the_owner_says_to_switch():
+    from tests.test_desktop import EchoBrain, make, say
+
+    async def scenario():
+        brain, chosen = EchoBrain(), []
+        a, stt, tts, out, *_ = make(brain=brain, beeps=False, auto_languages=["en-IN", "te-IN", "hi-IN"],
+                                    switch_by_word=True, on_language_chosen=chosen.append)
+        await a.on_wake()
+        await say(stt, "అన్మ్యూట్ ది వీడియో వాల్యూమ్")  # English, written in Telugu letters
+        await a.wait_idle()
+        assert a.ctx.language == "en-IN" and tts.languages[-1] == "en-IN"  # still English
+        await say(stt, "switch to Telugu")
+        await a.wait_idle()
+        assert a.ctx.language == "te-IN" and tts.spoken[-1].startswith("సరే, ఇక నుంచి తెలుగులో")
+        assert brain.calls[-1][1] != "switch to Telugu"  # answered without the AI
+        assert chosen == ["te-IN"] and a.opts.stt_language == "multi"  # remembered; mixed speech heard
+        await say(stt, "open notepad")  # English words, still answered in Telugu
+        await a.wait_idle()
+        assert a.ctx.language == "te-IN"
+        await say(stt, "speak in English")
+        await a.wait_idle()
+        assert a.ctx.language == "en-IN" and a.opts.stt_language == "en-IN" and chosen == ["te-IN", "en-IN"]
+        a.announce("Your download is done.", "te-IN")  # an announcement doesn't switch it either
+        await a.wait_idle()
+        assert a.ctx.language == "en-IN"
+        await a.close()
+
+    asyncio.run(scenario())

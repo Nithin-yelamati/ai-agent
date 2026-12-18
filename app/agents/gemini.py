@@ -38,11 +38,36 @@ def _short(exc: Exception) -> str:
 
 
 def _retry_after(exc: Exception, default: float = 60.0) -> float:
-    """Seconds Google asks to wait after a 429 ("Please retry in 37.39s"), else a minute."""
+    """Seconds Google asks to wait after a 429 ("Please retry in 37.39s"), else a minute. A per-minute limit is
+    rested at most 5 minutes; today's limit until Google says it resets (up to two days)."""
     import re
 
-    m = re.search(r"retry in (\d+(?:\.\d+)?)s", str(exc)) or re.search(r"'retryDelay': '(\d+)s'", str(exc))
-    return min(max(float(m.group(1)), 1.0), 300.0) if m else default
+    text = str(exc)
+    m = re.search(r"'retryDelay': '(\d+)s'", text) or re.search(r"retry in (\d+(?:\.\d+)?)s", text)
+    cap = 2 * 86400.0 if per_day(exc) else 300.0
+    return min(max(float(m.group(1)), 1.0), cap) if m else default
+
+
+def per_day(exc: Exception) -> bool:
+    """A 429 for the free tier's requests per DAY (18 Dec: 500 a day, used up; it resets in ~22 h)."""
+    text = str(exc)
+    return "PerDay" in text or "per day" in text.lower()
+
+
+class OutForToday(Exception):
+    """Every Gemini model has used today's free requests: nothing is sent until one may answer again."""
+
+    def __str__(self) -> str:
+        return "429 RESOURCE_EXHAUSTED: today's free requests per day are used up"
+
+
+_OUT = {"until": 0.0}  # all models out (shared: Jarvis has one key)
+RECHECK_SECONDS = 600.0  # then ask once more: a fallback model's own limit may have reset
+
+
+def out_for_now() -> float:
+    """Seconds until Gemini is asked again (0: ask it)."""
+    return max(0.0, _OUT["until"] - time.monotonic())
 
 
 class GeminiLLM:
@@ -80,6 +105,7 @@ class GeminiLLM:
         self.model = model
         self.fallback_models = [m for m in dict.fromkeys(fallback_models) if m and m != model]
         self._main_down_until = 0.0
+        self._main_out_for_day = False
         self.temperature = temperature
         # Newer Gemini models sign each function call; the signature must be sent back
         # with that call on the next turn. ToolCall has no field for it, so keep it here.
@@ -103,6 +129,8 @@ class GeminiLLM:
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=self.temperature,
         )
+        if out_for_now():
+            raise OutForToday()  # nothing to gain from asking: every model said no for today
         contents = self._contents(messages)
         plan = self._plan()
         error: Exception | None = None
@@ -131,7 +159,9 @@ class GeminiLLM:
                     # Rest the main model for as long as Google asks, and use the others meanwhile. Never the
                     # same model again now: that only burns quota.
                     self._main_down_until = time.monotonic() + _retry_after(exc)
-                    log.warning("Gemini %s is at its per-minute limit; using %s for %.0f s", model,
+                    self._main_out_for_day = per_day(exc)
+                    log.warning("Gemini %s is at its %s limit; using %s for %.0f s", model,
+                                "daily" if self._main_out_for_day else "per-minute",
                                 ", ".join(self.fallback_models), _retry_after(exc))
                     plan = [m for m in plan[:attempt + 1] if m] + [m for m in self.fallback_models
                                                                    if m not in plan[:attempt + 1]]
@@ -143,6 +173,11 @@ class GeminiLLM:
             if model != self.model:
                 log.info("answered by the fallback model %s", model)
             return self._parse(response)
+        if self._main_out_for_day and time.monotonic() < self._main_down_until and getattr(error, "code", None) == 429:
+            _OUT["until"] = time.monotonic() + RECHECK_SECONDS  # every model said no: stop asking for a while
+            log.warning("Gemini: today's free requests are used up on every model; not asking again for %.0f min",
+                        RECHECK_SECONDS / 60)
+            raise OutForToday() from error
         raise error
 
     def _plan(self) -> list[str]:
@@ -152,6 +187,8 @@ class GeminiLLM:
         if not self.fallback_models:
             return [self.model] * tries
         if time.monotonic() < self._main_down_until:
+            if self._main_out_for_day:  # out until tomorrow: asking it again only gets another 429
+                return list(self.fallback_models)
             return [*self.fallback_models, self.model]
         return [self.model] * (tries - 1) + self.fallback_models
 

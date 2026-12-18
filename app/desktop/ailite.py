@@ -205,6 +205,13 @@ class AILiteFirst:
         self._struggling_until = 0.0
 
     def gemini_struggling(self) -> bool:
+        try:
+            from app.agents.gemini import out_for_now
+
+            if out_for_now():  # today's free requests used up: the brain first for as long as that lasts
+                return True
+        except Exception:
+            pass
         return self.clock() < self._struggling_until
 
     def warm_up(self) -> None:

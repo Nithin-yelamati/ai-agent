@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
-from app.voice.languages import Language, detect_language, get_language
+from app.voice.languages import SWITCHED, Language, detect_language, get_language, language_switch
 from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
 from app.voice.text import SentenceChunker
 from app.voice.tts import TTSProvider
@@ -77,6 +77,10 @@ class AssistantOptions:
     # Auto language: STT runs in Deepgram "multi" mode and each request is answered in the language
     # it was spoken in (one of these). Empty = always self.lang.
     auto_languages: list[str] = field(default_factory=list)
+    # With auto_languages: keep one language until the owner says "switch to Telugu" (True), or follow the script
+    # of each sentence (False). In English the speech-to-text then listens for English only.
+    switch_by_word: bool = False
+    on_language_chosen: Callable[[str], None] | None = None  # remembers the choice for the next start
     no_speech_seconds: float = 7.0  # after the wake word, give up if nothing is said
     followup_seconds: float = 8.0  # after a reply, listen this long without a wake word (0 = off)
     max_turn_seconds: float = 30.0  # safety cap on one spoken request
@@ -207,6 +211,10 @@ def _foreign(text: str) -> bool:
 
 def mentions_jarvis(text: str) -> bool:
     return any(w.startswith(("jarvi", "జార్వి", "जार्वि")) for w in _words(text))
+
+
+async def _just(text: str):
+    yield text
 
 
 def is_command(text: str) -> bool:
@@ -564,8 +572,30 @@ class LocalAssistant:
         if not self.opts.barge_in:
             self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
         if self.opts.auto_languages:
-            self._use_language(detect_language(text, self.opts.auto_languages))
+            chosen = language_switch(text) if self.opts.switch_by_word else None
+            if chosen in self.opts.auto_languages:  # "switch to Telugu": answered here, no AI call
+                self.choose_language(chosen)
+                await self._begin_reply(text, fixed=SWITCHED[chosen])
+                return
+            if not self.opts.switch_by_word:
+                self._use_language(detect_language(text, self.opts.auto_languages))
         await self._begin_reply(text)
+
+    def choose_language(self, code: str) -> None:
+        """The owner's language from now on (and the next start): replies in it, and in English the speech-to-text
+        listens for English only (multi-language mode wrote English in Telugu letters). Telugu and Hindi keep the
+        mixed mode: the owner mixes English words into them."""
+        self._use_language(code)
+        if self.opts.stt_language in ("multi", "en-IN", "en"):
+            stt = "en-IN" if code == "en-IN" else "multi"
+            if stt != self.opts.stt_language:
+                self.opts.stt_language = stt
+                self._close_stt()  # opened again in the new language when it next listens
+        if self.opts.on_language_chosen is not None:
+            try:
+                self.opts.on_language_chosen(code)
+            except Exception:
+                log.exception("couldn't remember the language")
 
     def _use_language(self, code: str) -> None:
         """Answer (and speak) in `code` from now on: the brain reads ctx.language, TTS lang.code."""
@@ -576,13 +606,14 @@ class LocalAssistant:
 
     # ---- responding --------------------------------------------------------
 
-    async def _begin_reply(self, text: str) -> None:
+    async def _begin_reply(self, text: str, fixed: str | None = None) -> None:
         earlier = self.history[-self.opts.history_turns :] if self.opts.history_turns else []
         self._status("user", text)
         self._record(Turn(role="user", text=text))
         self._ending = not self.opts.continuous and is_goodbye(text)
         self._set_state(State.RESPONDING)
-        self._responding = asyncio.create_task(self._reply(self.brain.respond(self.ctx, earlier, text)))
+        chunks = _just(fixed) if fixed is not None else self.brain.respond(self.ctx, earlier, text)
+        self._responding = asyncio.create_task(self._reply(chunks))
 
     async def _reply(self, chunks: AsyncIterator[BrainOutput]) -> None:
         chunker = SentenceChunker()
@@ -713,7 +744,7 @@ class LocalAssistant:
                     spoken.append(sentence)
 
     def _announce_language(self, language: str | None) -> None:
-        if language and language in self.opts.auto_languages:
+        if language and language in self.opts.auto_languages and not self.opts.switch_by_word:
             self._use_language(language)
 
     async def _speak_announcements(self) -> None:

@@ -199,6 +199,11 @@ Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with 
 END_TOKEN = "[END]"
 MAX_TASK_TURNS = 10  # the other person's replies before we politely wrap up anyway (room for a real conversation)
 
+OUT_FOR_TODAY = {  # Gemini's free requests for the day are used up: say so plainly, not "try in a minute"
+    "en-IN": "My online AI has used up today's free limit. Quick commands still work; the rest will after it resets.",
+    "hi-IN": "मेरी ऑनलाइन AI की आज की मुफ़्त सीमा खत्म हो गई। छोटे कमांड अब भी चलेंगे, बाकी सीमा रीसेट होने के बाद।",
+    "te-IN": "నా ఆన్‌లైన్ AI కి ఈరోజు ఉచిత పరిమితి అయిపోయింది. చిన్న కమాండ్స్ పనిచేస్తాయి, మిగతావి రీసెట్ అయ్యాక.",
+}
 RATE_LIMITED = {
     "en-IN": "I'm getting too many requests right now. Please try again in a minute.",
     "hi-IN": "अभी बहुत सारे अनुरोध आ रहे हैं। कृपया एक मिनट बाद फिर से कोशिश करें।",
@@ -1002,6 +1007,8 @@ class CoordinatorBrain:
         if result.error == "max_steps":
             return _localized(TOO_MANY_STEPS, ctx.language)
         if result.error and result.error.startswith("llm_error"):
+            if _is_daily_limit(result.error):
+                return _localized(OUT_FOR_TODAY, ctx.language)
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
         reply = result.summary or _localized(UNAVAILABLE, ctx.language)
         if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
@@ -1142,6 +1149,10 @@ def _messages(history: list[Turn]) -> list[LLMMessage]:
 
 def _is_rate_limit(error: str) -> bool:
     return "429" in error or "RESOURCE_EXHAUSTED" in error
+
+
+def _is_daily_limit(error: str) -> bool:
+    return "per day" in error.lower() or "PerDay" in error
 
 
 def _localized(texts: dict[str, str], language: str) -> str:

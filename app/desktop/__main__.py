@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 import threading
 
@@ -220,9 +221,21 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     chosen = (args.language or settings.local_language or "auto").strip()
     auto = chosen.lower() == "auto"  # understand English, Telugu and Hindi; answer in the one spoken
     lang = get_language(settings.default_language if auto else chosen)
+    # LANGUAGE_SWITCH=word (the default): one language until the owner says "switch to Telugu" (remembered);
+    # =auto: each sentence is answered in the language it was heard in.
+    by_word = auto and os.environ.get("LANGUAGE_SWITCH", "word").strip().lower() != "auto"
+    language_store = None
+    if by_word:
+        from app.tools._shell import JsonStore
+
+        language_store = JsonStore("voice_language.json", {"language": ""})
+        saved = (language_store.load() or {}).get("language", "")
+        if saved in AUTO_LANGUAGES:
+            lang = get_language(saved)
     voice_in = args.mode != "text"
     voice_out = not args.silent
-    stt_language = settings.local_stt_language or ("multi" if auto else lang.stt_code)
+    stt_language = settings.local_stt_language or (
+        ("en-IN" if by_word and lang.code == "en-IN" else "multi") if auto else lang.stt_code)
 
     missing = _missing_keys(settings, need_stt=voice_in, need_tts=voice_out)
     if missing:
@@ -287,6 +300,8 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         stt_language=stt_language or "en",
         stt_model=settings.local_stt_model or ("nova-3" if auto else lang.stt_model) or "nova-3",
         auto_languages=AUTO_LANGUAGES if auto else [],
+        switch_by_word=by_word,
+        on_language_chosen=(lambda code: language_store.save({"language": code})) if language_store else None,
         followup_seconds=0 if text_mode else settings.local_followup_seconds,
         barge_in=settings.local_barge_in,
         continuous=args.mode == "always",

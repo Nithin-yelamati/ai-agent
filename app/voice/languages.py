@@ -9,6 +9,7 @@ language automatically use simple mode.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -120,3 +121,47 @@ def detect_language(text: str, allowed: list[str], default: str = "en-IN") -> st
     if best and counts[best] > 0:
         return best
     return default if default in allowed or not allowed else allowed[0]
+
+
+# ---- "switch to Telugu": the language stays until the owner says to change it ------------------------------------
+# (18 Dec: speaking English, Jarvis kept answering in Telugu: speech-to-text sometimes writes English in Telugu
+# letters, 'అన్మ్యూట్ ది వీడియో వాల్యూమ్', and any Telugu letter meant Telugu.)
+_LANGUAGE_NAMES = {
+    "en-IN": r"english|ఇంగ్లీష్|ఇంగ్లిష్|ఇంగ్లీషు|अंग्रेज़ी|अंग्रेजी|इंग्लिश",
+    "te-IN": r"telugu|తెలుగు|तेलुगु|तेलुगू",
+    "hi-IN": r"hindi|హిందీ|హింది|हिंदी|हिन्दी",
+}
+_SWITCH_SAID = [
+    # English: "switch to Telugu", "speak in Hindi", "talk to me in English", "change the language to Telugu"
+    r"(?:switch|change)(?: the)?(?: language)?(?: over)? to (?P<n>{names})(?: language| mode)?",
+    r"(?:speak|talk|reply|answer|respond)(?: to me| with me)?(?: only)?(?: in| using)? (?P<n>{names})"
+    r"(?: language| now| please)*",
+    r"(?:use|go to|back to) (?P<n>{names})(?: language| mode)?",
+    r"(?P<n>{names}) (?:language|mode)(?: please| now)?",
+    # Telugu / Tenglish: "తెలుగులో మాట్లాడు", "ఇంగ్లీష్ కి మారు", "telugu lo matladu"
+    r"(?P<n>{names})\s?(?:లో|లొ|lo)? (?:మాట్లాడు|మాట్లాడండి|మాట్లాడదాం|మాట్లాడు చాలు|చెప్పు|చెప్పండి|matladu|maatladu|"
+    r"matladandi|cheppu)",
+    r"(?P<n>{names})\s?(?:కి|కు|ki) (?:మారు|మారండి|మార్చు|మార్చండి|స్విచ్ \S+|maaru|marchu|switch \S+)",
+    # Hindi / Hinglish: "हिंदी में बात करो", "इंग्लिश पर स्विच करो", "english mein baat karo"
+    r"(?P<n>{names}) (?:में|mein|me) (?:बात करो|बात कीजिए|बात करिए|बोलो|बोलिए|जवाब दो|baat karo|bolo)",
+    r"(?P<n>{names}) (?:पर|पे|par|pe) (?:स्विच करो|स्विच कर दो|switch karo|aa jao)",
+]
+_SWITCH_PATTERNS = [re.compile(rf"^(?:(?:hey )?jarvis[,.!]?\s*|ok(?:ay)?[,.!]?\s*|please\s*|now\s*|ఇప్పుడు\s*|अब\s*)*"
+                               rf"(?:{p.format(names='|'.join(_LANGUAGE_NAMES.values()))})"
+                               rf"(?:[,.!]?\s*(?:jarvis|please|ప్లీజ్|प्लीज़))*[.!?।]?$", re.IGNORECASE)
+                    for p in _SWITCH_SAID]
+SWITCHED = {
+    "en-IN": "Okay, I'll speak English now.",
+    "te-IN": "సరే, ఇక నుంచి తెలుగులో మాట్లాడతాను.",
+    "hi-IN": "ठीक है, अब से हिंदी में बात करूँगा।",
+}
+
+
+def language_switch(text: str) -> str | None:
+    """'switch to Telugu' / 'తెలుగులో మాట్లాడు' / 'हिंदी में बात करो' -> 'te-IN' / 'hi-IN'...; None otherwise."""
+    said = " ".join((text or "").split())
+    for pattern in _SWITCH_PATTERNS:
+        if m := pattern.match(said):
+            name = m["n"].lower()
+            return next(code for code, names in _LANGUAGE_NAMES.items() if re.fullmatch(names, name, re.IGNORECASE))
+    return None

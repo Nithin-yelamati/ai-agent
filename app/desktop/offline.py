@@ -811,10 +811,10 @@ class OnlineCheck:
 
 def _ai_down_messages() -> set[str]:
     try:
-        from app.agents.coordinator import RATE_LIMITED, UNAVAILABLE
+        from app.agents.coordinator import OUT_FOR_TODAY, RATE_LIMITED, UNAVAILABLE
     except Exception:  # pragma: no cover - coordinator deps missing
         return set()
-    return {m.strip() for table in (RATE_LIMITED, UNAVAILABLE) for m in table.values()}
+    return {m.strip() for table in (RATE_LIMITED, UNAVAILABLE, OUT_FOR_TODAY) for m in table.values()}
 
 
 STOPPED = {"en-IN": "Stopped.", "hi-IN": "रोक दिया।", "te-IN": "ఆపేశాను."}

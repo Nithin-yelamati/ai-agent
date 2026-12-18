@@ -235,7 +235,10 @@ class ToolLoopAgent:
                 response = await self.llm.generate(system=self.instructions, messages=messages,
                                                    tools=declarations)
             except Exception as exc:
-                log.exception("%s: LLM call failed", self.name)
+                if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):  # a limit, not a bug: no traceback
+                    log.warning("%s: LLM call refused: %s", self.name, str(exc).splitlines()[0][:160])
+                else:
+                    log.exception("%s: LLM call failed", self.name)
                 return AgentResult(ok=False, summary="Sorry, I couldn't reach the AI service.",
                                    error=f"llm_error: {exc}")
             self.usage.record(self.name, response)
