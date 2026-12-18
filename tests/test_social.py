@@ -390,7 +390,7 @@ def test_whatsapp_web_in_the_named_browser(page, monkeypatch, whatsapp_app):
     ("follow him", "follow", "The site wants you to sign in."),
     ("save this video", "save", "Saved."),
     ("show me the comments", "show_comments", "Here are the comments."),
-    ("read the comments below", "show_comments", "Here are the comments."),
+    ("see the comments below", "show_comments", "Here are the comments."),
 ])
 def test_offline_social(monkeypatch, said, action, reply):
     from app.desktop import offline
@@ -431,3 +431,9 @@ def test_agents_know_the_rules():
     assert "social_action" in laptop and "What should I comment?" in laptop and "show_comments" in laptop
     daily = DailyAgent(ScriptedLLM()).instructions
     assert "send_whatsapp_to" in daily and "read_whatsapp" in daily and "pass it as browser" in daily
+
+
+def test_read_the_comments_is_not_the_fast_show_comments():
+    from app.desktop import offline
+
+    assert run(offline.handle("read the comments below")) is None  # read out (read_aloud), not just opened

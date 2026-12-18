@@ -390,9 +390,13 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
      _brightness),
     (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"
-        r"(?:make )?(?:the )?screen brighter"), _brighter),
+        r"(?:make )?(?:the )?screen brighter|"
+        r"brightness (?:thoda |thodi |konchem |koncham )?(?:zyada|jyada|badhao|badha do|tej|penchu|ekkuva)"
+        r"(?: karo| kar do| cheyyi| chey)?"), _brighter),
     (_p(r"dimmer|dim (?:the )?screen|(?:decrease|lower|reduce|turn down) (?:the )?(?:screen )?brightness|"
-        r"(?:make )?(?:the )?screen dimmer"), _dimmer),
+        r"(?:make )?(?:the )?screen dimmer|"
+        r"brightness (?:thoda |thodi |konchem |koncham )?(?:kam|ghatao|tagginchu|takkuva)"
+        r"(?: karo| kar do| cheyyi| chey)?"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
     (_p(r"(?:take a )?screen ?shot of (?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
@@ -407,8 +411,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?: (?:to )?(?:this|the|it|that|him|her|them|my))?"
         r"(?: (?:video|post|reel|short|channel|page|tweet|photo|song|account))?"
         r"|(?P<action2>subscribe|follow) (?:to )?(?:this|the) (?:channel|page|account)"), _social),
-    (_p(r"(?:show|see|open|read)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
-     _comments),
+    (_p(r"(?:show|see|open)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
+     _comments),  # "read the comments" is read_aloud (through the AI): reading them out, not just opening them
     (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
     (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
         r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),
@@ -447,7 +451,10 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
     (r"(?:రివైండ్ " + _TE_DO + "|వెనక్కి తిప్పు|కొంచెం వెనక్కి)", "rewind"),
     (r"(?:ఫార్వర్డ్ " + _TE_DO + "|ముందుకు తిప్పు|కొంచెం ముందుకు)", "skip ahead"),
-    (r"(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి) (?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)", "play it again"),
+    (r"(?:(?:వీడియో|వీడియోని|పాట|పాటని) )?(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి|మొదటినుంచి) "
+     r"(?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)", "play it again"),
+    (r"(?:బ్రైట్‌?నెస్|వెలుతురు) (?:కొంచెం )?(?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "brighter"),
+    (r"(?:బ్రైట్‌?నెస్|వెలుతురు) (?:కొంచెం )?(?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "dimmer"),
     (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
     (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
      "volume up"),
@@ -460,7 +467,9 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
     (r"(?:रिवाइंड " + _HI_DO + "|थोड़ा पीछे " + _HI_DO + "|पीछे " + _HI_DO + ")", "rewind"),
     (r"(?:फॉरवर्ड " + _HI_DO + "|थोड़ा आगे " + _HI_DO + "|आगे " + _HI_DO + ")", "skip ahead"),
-    (r"(?:फिर से|दोबारा|शुरू से) (?:चलाओ|लगाओ|चला दो)", "play it again"),
+    (r"(?:(?:वीडियो|गाना) )?(?:फिर से|दोबारा|शुरू से) (?:चलाओ|लगाओ|चला दो)", "play it again"),
+    (r"(?:ब्राइटनेस|रोशनी) (?:थोड़ा |थोड़ी )?(?:बढ़ाओ|बढ़ा दो|ज़्यादा " + _HI_DO + "|तेज़ " + _HI_DO + ")", "brighter"),
+    (r"(?:ब्राइटनेस|रोशनी) (?:थोड़ा |थोड़ी )?(?:कम " + _HI_DO + "|घटाओ)", "dimmer"),
     (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
     (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
     (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),
