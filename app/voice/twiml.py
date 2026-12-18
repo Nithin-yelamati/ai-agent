@@ -62,3 +62,9 @@ def dial_twiml(number: str, *, timeout: int, action_url: str) -> str:
 
 def hangup_twiml() -> str:
     return f"{_HEADER}<Response><Hangup/></Response>"
+
+
+def say_redirect_twiml(text: str, *, voice: str, language: str, url: str) -> str:
+    """Say something short now ("సరే..."), then fetch the next TwiML from `url`."""
+    return (f"{_HEADER}<Response>{_say(text, voice, language)}"
+            f"<Redirect{_attrs({'method': 'POST'})}>{escape(url)}</Redirect></Response>")
