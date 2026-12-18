@@ -71,6 +71,10 @@ COORDINATOR_INSTRUCTIONS = """You are {owner}'s personal voice assistant, an AI.
 
 How to reply:
 - One or two short sentences. No lists, no markdown, no emojis.{address_rule}
+- Talk like a person helping a friend, not a machine. After doing something, say what you did in a few words
+  ("Opened WhatsApp.", "Volume's at 50.", "వాల్యూమ్ 50 కి పెట్టాను.", "आवाज़ 50 पर कर दी।"), never just
+  "Done". Vary your words; don't start every reply the same way. Telugu and Hindi as people speak them at
+  home, not formal written words.
 - Never mention agents, tools or confirmation ids: speak as one assistant ("Should I call Amma...?").
 - Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
   If {owner} mixes Telugu or Hindi with English, reply the same way.
@@ -206,19 +210,22 @@ GO_AHEAD = {
     "te-IN": "ముందుకు వెళ్ళమంటారా?",
 }
 TOO_MANY_STEPS = {
-    "en-IN": "That was too much for one go. Please ask me the rest separately.",
-    "hi-IN": "यह एक बार में बहुत ज़्यादा था। कृपया बाकी अलग से पूछिए।",
-    "te-IN": "ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి.",
+    "en-IN": "I couldn't finish all of that in one go. What should I do first?",
+    "hi-IN": "यह सब एक साथ पूरा नहीं कर पाया। पहले क्या करूँ?",
+    "te-IN": "అదంతా ఒకేసారి పూర్తి చేయలేకపోయాను. ముందు ఏది చేయమంటారు?",
 }
-WORKING = {  # a laptop request that takes a while: say so at once, finish it in the background
-    "en-IN": "On it{address}. I'll tell you when it's done.",
-    "hi-IN": "ठीक है{address}, कर रहा हूँ। हो जाने पर बताऊँगा।",
-    "te-IN": "సరే{address}, చేస్తున్నాను. అయ్యాక చెబుతాను.",
+# A request that takes a while: one short line at once, varied, then the result when it's done. (18 Dec: "On it,
+# sir. I'll tell you when it's done." was 24% of everything Jarvis said, and the answer often came a second later.)
+WORKING_LINES = {
+    "en-IN": ["One moment.", "Working on it.", "Give me a second.", "Just a moment.", "On it."],
+    "hi-IN": ["एक पल।", "देख रहा हूँ।", "बस एक सेकंड।", "कर रहा हूँ।"],
+    "te-IN": ["ఒక్క నిమిషం.", "చూస్తున్నాను.", "ఒక్క సెకను.", "చేస్తున్నాను."],
 }
+WORKING = {lang: lines[0] for lang, lines in WORKING_LINES.items()}
 ADDED = {  # said while a background request is running: it joins that request (Inbox)
-    "en-IN": "Okay{address}, I'll do that too.",
-    "hi-IN": "ठीक है{address}, वह भी कर दूँगा।",
-    "te-IN": "సరే{address}, అది కూడా చేస్తాను.",
+    "en-IN": "Okay, that too.",
+    "hi-IN": "ठीक है, वह भी।",
+    "te-IN": "సరే, అది కూడా చేస్తాను.",
 }
 STOPPED = {  # "stop" while a background request is running: it was cancelled
     "en-IN": "Okay{address}, I've stopped that.",
@@ -544,8 +551,42 @@ def address_rule(owner: str, address: str) -> str:
     """Prompt line for how to address the owner, e.g. 'sir' instead of their name."""
     if not address:
         return ""
-    return (f'\n- When you talk to {owner}, call them "{address}" (e.g. "Done, {address}."), never by their '
-            f"name. Use {owner}'s name only when speaking to someone else.")
+    return (f'\n- Call {owner} "{address}" now and then (a greeting, a question, after something big), not in every '
+            f"reply; never by their name. In Telugu write it సర్, in Hindi सर. Use {owner}'s name only when speaking "
+            "to someone else.")
+
+
+def working_line(language: str) -> str:
+    import random
+
+    lines = WORKING_LINES.get(language) or WORKING_LINES["en-IN"]
+    return random.choice(lines)
+
+
+ADDRESS_IN = {"te-IN": "సర్", "hi-IN": "सर"}
+_ADDRESS_WORDS = r"(?:sir|సర్|సార్|सर)"
+_ADDRESS_LEAD = re.compile(rf"^\s*{_ADDRESS_WORDS}\s*[,!]\s*", re.IGNORECASE)  # "Sir, ..." (not "Sir Isaac")
+_ADDRESS_INNER = re.compile(rf"(?:,\s*|\s+){_ADDRESS_WORDS}(?=[\s.,!?।]|$)", re.IGNORECASE)
+
+
+def tidy_reply(text: str, language: str, address: str, recent: list[str]) -> str:
+    """'sir' now and then, in the reply's own script: once at most, and not when one of the last two replies had it
+    (18 Dec: 'సరే, sir, చేస్తున్నాను.' and a 'sir' in nearly every reply)."""
+    if not text or not address or address.lower() != "sir":
+        return text
+    lead = _ADDRESS_LEAD.match(text)
+    body = text[lead.end():] if lead else text
+    if not lead and not _ADDRESS_INNER.search(body):
+        return text
+    said_lately = any(re.search(rf"(?:^|[\s,]){_ADDRESS_WORDS}(?=[\s.,!?।]|$)", r or "", re.IGNORECASE)
+                      for r in recent[-2:])
+    word = ADDRESS_IN.get(language, "sir")
+    keep = not said_lately
+    out = _ADDRESS_INNER.sub("", body)  # every 'sir' out first...
+    out = re.sub(r"\s+([.,!?।])", r"\1", out).strip()
+    if keep:  # ...then one back, at the end of the first sentence ("It's done, sir. ...")
+        out = re.sub(r"([.!?।])", rf", {word}\1", out, count=1) if re.search(r"[.!?।]", out) else f"{out}, {word}"
+    return out[:1].upper() + out[1:] if out[:1].isascii() else out
 
 
 AgentsFactory = Callable[[], list[Agent]]
@@ -823,7 +864,7 @@ class CoordinatorBrain:
             self._jobs[ctx.call_id] = task
             task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
-            yield _localized(WORKING, ctx.language).format(address=self._address())
+            yield working_line(ctx.language)
         finally:
             if not handed_off and not task.done():
                 task.cancel()  # interrupted before we said "on it": drop it, like before
@@ -898,9 +939,11 @@ class CoordinatorBrain:
                 log.debug("couldn't check the lock screen", exc_info=True)
         token = LOCKED.set(locked)
         try:
-            return await self._reply(ctx, history, user_text, inbox)
+            reply = await self._reply(ctx, history, user_text, inbox)
         finally:
             LOCKED.reset(token)
+        recent = [t.text for t in history if t.role == "assistant"]
+        return tidy_reply(reply, ctx.language or "en-IN", self.owner_address, recent)
 
     async def _reply(self, ctx: CallContext, history: list[Turn], user_text: str,
                      inbox: Inbox | None = None) -> str:

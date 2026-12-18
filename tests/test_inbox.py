@@ -3,7 +3,7 @@
 import asyncio
 
 from app.agents.base import AgentResult, Task
-from app.agents.coordinator import Inbox, InboxLLM, inbox_note
+from app.agents.coordinator import WORKING_LINES, Inbox, InboxLLM, inbox_note
 from app.contracts import CallContext
 from tests.test_coordinator import FakeAgent, ScriptedLLM, brain, call, local, say
 
@@ -56,10 +56,9 @@ def test_added_mid_task_is_read_before_the_next_step():
         llm = SlowLLM(0.5, call("ask_web_agent", instruction="Find the cheapest train to Delhi on Friday"),
                       say("The cheapest train is the Telangana Express at 8 am, and Spotify is open."))
         b, announced = slow_brain(llm)
-        assert await ask(b, "find the cheapest train to Delhi on Friday") == [
-            "On it, sir. I'll tell you when it's done."]
+        assert await ask(b, "find the cheapest train to Delhi on Friday") in [[w] for w in WORKING_LINES["en-IN"]]
         await asyncio.sleep(0.1)  # step 1 is still thinking
-        assert await ask(b, "also open Spotify") == ["Okay, sir, I'll do that too."]
+        assert await ask(b, "also open Spotify") == ["Okay, that too."]
         await until(lambda: announced and b.background_tasks() == 0)
 
         assert len(llm.requests) == 2  # no extra LLM call: it rode along with step 2
@@ -124,7 +123,7 @@ def test_each_conversation_has_its_own_inbox():
         await ask(b, "find the train", local(call_id="local_1"))
         await asyncio.sleep(0.08)
         out = await ask(b, "what time is it in London", local(call_id="local_2"))
-        assert out == ["On it, sir. I'll tell you when it's done."]  # its own request, not an addition
+        assert out in [[w] for w in WORKING_LINES["en-IN"]]  # its own request, not an addition
         await until(lambda: b.background_tasks() == 0)
 
     asyncio.run(scenario())
@@ -136,7 +135,7 @@ def test_added_in_telugu_gets_a_telugu_reply():
         await ask(b, "ట్రైన్ వెతుకు", local(language="te-IN"))
         await asyncio.sleep(0.08)
         assert await ask(b, "స్పాటిఫై కూడా ఓపెన్ చెయ్", local(language="te-IN")) == [
-            "సరే, sir, అది కూడా చేస్తాను."]
+            "సరే, అది కూడా చేస్తాను."]
         await until(lambda: b.background_tasks() == 0)
 
     asyncio.run(scenario())

@@ -634,6 +634,49 @@ _SPOKEN_FILLER = re.compile(r"^(?:(?:జార్విస్|जार्वि
                             r"|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
                             re.I)
 DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+# What a fast command did, said in Telugu or Hindi: not one 'done' for everything (18 Dec: 'సరే, అయిపోయింది.' 13 times,
+# and the owner couldn't tell what had happened).
+SAID_IN = {
+    "Turned it up.": ("పెంచాను.", "बढ़ा दिया।"), "Turned it down.": ("తగ్గించాను.", "कम कर दिया।"),
+    "Next one.": ("తర్వాతది పెట్టాను.", "अगला लगा दिया।"), "Previous one.": ("ముందుది పెట్టాను.", "पिछला लगा दिया।"),
+    "Gone back.": ("వెనక్కి వెళ్ళాను.", "पीछे चला गया।"), "Reloaded.": ("రిఫ్రెష్ చేశాను.", "रीलोड कर दिया।"),
+    "From the start.": ("మొదటి నుంచి పెట్టాను.", "शुरू से लगा दिया।"),
+    "Back 10 seconds.": ("10 సెకన్లు వెనక్కి.", "10 सेकंड पीछे।"),
+    "Forward 10 seconds.": ("10 సెకన్లు ముందుకు.", "10 सेकंड आगे।"),
+    "Scrolling. Say stop when you want me to stop.": ("స్క్రోల్ చేస్తున్నాను. ఆపమంటే ఆపుతాను.",
+                                                       "स्क्रॉल कर रहा हूँ। रोकना हो तो बोलिए।"),
+    "Pressed Enter.": ("ఎంటర్ నొక్కాను.", "एंटर दबा दिया।"), "Clicked Post.": ("పోస్ట్ నొక్కాను.", "पोस्ट दबा दिया।"),
+    "Clicked Comment.": ("కామెంట్ నొక్కాను.", "कमेंट दबा दिया।"), "Clicked Send.": ("సెండ్ నొక్కాను.", "सेंड दबा दिया।"),
+    "Clicked Reply.": ("రిప్లై నొక్కాను.", "रिप्लाई दबा दिया।"), "Clicked Submit.": ("సబ్మిట్ నొక్కాను.", "सबमिट दबा दिया।"),
+    "Opening the Screenshots folder.": ("స్క్రీన్‌షాట్స్ ఫోల్డర్ ఓపెన్ చేస్తున్నాను.", "स्क्रीनशॉट फ़ोल्डर खोल रहा हूँ।"),
+    "Muted the video.": ("వీడియో మ్యూట్ చేశాను.", "वीडियो म्यूट कर दिया।"),
+    "Unmuted the video.": ("వీడియో అన్‌మ్యూట్ చేశాను.", "वीडियो अनम्यूट कर दिया।"),
+    "Done.": ("అయిపోయింది.", "हो गया।"),
+}
+_SAID_PATTERNS = [  # replies with a number or a name in them
+    (re.compile(r"^Volume set to (\d+)\.$"), ("వాల్యూమ్ {0} కి పెట్టాను.", "आवाज़ {0} पर कर दी।")),
+    (re.compile(r"^Brightness set to (\d+)\.$"), ("బ్రైట్‌నెస్ {0} కి పెట్టాను.", "ब्राइटनेस {0} पर कर दी।")),
+    (re.compile(r"^Back (\d+) seconds\.$"), ("{0} సెకన్లు వెనక్కి.", "{0} सेकंड पीछे।")),
+    (re.compile(r"^Forward (\d+) seconds\.$"), ("{0} సెకన్లు ముందుకు.", "{0} सेकंड आगे।")),
+    (re.compile(r"^Playing (.+)\.$"), ("{0} ప్లే చేస్తున్నాను.", "{0} चला रहा हूँ।")),
+    (re.compile(r"^Opening (.+)\.$"), ("{0} ఓపెన్ చేస్తున్నాను.", "{0} खोल रहा हूँ।")),
+    (re.compile(r"^(.+) has (\d+) files?\.$"), ("{0} లో {1} ఫైల్స్ ఉన్నాయి.", "{0} में {1} फ़ाइलें हैं।")),
+    (re.compile(r"^(.+) has (\d+) files? and (\d+) folders?\.$"),
+     ("{0} లో {1} ఫైల్స్, {2} ఫోల్డర్లు ఉన్నాయి.", "{0} में {1} फ़ाइलें और {2} फ़ोल्डर हैं।")),
+]
+
+
+def said_in(reply: str, language: str) -> str:
+    """A fast command's English reply in the owner's language, saying what was done."""
+    if language not in ("te-IN", "hi-IN") or not reply:
+        return reply
+    i = 0 if language == "te-IN" else 1
+    if reply in SAID_IN:
+        return SAID_IN[reply][i]
+    for pattern, said in _SAID_PATTERNS:
+        if m := pattern.match(reply):
+            return said[i].format(*m.groups())
+    return DONE_IN[language] if reply in _FAST_OK else reply
 PAUSED_IN = {"te-IN": "సరే, {n} నిమిషాలు వినను.", "hi-IN": "ठीक है, {n} मिनट तक नहीं सुनूँगा।"}
 
 
@@ -832,10 +875,10 @@ class OfflineFallbackBrain:
             fast = await _battery_in(ctx.language)
         elif english:
             fast = await handle(english, fast_only=True)
-            if fast in _FAST_OK:
-                fast = DONE_IN.get(ctx.language, fast)
-            elif english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
+            if english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
                 fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
+            else:
+                fast = said_in(fast, ctx.language)
         if fast is not None:
             log.info("fast command, no AI call: %s", user_text)
             yield fast

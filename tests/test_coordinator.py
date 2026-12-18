@@ -6,7 +6,7 @@ import json
 from dataclasses import replace
 
 from app.agents.base import AgentResult, Confirmation, LLMResponse, Task, Tool, ToolCall, params
-from app.agents.coordinator import MAX_TASK_TURNS, RATE_LIMITED, CoordinatorBrain
+from app.agents.coordinator import MAX_TASK_TURNS, RATE_LIMITED, WORKING_LINES, CoordinatorBrain
 from app.contracts import HANGUP, CallContext, Turn
 from app.db.call_store import MemoryCallStore
 from app.voice.container import build_container
@@ -453,7 +453,7 @@ def test_too_many_steps_gets_a_clear_spoken_message():
     daily = PlainAgent("daily", "ok")
     llm = ScriptedLLM(*[call("ask_daily_agent", instruction=f"step {i}") for i in range(6)])
     out = collect(brain(llm, [daily]).respond(local("te-IN"), [], "do everything"))
-    assert out == ["ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి."]
+    assert out == ["అదంతా ఒకేసారి పూర్తి చేయలేకపోయాను. ముందు ఏది చేయమంటారు?"]
     assert len(daily.tasks) == 6
 
 
@@ -660,10 +660,10 @@ def test_owner_is_addressed_as_sir():
     b = brain(llm, owner_address="sir")
     collect(b.respond(local(), [], "hi"))
     system = llm.requests[0]["system"]
-    assert 'call them "sir"' in system and "never by their" in system
+    assert 'Call Hemanth "sir" now and then' in system and "never by their" in system
     plain = ScriptedLLM(say("Hi."))
     collect(brain(plain).respond(local(), [], "hi"))
-    assert 'call them "sir"' not in plain.requests[0]["system"]
+    assert '"sir" now and then' not in plain.requests[0]["system"]
 
 
 # ---- talker / doer: slow requests finish in the background (GAIA plan #1) -------------------------
@@ -694,7 +694,7 @@ def test_slow_request_says_on_it_then_announces_the_result():
         b.quick_seconds = 0.05
         b.announce = lambda text, lang: announced.append((text, lang))
         out = [x async for x in b.respond(local(), [], "find the cheapest train to Delhi on Friday")]
-        assert out == ["On it, sir. I'll tell you when it's done."]
+        assert out in [[w] for w in WORKING_LINES["en-IN"]]
         assert b.background_tasks() == 1 and announced == []
         await asyncio.sleep(0.3)
         assert announced == [("The cheapest train is the Telangana Express at 8 am.", "en-IN")]
@@ -709,7 +709,7 @@ def test_background_reply_in_telugu_and_phone_calls_never_background():
         b.quick_seconds = 0.01
         b.announce = lambda text, lang: None
         out = [x async for x in b.respond(local(language="te-IN"), [], "ట్రైన్ వెతుకు")]
-        assert out == ["సరే, చేస్తున్నాను. అయ్యాక చెబుతాను."]
+        assert out in [[w] for w in WORKING_LINES["te-IN"]]
         await asyncio.sleep(0.15)
         phone = CallContext(call_id="in_1", direction="inbound", language="en-IN", from_number="+91",
                             to_number="+1")

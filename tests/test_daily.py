@@ -917,7 +917,7 @@ def test_telugu_volume_up_skips_the_ai_and_answers_in_telugu(offline_tools):
     ai = CountingBrain("From the AI.")
     brain = offline.OfflineFallbackBrain(ai, is_online=online)
     te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
-    assert run(collect(brain.respond(te, [], "వాల్యూమ్ పెంచు"))) == ["సరే, అయిపోయింది."]
+    assert run(collect(brain.respond(te, [], "వాల్యూమ్ పెంచు"))) == ["పెంచాను."]  # says what it did
     assert offline_tools[-1][0] == "change_volume" and ai.asked == []
     assert run(collect(brain.respond(te, [], "యూట్యూబ్ ఓపెన్ చేయి"))) == ["From the AI."]
 

@@ -844,3 +844,45 @@ def test_show_me_a_long_request_is_not_an_app_switch(monkeypatch):
                    if h is offline._switch)
     assert asyncio.run(offline.handle("show me the reviews")) is None  # not an app: the AI's to answer
     assert "no open window" in asyncio.run(offline.handle("switch to photoshop"))  # asked for: say so
+
+
+# ---- 18 Dec: 'not suitable for conversation': two filler sentences, 'done' for everything, 'sir' every time ----
+
+
+@pytest.mark.parametrize("reply, language, recent, spoken", [
+    ("సరే, sir, చేస్తున్నాను.", "te-IN", [], "సరే, చేస్తున్నాను, సర్."),  # their script, once
+    ("సరే, sir, చేస్తున్నాను.", "te-IN", ["Done, sir."], "సరే, చేస్తున్నాను."),  # said a moment ago: not again
+    ("సర్, ఫ్లాష్‌లైట్ ఆన్ చేయడానికి టూల్ లేదు.", "te-IN", [], "ఫ్లాష్‌లైట్ ఆన్ చేయడానికి టూల్ లేదు, సర్."),
+    ("Sir, I opened it. Anything else?", "en-IN", [], "I opened it, sir. Anything else?"),
+    ("Okay sir, done sir.", "en-IN", [], "Okay, done, sir."),
+    ("डाडी को भेज दूँ, sir?", "hi-IN", [], "डाडी को भेज दूँ, सर?"),
+    ("Sir Isaac Newton was a physicist.", "en-IN", [], "Sir Isaac Newton was a physicist."),
+    ("Opening YouTube in Brave.", "en-IN", [], "Opening YouTube in Brave."),
+])
+def test_sir_now_and_then_in_the_replys_own_script(reply, language, recent, spoken):
+    from app.agents.coordinator import tidy_reply
+
+    assert tidy_reply(reply, language, "sir", recent) == spoken
+    assert tidy_reply(reply, language, "", recent) == reply  # no address set: untouched
+
+
+def test_a_slow_request_gets_one_short_line_and_not_always_the_same():
+    from app.agents.coordinator import WORKING_LINES, working_line
+
+    for language, lines in WORKING_LINES.items():
+        assert all(len(line.split()) <= 4 and line.count(".") + line.count("।") <= 1 for line in lines)
+        assert {working_line(language) for _ in range(60)} == set(lines)
+
+
+@pytest.mark.parametrize("english, language, said", [
+    ("Turned it up.", "te-IN", "పెంచాను."), ("Turned it down.", "hi-IN", "कम कर दिया।"),
+    ("Volume set to 50.", "te-IN", "వాల్యూమ్ 50 కి పెట్టాను."), ("Volume set to 30.", "hi-IN", "आवाज़ 30 पर कर दी।"),
+    ("Unmuted the video.", "te-IN", "వీడియో అన్‌మ్యూట్ చేశాను."), ("Pressed Enter.", "hi-IN", "एंटर दबा दिया।"),
+    ("Playing Golmaal 5 trailer.", "te-IN", "Golmaal 5 trailer ప్లే చేస్తున్నాను."),
+    ("Screenshots has 230 files.", "te-IN", "Screenshots లో 230 ఫైల్స్ ఉన్నాయి."),
+    ("Turned it up.", "en-IN", "Turned it up."),
+])
+def test_fast_commands_say_what_they_did_in_the_owners_language(english, language, said):
+    from app.desktop.offline import said_in
+
+    assert said_in(english, language) == said
