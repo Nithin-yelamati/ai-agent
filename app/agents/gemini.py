@@ -54,7 +54,7 @@ class GeminiLLM:
     retry_delay = 1.0  # then 2s: waits grow, so a short spike doesn't fail the request
     # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then,
     # the same request is sent again alongside it and whichever answers first is used.
-    hedge_after = 8.0
+    hedge_after = 4.0  # answers normally take 1-1.5 s (measured); 8 s of silence first made slow turns feel stuck
     # Free tier, per model: the flash-lite models allow 15 requests a minute, the flash ones 5 (Google's 429s
     # say so). A 429 on the main model goes to the fallbacks, so together they allow about 35 a minute.
     # After the main model keeps answering 503 "high demand", use the fallback models first for this long

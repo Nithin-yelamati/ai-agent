@@ -192,6 +192,19 @@ def is_echo(heard: str, speaking: set[str]) -> bool:
     return same / len(words) >= ECHO_SHARE
 
 
+def _foreign(text: str) -> bool:
+    """Mostly letters of a script the owner doesn't speak (not Latin, Telugu or Devanagari)."""
+    import unicodedata
+
+    from app.agents.base import OWNER_SCRIPTS
+
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return False
+    other = sum(1 for c in letters if unicodedata.name(c, "").split(" ")[0] not in OWNER_SCRIPTS)
+    return other / len(letters) > 0.5
+
+
 def mentions_jarvis(text: str) -> bool:
     return any(w.startswith(("jarvi", "జార్వి", "जार्वि")) for w in _words(text))
 
@@ -466,6 +479,11 @@ class LocalAssistant:
             return
         if isinstance(event, Transcript):
             text = event.text.strip()
+            if text and _foreign(text):
+                # Deepgram's auto-language sometimes writes room noise in a script the owner doesn't speak
+                # ("ಹ್ಮ್ ಕೈಂದ್ರು ..." in Kannada): that's noise, not a command or an interruption
+                log.info("ignored (not English, Telugu or Hindi): %s", text)
+                return
             if text and self.state is State.RESPONDING and self.opts.barge_in:
                 if not is_barge_in(text, self._recent_words(), self.lang.code):
                     return  # our own voice through the speakers (or a stray word), not the owner

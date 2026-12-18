@@ -750,3 +750,28 @@ def test_after_the_pause_half_a_sentence_is_still_answered(monkeypatch):
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_transcripts_in_a_script_the_owner_doesnt_speak_are_noise():
+    from app.desktop.assistant import _foreign
+
+    for noise in ("ಹ್ಮ್ ಕೈಂದ್ರು ಅಂತಂಗೆ ಕ್ಲಿಕ್", "Привет мир"):  # Kannada / Cyrillic: from room noise in the log
+        assert _foreign(noise)
+    for said in ("వాల్యూమ్ పెంచు", "आवाज़ बढ़ाओ", "open YouTube", "Play Бутта song", "pi r či na", "123"):
+        assert not _foreign(said), said
+
+
+def test_noise_in_another_script_neither_interrupts_nor_becomes_a_command():
+    async def scenario():
+        a, stt, tts, out, store, events = make(followup_seconds=1.0, max_turn_seconds=2.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        await say(stt, "ಹ್ಮ್ ಕೈಂದ್ರು ಅಂತಂಗೆ ಕ್ಲಿಕ್")
+        await asyncio.sleep(0.1)
+        assert tts.spoken == [] and a.state is State.LISTENING  # ignored: still waiting for the owner
+        await say(stt, "what time is it")
+        await a.wait_idle()
+        assert tts.spoken == ["Echo what time is it."]
+        await a.close()
+
+    asyncio.run(scenario())

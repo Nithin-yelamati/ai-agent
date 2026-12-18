@@ -62,10 +62,6 @@ def other_sessions(only_playing: bool = True) -> list:
     return out
 
 
-def playing_apps() -> list[str]:
-    return sorted({_name(s) for s in other_sessions()} - {""})
-
-
 current_ducker = None  # the running assistant's Ducker: while it listens, "the video" is what it ducked
 
 
