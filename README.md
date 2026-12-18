@@ -36,7 +36,10 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] "Call me when it's done": a download, a program (render, install) or a command you ask it to run;
       you get a Telugu call + Telegram message with the result
 - [x] Browser tasks: search, open sites, play on YouTube
-- [x] Fill in web forms (in the assistant's own browser window; asks before submitting)
+- [x] Fill in web forms (in the assistant's own browser window; asks before submitting), including custom
+      dropdowns and "Upload resume" buttons
+- [x] Laptop health, disk space, battery (even while locked), "undo that" for file moves, activity log
+- [x] Job applications: remembers each one and warns before applying twice
 
 **Daily assistant** (Tools – Jai Surya)
 - [x] Reminders and alarms by voice (work even when the assistant is off)
@@ -53,6 +56,9 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] "Call X, ask Y, report back to me" in English, Hindi, Telugu
 - [x] Laptop mic + speaker voice loop (follow-ups, interrupting, text mode)
 - [x] Wake word for hands-free use ("hey jarvis", offline)
+- [x] Talk key: Ctrl+Alt+J does what "hey jarvis" does, from any app
+- [x] Hears you offline too (Vosk on the laptop: English, Telugu, Hindi) when the internet is down
+- [x] Pauses the video / lowers the music while it listens, and ignores people talking nearby
 - [x] Answer calls when busy: ring you first, else take a message and SMS it to you
 - [x] Calls are in Telugu by default (`CALL_LANGUAGE`), with a real back-and-forth: answers "who is this?",
       takes messages for you, asks "anything else?" before hanging up, and sends you the result on Telegram
