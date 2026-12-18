@@ -128,3 +128,10 @@ def test_env_file_is_read_without_overriding_real_settings(notify, tmp_path, mon
 def test_one_quoted_string_runs_in_the_shell(notify):
     result = notify.run_command(["echo first && echo second"], echo=None)
     assert result["ok"] and result["last_output"] == ["first", "second"]
+
+
+def test_certificates_are_always_checked(notify):
+    import ssl
+
+    ctx = notify.tls_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
