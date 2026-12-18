@@ -76,6 +76,12 @@ async def simple_turn(
     return _xml(await c.simple.turn(cid, p.get("SpeechResult") or p.get("Digits"), silent))
 
 
+@router.post("/voice/simple/reply")
+async def simple_reply(cid: str, p: dict = Depends(twilio_params), c: VoiceContainer = Depends(get_container)):
+    # after a filler ("సరే..."), Twilio comes back here for the answer itself
+    return _xml(await c.simple.reply(cid))
+
+
 @router.post("/voice/status")
 async def status(
     p: dict = Depends(twilio_params), cid: str | None = None,
