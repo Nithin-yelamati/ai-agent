@@ -800,3 +800,33 @@ def test_words_that_arent_a_request_dont_repeat_the_last_action():
     from app.agents.coordinator import COORDINATOR_INSTRUCTIONS
 
     assert "never repeat the last action" in COORDINATOR_INSTRUCTIONS
+
+
+# ---- 18 Dec, the live test of every action: answers made up instead of the tool ---------------------------------
+
+
+@pytest.mark.parametrize("reply", ["I have saved your phone number and location.", "I have deleted the folder x.",
+                                   "I've cleared the done items.", "I have forgotten your address."])
+def test_i_have_done_it_without_a_tool_is_a_claim(reply):
+    from app.agents.coordinator import claims_action
+
+    assert claims_action(reply)
+
+
+def test_the_coordinator_has_the_tools_it_made_answers_up_for():
+    from app.agents.coordinator import FAST_TOOLS
+
+    assert {"system_usage", "recent_activity", "suggest_routines", "largest_files", "download_status",
+            "list_watches", "cancel_watch", "save_my_details", "get_my_details", "forget_my_detail",
+            "clear_done_todos", "undo_file_change", "youtube_choices"} <= FAST_TOOLS
+
+
+def test_undo_a_new_folder_only_while_it_is_empty(tmp_path, monkeypatch):
+    files, home = _owner_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(files, "_last_change", {})
+    run(files.new_folder("x"))
+    assert run(files.undo_file_change())["undone"] == "made" and not (home / "Desktop" / "x").exists()
+    run(files.new_folder("y"))
+    (home / "Desktop" / "y" / "note.txt").write_text("keep me")
+    assert "isn't empty" in run(files.undo_file_change())["error"]
+    assert (home / "Desktop" / "y" / "note.txt").exists()

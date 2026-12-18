@@ -750,6 +750,13 @@ async def undo_file_change() -> dict:
     if not _last_change or time.monotonic() - _last_change["at"] > UNDO_SECONDS:
         return {"error": "There's no recent move or rename of mine to undo (I can undo one for 10 minutes)."}
     source, dest = _last_change["from"], _last_change["to"]
+    if _last_change["kind"] == "made":  # a folder just made: take it away again, if nothing was put in it
+        try:
+            await asyncio.to_thread(dest.rmdir)
+        except OSError:
+            return {"error": f"{dest.name} isn't empty any more (or is gone), so I left it."}
+        _last_change.clear()
+        return {"undone": "made", "name": dest.name, "back_in": dest.parent.name}
     if not dest.exists():
         return {"error": f"{dest.name} isn't where I put it any more, so I left things as they are."}
     if source.exists():
@@ -780,6 +787,7 @@ async def new_folder(name: str, in_folder: str = "desktop") -> dict:
     except OSError as exc:
         return _couldnt("make", dest, exc)
     _recent["last"] = dest
+    _remember_change("made", dest, dest)
     return {"made_folder": name, "in": str(parent)}
 
 
@@ -884,8 +892,9 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              copy_file, timeout=120),
-        Tool("undo_file_change", "Undo the last move or rename the assistant did ('undo that', 'put it back'), "
-             "within 10 minutes. Never deletes or overwrites anything.", params(), undo_file_change),
+        Tool("undo_file_change", "Undo the last move, rename or new folder the assistant did ('undo that', 'put it "
+             "back'), within 10 minutes. Never deletes a file or overwrites anything (a new folder goes only if still "
+             "empty).", params(), undo_file_change),
         Tool("rename_file",
              "Rename a file or folder. Without an extension in new_name the old one is kept "
              "('rename it to budget 2025' keeps .xlsx).",

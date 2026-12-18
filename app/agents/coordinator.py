@@ -364,8 +364,9 @@ class InboxLLM:
 _CLAIM = re.compile(
     r"\b(opening|closing|searching|playing|launching|switching to|turning (on|off)|starting|sending|"
     r"calling|setting (the |an? |your )?(volume|alarm|reminder|brightness|timer))\b"
-    r"|\bI'?ve (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
-    r"|\bI'?ve (reduced|lowered|increased|raised|muted|paused|stopped|changed|saved|added)\b"
+    r"|\bI(?:'?ve| have) (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
+    r"|\bI(?:'?ve| have) (reduced|lowered|increased|raised|muted|paused|stopped|changed|saved|added|deleted|"
+    r"removed|moved|renamed|copied|created|made|cleared|cancelled|canceled|forgotten|undone|put)\b"
     r"|\bturned (it |the volume |the brightness )?(up|down)\b"
     r"|చేస్తున్నాను|చేశాను|చేసాను|పెడుతున్నాను|పెట్టాను|తెరుస్తున్నాను|తెరిచాను"
     r"|[\u0C00-\u0C7F]+ించాను|[\u0C00-\u0C7F]+ాను(?=[\s.!,]|$)"  # Telugu "I did it": తగ్గించాను, పెంచాను, ఆపాను
@@ -565,11 +566,16 @@ FAST_TOOLS = frozenset({
     # also common, and one call each: asking a specialist costs 2 more Gemini round-trips
     "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text",
     "list_folder", "recent_files",
+    # the live test (18 Dec): without these the coordinator answered from its head ("I have saved your phone
+    # number", "I have deleted the folder") or used the wrong tool
+    "system_usage", "recent_activity", "suggest_routines", "largest_files", "download_status", "list_watches",
+    "cancel_watch", "save_my_details", "get_my_details", "forget_my_detail", "clear_done_todos",
+    "undo_file_change", "youtube_choices",
     "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
-    "recent_activity", "send_file_to_my_phone", "self_check", "video_control", "browser_control",
+    "send_file_to_my_phone", "self_check", "video_control", "browser_control",
     "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
     "quit_jarvis",
 })
