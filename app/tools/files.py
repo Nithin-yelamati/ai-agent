@@ -135,7 +135,7 @@ def search_roots(folder: str = "") -> list[Path]:
 
 
 # Words people say around a file name ("find my resume", "the file called budget"), never part of it.
-FILLER = {"my", "the", "a", "an", "called", "named", "file", "files"}
+FILLER = {"my", "the", "a", "an", "called", "named", "file", "files", "folder", "folders", "directory"}
 
 
 def _words(text: str) -> list[str]:
@@ -259,6 +259,8 @@ async def find_file(query: str, folder: str = "") -> dict:
         deadline = time.monotonic() + SEARCH_SECONDS
         hits, finished = await asyncio.to_thread(search, query, roots, deadline=deadline)
     hits.sort(key=_modified, reverse=True)  # newest first: usually the one they mean
+    if FOLDER_WORD.search(" " + query):  # "the screenshot folder": the folders first, not the files named so
+        hits.sort(key=lambda p: not p.is_dir())
     _recent["found"] = hits[:MAX_RESULTS]  # "open the second one" next
     out: dict = {"files": _listing(hits[:MAX_RESULTS]), "total_found": len(hits)}
     if not finished:
@@ -325,8 +327,25 @@ def _latest_screenshot(said: str) -> Path | None:
     return max(shots, key=lambda p: p.stat().st_mtime) if shots else None
 
 
+_SCREENSHOT_FOLDER = re.compile(r"(?:screen ?shots?|స్క్రీన్‌?షాట్(?:లు|ల|స్)?|स्क्रीनशॉट(?:्स)?)\s*"
+                                r"(?:folder|directory|ఫోల్డర్|फ़ोल्डर|फोल्डर)|^(?:my |the |all (?:my |the )?)?screen ?shots$",
+                                re.IGNORECASE)
+
+
 def _target(path: str) -> Path:
-    return known_folder(path) or _latest_screenshot(path) or _from_recent(path) or Path(path).expanduser()
+    """What the owner means: a folder's name, a real path (always as it is: 18 Dec, the path of the Screenshots
+    folder opened the newest screenshot), 'the screenshot folder', 'the screenshot', 'the second one'."""
+    said = (path or "").strip()
+    if (named := known_folder(said)) is not None:
+        return named
+    as_path = Path(said).expanduser()
+    if said and (as_path.is_absolute() or os.sep in said or "/" in said) and as_path.exists():
+        return as_path
+    if _SCREENSHOT_FOLDER.search(said):
+        from app.tools.screen import screenshot_folder
+
+        return screenshot_folder()
+    return _latest_screenshot(said) or _from_recent(said) or as_path
 
 
 NO_APP_FOR_FILE = 1155  # WinError: no app is set to open this kind of file

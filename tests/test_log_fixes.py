@@ -502,3 +502,35 @@ def test_jarvis_speaks_with_a_mans_voice_in_every_language(monkeypatch):
     for name in ("Kajal", "Shruti", "Neerja", "Swara", "Zira"):
         assert name not in repr([lang.twilio_voice for lang in languages.LANGUAGES.values()]), name
     assert "Gender -eq 'Male'" in windows_voice.SPEAK.split("$v = $voices | Where-Object { $_.VoiceInfo.Culture")[0]
+
+
+# ---- 18 Dec 13:47: "open the screenshot folder" opened a screenshot, three times ----------------------------------
+
+
+def test_the_screenshot_folder_opens_the_folder_not_a_screenshot(tmp_path, monkeypatch):
+    from app.tools import screen
+
+    files, home = _owner_home(tmp_path, monkeypatch)
+    shots = home / "Pictures" / "Screenshots"
+    shots.mkdir(parents=True)
+    (shots / "Screenshot 1.png").write_bytes(b"png")
+    monkeypatch.setattr(screen, "screenshot_folder", lambda: shots)
+    opened = []
+    monkeypatch.setattr(files, "_open", opened.append)
+    for said in (str(shots), "screenshot folder", "the screenshots folder", "screenshots", "స్క్రీన్‌షాట్ ఫోల్డర్",
+                 "स्क्रीनशॉट फ़ोल्डर"):
+        assert files._target(said) == shots, said
+    assert files._target("the screenshot") == shots / "Screenshot 1.png"  # one screenshot: the newest
+    run(files.open_file(str(shots)))  # the path find_file gave: as it is
+    assert opened == [shots]
+
+
+def test_find_file_puts_folders_first_when_a_folder_is_asked_for(tmp_path, monkeypatch):
+    files, home = _owner_home(tmp_path, monkeypatch)
+    (home / "Desktop" / "Screenshot 2.png").write_bytes(b"png")  # newer than the folder
+    folder = home / "Documents" / "Screenshots"
+    folder.mkdir()
+    import os
+    os.utime(folder, (1, 1))
+    out = run(files.find_file("screenshot folder"))
+    assert out["files"][0]["name"] == "Screenshots" and out["total_found"] == 2
