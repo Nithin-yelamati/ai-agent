@@ -36,7 +36,10 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] "Call me when it's done": a download, a program (render, install) or a command you ask it to run;
       you get a Telugu call + Telegram message with the result
 - [x] Browser tasks: search, open sites, play on YouTube
-- [x] Fill in web forms (in the assistant's own browser window; asks before submitting)
+- [x] Fill in web forms (in the assistant's own browser window; asks before submitting), including custom
+      dropdowns and "Upload resume" buttons
+- [x] Laptop health, disk space, battery (even while locked), "undo that" for file moves, activity log
+- [x] Job applications: remembers each one and warns before applying twice
 
 **Daily assistant** (Tools – Jai Surya)
 - [x] Reminders and alarms by voice (work even when the assistant is off)
@@ -53,6 +56,9 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] "Call X, ask Y, report back to me" in English, Hindi, Telugu
 - [x] Laptop mic + speaker voice loop (follow-ups, interrupting, text mode)
 - [x] Wake word for hands-free use ("hey jarvis", offline)
+- [x] Talk key: Ctrl+Alt+J does what "hey jarvis" does, from any app
+- [x] Hears you offline too (Vosk on the laptop: English, Telugu, Hindi) when the internet is down
+- [x] Pauses the video / lowers the music while it listens, and ignores people talking nearby
 - [x] Answer calls when busy: ring you first, else take a message and SMS it to you
 - [x] Calls are in Telugu by default (`CALL_LANGUAGE`), with a real back-and-forth: answers "who is this?",
       takes messages for you, asks "anything else?" before hanging up, and sends you the result on Telegram
@@ -269,10 +275,15 @@ yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, 
 - **Call delay** of about 3–4 s per reply in simple mode, and Twilio's Telugu recognition sometimes gets
   words wrong. Faster option: Gemini Live API (speech in, speech out).
 - **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
-- **Real mic + speaker** testing of the hands-free loop is still pending.
-- **Telugu voice notes** are sometimes misheard by Deepgram (short clips); Jarvis should ask before acting.
-- **Not possible / not built:** reading personal WhatsApp messages (no API), custom-widget dropdowns and
-  file uploads in web forms, call recording, live call translation, offline speech recognition.
+- **Real mic + speaker** testing of the hands-free loop is still pending. Recent help: the mic opens in
+  Windows' speech mode (WASAPI), a new headset is picked up, people talking nearby are ignored, and
+  Ctrl+Alt+J works like "hey Jarvis".
+- **Telugu voice notes** are sometimes misheard by Deepgram (short clips). When the text comes back in
+  the wrong script, Jarvis now asks you to say it again instead of acting on it.
+- **Not possible / not built:** reading personal WhatsApp messages (no API), call recording, live call
+  translation, booking things by phone, voice recognition of the owner.
+- **Now built** (were limits before): custom dropdowns and "Upload resume" buttons in web forms, and
+  offline listening with Vosk in English, Telugu and Hindi (see docs/TOOLS.md for the models to install).
 
 ## Firebase
 
