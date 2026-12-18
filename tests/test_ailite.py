@@ -65,6 +65,12 @@ async def _collect(gen):
     ({"tool": "get_weather", "args": {}}, "సూర్యుడు ఎంత దూరంలో ఉన్నాడు", False),  # a question
     ({"tool": "get_news", "args": {"topic": "world cup"}}, "who won the last world cup", False),
     ({"tool": "change_volume", "args": {"by": 20}}, "volume up by 10", False),  # not the step that was said
+    ({"tool": "set_volume", "args": {"level": 40}}, "volume నలభైకి పెట్టు", True),  # 40 in Telugu words
+    ({"tool": "set_volume", "args": {"level": 50}}, "set the volume to half", True),
+    ({"tool": "set_volume", "args": {"level": 0}}, "volume zero karo", True),
+    ({"tool": "get_news", "args": {}}, "aaj ki khabar sunao", True),
+    ({"tool": "set_alarm", "args": {"time": "05:00"}}, "repu 5 ki nannu lepu", True),
+    ({"tool": "open_app", "args": {"name": "Discord"}}, "fire up discord", True),
     ({"tool": "send_whatsapp", "args": {}}, "message amma", False),  # never the brain's alone
 ])
 def test_believable(call, said, ok):

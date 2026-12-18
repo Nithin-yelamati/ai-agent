@@ -39,17 +39,19 @@ STRUGGLE_FOR = 120.0
 
 # What must be said for the brain's tool to be believed (lower-case; English, Telugu, Hindi, Hinglish).
 SAID_FOR = {
-    "open_app": r"open|launch|start|ఓపెన్|తెరువు|खोल|ओपन|chalu|kholo",
+    "open_app": r"open|launch|start|fire up|run |ఓపెన్|తెరువు|खोल|ओपन|chalu|kholo|khol",
     "open_website": r"open|go to|ఓపెన్|खोल|ओपन|\.com|\.in|site|website",
     "switch_to_app": r"switch|go to|show|మార్చు|स्विच",
     "close_app": r"close|quit|exit|క్లోజ్|మూసి|बंद",
-    "play_youtube": r"play|youtube|song|video|పెట్టు|ప్లే|పాట|चला|गाना|बजा",
-    "web_search": r"search|google|find|look up|వెతుకు|సెర్చ్|खोज|सर्च",
-    "get_weather": r"weather|rain|temperature|hot|cold|వాతావరణ|వర్షం|ఎండ|మౌసమ|मौसम|बारिश|weather",
-    "get_news": r"news|headlines|వార్త|న్యూస్|खबर|समाचार|न्यूज़",
-    "set_alarm": r"alarm|wake|అలార్మ్|అలారం|లేపు|अलार्म|जगा",
+    "play_youtube": (r"play|youtube|song|video|put on|listen|vinipinchu|bajao|baja|lagao|chalao|watch|pettu|sunao"
+                    r"|పెట్టు|ప్లే|పాట|వినిపించు|चला|गाना|बजा|सुना|लगा"),
+    "web_search": r"search|serch|google|find|look up|dhundo|vethuku|వెతుకు|సెర్చ్|खोज|सर्च",
+    "get_weather": (r"weather|rain|temperature|hot|cold|humid|umbrella|forecast|mausam|baarish|barish|garmi|thand"
+                   r"|వెదర్|వాతావరణ|వర్షం|వాన|ఎండ|చలి|ఉక్క|మౌసమ|मौसम|बारिश|गर्मी|ठंड"),
+    "get_news": r"news|headlines|happening|khabar|khabr|samachar|varthalu|vartalu|వార్త|న్యూస్|खबर|समाचार|न्यूज़",
+    "set_alarm": r"alarm|wake|lepu|utha|jaga|అలార|లేపు|अलार्म|जगा|उठा",
     "set_reminder": r"remind|reminder|గుర్తు|రిమైండ్|याद|रिमाइंड",
-    "list_reminders": r"remind|reminder|alarm|గుర్తు|రిమైండ్|అలార్మ్|याद|रिमाइंड|अलार्म",
+    "list_reminders": r"remind|alarm|గుర్తు|రిమైండ|అలార|याद|रिमाइंड|अलार्म",
     "set_volume": r"volume|sound|వాల్యూమ్|సౌండ్|आवाज|वॉल्यूम|साउंड",
     "change_volume": r"volume|sound|louder|quieter|loud|వాల్యూమ్|సౌండ్|आवाज|वॉल्यूम|साउंड",
     "toggle_mute": r"mute|మ్యూట్|म्यूट",
@@ -66,6 +68,26 @@ SAID_FOR = {
     "recall": r"remember|what did i|నేను చెప్పిన|याद",
 }
 LEVEL_ARGS = {"set_volume": "level", "set_brightness": "level", "change_volume": "by", "change_brightness": "by"}
+# Numbers said as words (kept the same as AI Lite's brain.py): "volume నలభైకి పెట్టు" is 40.
+LEVEL_WORDS = {
+    "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
+    "ninety": 90, "hundred": 100, "half": 50, "zero": 0,
+    "పది": 10, "ఇరవై": 20, "ముప్పై": 30, "ముప్ఫై": 30, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70,
+    "ఎనభై": 80, "తొంభై": 90, "వంద": 100, "నూరు": 100, "సగం": 50, "సున్నా": 0,
+    "दस": 10, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
+    "सौ": 100, "आधा": 50, "das": 10, "bees": 20, "tees": 30, "chalis": 40, "pachas": 50, "pachaas": 50, "sau": 100,
+    "aadha": 50, "sagam": 50,
+}
+FULL = r"\b(?:full|max|maximum|fullu)\b|పూర్తి|ఫుల్|फुल|पूरा"
+
+
+def levels_said(text: str) -> set[int]:
+    said = {int(n) for n in re.findall(r"\d+", text)}
+    for word in re.findall(r"[\w\u0C00-\u0C7F\u0900-\u097F]+", text.lower()):
+        said.update(v for name, v in LEVEL_WORDS.items() if word.startswith(name))
+    if re.search(FULL, text, re.IGNORECASE):
+        said.add(100)
+    return {n for n in said if 0 <= n <= 100}
 
 
 def brain_enabled() -> bool:
@@ -162,7 +184,7 @@ def believable(call: dict, text: str) -> str | None:
         return f"{tool} doesn't fit what was said"
     if tool in LEVEL_ARGS:  # a level must be a number that was said ("నలభై" -> 100 happened)
         value = args.get(LEVEL_ARGS[tool])
-        numbers = {int(n) for n in re.findall(r"\d+", said)}
+        numbers = levels_said(said)
         if tool.startswith("set_") and (not isinstance(value, (int, float)) or int(value) not in numbers):
             return f"the level {value!r} isn't a number that was said"
         stepped = isinstance(value, (int, float)) and abs(int(value)) in numbers
