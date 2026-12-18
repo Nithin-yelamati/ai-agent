@@ -10,7 +10,7 @@ from app.brain import load_brain
 from app.config import Settings, get_settings
 from app.contracts import Brain
 from app.db.call_store import CallRecord, CallStore, FirestoreCallStore, MemoryCallStore
-from app.voice.calls import CallFinalizer, OutboundService, resolve_mode
+from app.voice.calls import CallFinalizer, OutboundRequest, OutboundService, resolve_mode
 from app.voice.languages import get_language
 from app.voice.messages import Availability, MessageTaker, PinGate, RoutingBrain, same_number, valid_pin
 from app.voice.realtime import RealtimeSession, SendJson
@@ -137,12 +137,19 @@ def build_container(
             settings.elevenlabs_api_key, settings.elevenlabs_voice_id, settings.elevenlabs_model,
             models_by_language=tts_models_by_language(settings),
         )
-    finalizer = CallFinalizer(store, brain, telephony)
+    outbound = OutboundService(settings, store, telephony, voice_problem=voice_problem)
+
+    async def retry_call(rec):  # nobody answered: the same call, once more
+        return await outbound.place_call(OutboundRequest(
+            to=rec.to_number, task=rec.task or "", language=rec.language, report_to=rec.report_to,
+            report_via=rec.report_via, attempt=rec.attempt + 1))
+
+    finalizer = CallFinalizer(store, brain, telephony, retry_call=retry_call)
     return VoiceContainer(
         settings=settings, store=store, brain=brain, telephony=telephony, stt=stt, tts=tts,
         tokens=StreamTokens(), finalizer=finalizer,
         simple=SimpleFlow(settings, store, brain),
-        outbound=OutboundService(settings, store, telephony, voice_problem=voice_problem),
+        outbound=outbound,
         availability=Availability(store),
     )
 

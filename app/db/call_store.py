@@ -33,6 +33,7 @@ class CallRecord:
     created_at: float = field(default_factory=time.time)
     result: dict | None = None
     purpose: str = "assistant"  # assistant | message | forwarded
+    attempt: int = 0  # 0 = first try; 1 = the retry after nobody answered
 
     @classmethod
     def from_dict(cls, data: dict) -> CallRecord:

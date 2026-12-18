@@ -186,5 +186,6 @@ They also fall back when ElevenLabs refuses (no credits / 401), so the caller ne
 - [x] Telegram bot inside Jarvis (`app/tools/telegram_voice.py`): text + voice notes, answers by text + voice
 - [x] Call server + free Cloudflare quick tunnel started by the laptop app (`app/desktop/call_server.py`)
 - [x] Reminder calls to the owner (`notify.ps1`) and scheduled calls to others (one-off routines)
+- [x] Busy / no answer: the call is tried once more after `CALL_RETRY_MINUTES` (5), and the owner is told
 - [ ] Deploy (Cloud Run fits with Firebase), move `StreamTokens` to Firestore if >1 instance
       (so Telegram and calls keep working with the laptop off)
