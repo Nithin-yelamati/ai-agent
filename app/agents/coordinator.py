@@ -624,6 +624,8 @@ FAST_TOOLS = frozenset({
     "send_file_to_my_phone", "self_check", "video_control", "browser_control",
     "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
     "quit_jarvis", "what_went_wrong",
+    # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
+    "send_whatsapp_to", "send_whatsapp", "read_whatsapp", "open_whatsapp_chat",
 })
 
 

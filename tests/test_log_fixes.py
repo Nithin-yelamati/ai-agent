@@ -1030,3 +1030,41 @@ def test_the_language_stays_until_the_owner_says_to_switch():
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_whatsapp_already_open_isnt_waited_on_and_the_coordinator_sends_without_the_daily_agent(monkeypatch):
+    """18 Dec: every WhatsApp message waited 4 s after switching to an open WhatsApp, and went coordinator ->
+    daily agent -> tool -> daily agent -> coordinator (two more AI calls)."""
+    from app.agents.coordinator import FAST_TOOLS
+    from app.agents.limits import KINDS
+    from app.agents.outside_text import OUTSIDE_TEXT_TOOLS
+    from app.tools import apps, whatsapp
+
+    waits = []
+    monkeypatch.setattr(whatsapp, "_wait_until_in_front", lambda load=None: _done(waits.append(load) or True))
+
+    async def switched(name):
+        return {"switched_to": "WhatsApp"}
+
+    monkeypatch.setattr(apps, "switch_to_app", switched)
+    assert asyncio.run(whatsapp._open_whatsapp("")) is None and waits == [whatsapp.ALREADY_OPEN_SETTLE]
+
+    async def not_running(name):
+        return {"error": "not open"}
+
+    async def opened(name):
+        return {"opened": "WhatsApp"}
+
+    monkeypatch.setattr(apps, "switch_to_app", not_running)
+    monkeypatch.setattr(apps, "open_app", opened)
+    asyncio.run(whatsapp._open_whatsapp(""))
+    assert waits[-1] is None  # a cold start still gets the full wait
+    assert {"send_whatsapp_to", "send_whatsapp", "read_whatsapp", "open_whatsapp_chat"} <= FAST_TOOLS
+    tools = {t.name: t for t in whatsapp.get_tools()}
+    assert tools["send_whatsapp_to"].confirm and tools["send_whatsapp"].confirm  # still asked before sending
+    assert "read_whatsapp" in tools["open_whatsapp_chat"].description  # a name isn't a number
+    assert "send_whatsapp_to" in KINDS and "read_whatsapp" in OUTSIDE_TEXT_TOOLS  # by tool name, whoever calls it
+
+
+async def _done(value):
+    return value

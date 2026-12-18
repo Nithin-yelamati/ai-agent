@@ -28,6 +28,7 @@ POLL_SECONDS = 0.5
 NUDGE_EVERY = 1.5  # seconds between attempts to bring an open WhatsApp up from behind
 WHATSAPP_CONFIRM = 'Send this WhatsApp to {name}: "{text}"?'
 COLD_START_EXTRA = 2.0  # after a slow start, the chat itself still needs a moment
+ALREADY_OPEN_SETTLE = 0.5  # switched to a running WhatsApp: its chat list is already there (18 Dec: 4 s every time)
 
 
 def full_number(phone: str) -> str | None:
@@ -81,9 +82,10 @@ async def _in_front() -> bool:
     return "whatsapp" in (await asyncio.to_thread(foreground_app)).lower()
 
 
-async def _wait_until_in_front() -> bool:
+async def _wait_until_in_front(load: float | None = None) -> bool:
     """Wait for WhatsApp to come to the front (a cold start can take 10 seconds), then for the chat to
-    load: at least LOAD_SECONDS after opening, or COLD_START_EXTRA more if it came up late."""
+    load: at least `load` seconds after opening, or COLD_START_EXTRA more if it came up late."""
+    load = LOAD_SECONDS if load is None else load
     loop = asyncio.get_running_loop()
     start = loop.time()
     nudged = start
@@ -95,7 +97,7 @@ async def _wait_until_in_front() -> bool:
             await asyncio.to_thread(bring_to_front, "whatsapp")
         await asyncio.sleep(POLL_SECONDS)
     waited = loop.time() - start
-    await asyncio.sleep(LOAD_SECONDS - waited if waited < LOAD_SECONDS else COLD_START_EXTRA)
+    await asyncio.sleep(load - waited if waited < load else COLD_START_EXTRA)
     return True
 
 
@@ -250,12 +252,13 @@ async def _open_whatsapp(browser: str) -> dict | None:
     if browser:
         out = await browsers.open_website("whatsapp web", browser=browser)
         return out if "error" in out else None
-    if "switched_to" not in await apps.switch_to_app("WhatsApp"):
+    running = "switched_to" in await apps.switch_to_app("WhatsApp")
+    if not running:
         out = await apps.open_app("WhatsApp")
         if "error" in out:
             return {"error": "WhatsApp Desktop isn't installed. Say which browser has WhatsApp Web, "
                              "e.g. 'on WhatsApp in Chrome'."}
-    if not await _wait_until_in_front():
+    if not await _wait_until_in_front(ALREADY_OPEN_SETTLE if running else None):
         return {"error": "WhatsApp didn't come to the front. Open it once, then ask again."}
     return None
 
@@ -348,18 +351,22 @@ def get_tools() -> list[Tool]:
     in_browser = {"type": "string", "description": "only if the owner named a browser (chrome, edge, brave, "
                                                    "firefox); leave out for the WhatsApp app"}
     return [
-        Tool("send_whatsapp", "Send a WhatsApp message from the laptop's WhatsApp Desktop app.",
+        Tool("send_whatsapp", "Send a WhatsApp message to a phone NUMBER from the laptop's WhatsApp app. For a "
+             "name use send_whatsapp_to. Never make the words up: if the owner didn't say what to send, ask.",
              params(["phone", "text"], phone=phone, text={"type": "string"}), send_whatsapp,
              confirm='Send this WhatsApp to {phone}: "{text}"?', timeout=30),
-        Tool("open_whatsapp_chat", "Open someone's WhatsApp chat on the laptop (to read or call them).",
+        Tool("open_whatsapp_chat", "Open someone's WhatsApp chat by phone NUMBER. For a name ('open Daddy's chat') "
+             "use read_whatsapp, which finds the chat by name in WhatsApp itself.",
              params(["phone"], phone=phone), open_whatsapp_chat),
         Tool("send_whatsapp_to",
-             "Send a WhatsApp message to a contact by name (no number needed), in the WhatsApp app or in "
-             "WhatsApp Web in the browser the owner names ('on WhatsApp in Chrome').",
+             "Send a WhatsApp message to a contact or group by name, as said (no number needed: WhatsApp's own "
+             "search finds it), in the WhatsApp app or in WhatsApp Web in the browser the owner names ('on "
+             "WhatsApp in Chrome'). Never make the words up: if the owner didn't say what to send, ask.",
              params(["name", "text"], name=chat_name, text={"type": "string"}, browser=in_browser),
              send_whatsapp_to, confirm=WHATSAPP_CONFIRM, timeout=90),
         Tool("read_whatsapp",
-             "Open a contact's or group's WhatsApp chat by name and return the messages on screen, to read "
-             "out or summarise. In the app, or WhatsApp Web in the browser the owner names.",
+             "Open a contact's or group's WhatsApp chat by name ('open Daddy's chat', 'what did Ravi say on "
+             "WhatsApp') and return the messages on screen, to read out or summarise. In the app, or WhatsApp "
+             "Web in the browser the owner names.",
              params(["name"], name=chat_name, browser=in_browser), read_whatsapp, timeout=90),
     ]
