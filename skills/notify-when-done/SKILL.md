@@ -70,4 +70,7 @@ NOTIFY_LANGUAGE=te-IN      # en-IN (default), te-IN or hi-IN
   output redirected to a file and use `send` with a plain summary instead.
 - Only the chat id in `TELEGRAM_CHAT_ID` gets messages, and only `NOTIFY_PHONE` gets calls.
 
-Requirements: Python 3.9+, standard library only (no packages to install).
+If it prints `CERTIFICATE_VERIFY_FAILED` (common on a freshly installed Windows), run
+`python -m pip install certifi` once; the script then uses certifi's certificate list too.
+
+Requirements: Python 3.9+, standard library only (`certifi` optional, see above).
