@@ -281,4 +281,3 @@ def test_gather_waits_longer_when_asked_and_expects_the_owners_name(monkeypatch)
         assert 'speechTimeout="auto"' in await c.simple.turn(rec.call_id, None, silent=1)
 
     asyncio.run(scenario())
-
