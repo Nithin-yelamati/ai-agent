@@ -13,8 +13,9 @@ This is AI Lite's own BrainFirst (brain/jarvis_client.py) with Jarvis-side check
   slow, the brain answers simple commands first for two minutes. Offline (OfflineFallbackBrain): after the basic
   offline commands, the brain is asked before giving up, and the result is said with a fixed sentence.
 
-Setup: AI Lite open (its desktop app or backend), and in Jarvis's .env AILITE_URL and AILITE_KEY (a key from
-AI Lite's API keys page). AILITE_BRAIN=off switches this step off. AI Lite closed or slow: Gemini, at once.
+Setup: in Jarvis's .env AILITE_URL and AILITE_KEY (a key from AI Lite's API keys page), and AI
+Lite's backend folder in AILITE_BACKEND, so Jarvis starts AI Lite's server itself (hidden) when it isn't running.
+AILITE_BRAIN=off switches this step off. AI Lite closed or slow: Gemini, at once.
 """
 
 from __future__ import annotations
@@ -92,6 +93,65 @@ def ask_brain(text: str, timeout: float = TIMEOUT) -> dict | None:
     return {"tool": data["tool"], "args": args if isinstance(args, dict) else {}}
 
 
+def server_up(timeout: float = 2.0) -> bool:
+    url = os.environ.get("AILITE_URL", "http://127.0.0.1:8000").rstrip("/") + "/health"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 (our own setting)
+            return r.status == 200
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def server_env() -> dict[str, str]:
+    """The environment for AI Lite's server: Jarvis's without Jarvis's own .env settings. AI Lite reads its own
+    settings, and names like AILITE_HOME (its data folder) or GEMINI_API_KEY (Jarvis's key and quota) would
+    otherwise override them: started with AILITE_HOME set, it used an empty database and refused Jarvis's key."""
+    try:
+        from dotenv import dotenv_values
+
+        mine = set(dotenv_values(".env"))
+    except Exception:
+        mine = set()
+    return {k: v for k, v in os.environ.items() if k not in mine and not k.startswith("AILITE_")}
+
+
+def ensure_server(wait: float = 30.0) -> bool:
+    """AI Lite's server running? If not and AILITE_BACKEND names its backend folder, start it hidden (no window, its
+    output in <data dir>/ailite-server.log) and wait for it. Returns whether it's up."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    if server_up():
+        return True
+    folder = os.environ.get("AILITE_BACKEND", "").strip()
+    if not folder:
+        return False
+    backend = Path(folder)
+    python = backend / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    if not (backend / "app" / "main.py").exists() or not python.exists():
+        log.warning("AILITE_BACKEND %s isn't AI Lite's backend folder (app/main.py and .venv)", backend)
+        return False
+    from urllib.parse import urlparse
+
+    from app.tools._shell import data_dir
+
+    port = str(urlparse(os.environ.get("AILITE_URL", "http://127.0.0.1:8000")).port or 8000)
+    out = open(data_dir() / "ailite-server.log", "ab")  # noqa: SIM115 (the server keeps it)
+    subprocess.Popen([str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", port],
+                     cwd=backend, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                     env=server_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    log.info("started AI Lite's server from %s", backend)
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if server_up():
+            return True
+        time.sleep(1)
+    log.warning("AI Lite's server didn't answer within %.0f s (see ailite-server.log)", wait)
+    return False
+
+
 def believable(call: dict, text: str) -> str | None:
     """None if the brain's choice fits what was said; else why not (then Gemini decides)."""
     tool, args, said = call["tool"], call.get("args") or {}, text.lower()
@@ -126,10 +186,15 @@ class AILiteFirst:
         return self.clock() < self._struggling_until
 
     def warm_up(self) -> None:
-        """Load the brain model now (in a thread), so the first real command doesn't wait ~6 s for it."""
+        """Start AI Lite if it isn't running (AILITE_HOME), then load the brain model, in a thread, so the first
+        real command doesn't wait for either."""
         import threading
 
-        threading.Thread(target=lambda: self.ask("hello", OFFLINE_TIMEOUT), name="ailite-warm", daemon=True).start()
+        def go() -> None:
+            ensure_server()
+            self.ask("hello", OFFLINE_TIMEOUT)
+
+        threading.Thread(target=go, name="ailite-warm", daemon=True).start()
 
     def __getattr__(self, name: str):  # memory, llm, announce, stop_background, ... stay the real brain's
         return getattr(self.primary, name)

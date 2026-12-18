@@ -168,3 +168,42 @@ def test_offline_allows_a_cold_brain():
     brain = ailite.AILiteFirst(primary(runner), ask=lambda t, timeout: seen.append(timeout) or None)
     asyncio.run(brain.offline_reply(ctx(), "set an alarm for 7 am"))
     assert seen == [ailite.OFFLINE_TIMEOUT]  # 15 s: a cold model load (~6.5 s) still answers
+
+
+def test_ai_lite_server_gets_its_own_settings_not_jarviss(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=jarvis-key\nAILITE_KEY=ailite-x\n", encoding="utf-8")
+    monkeypatch.setenv("GEMINI_API_KEY", "jarvis-key")
+    monkeypatch.setenv("AILITE_HOME", "C:/somewhere")  # AI Lite reads this as ITS data folder
+    monkeypatch.setenv("PATH", "C:/Windows")
+    env = ailite.server_env()
+    assert "GEMINI_API_KEY" not in env and "AILITE_HOME" not in env and "AILITE_KEY" not in env
+    assert env["PATH"] == "C:/Windows"  # the rest of the environment stays
+
+
+def test_ensure_server_starts_ai_lite_hidden_once(monkeypatch, tmp_path):
+    import subprocess
+
+    backend = tmp_path / "backend"
+    (backend / "app").mkdir(parents=True)
+    (backend / "app" / "main.py").write_text("")
+    py = backend / ".venv" / "Scripts" / "python.exe"
+    py.parent.mkdir(parents=True)
+    py.write_text("")
+    monkeypatch.setenv("AILITE_BACKEND", str(backend))
+    monkeypatch.setattr("sys.platform", "win32")
+    started = []
+    up = iter([False, False, True])
+    monkeypatch.setattr(ailite, "server_up", lambda timeout=2.0: next(up))
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert ailite.ensure_server(wait=5)
+    (cmd, kw), = started
+    assert cmd[1:4] == ["-m", "uvicorn", "app.main:app"] and kw["cwd"] == backend
+    assert kw["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0) and "AILITE_KEY" not in kw["env"]
+
+
+def test_ensure_server_does_nothing_without_a_backend_folder(monkeypatch):
+    monkeypatch.delenv("AILITE_BACKEND", raising=False)
+    monkeypatch.setattr(ailite, "server_up", lambda timeout=2.0: False)
+    assert ailite.ensure_server() is False
