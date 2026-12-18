@@ -681,10 +681,12 @@ class CoordinatorBrain:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> CoordinatorBrain:
+        from app.agents.ailite_llm import AILiteLLM, with_ailite_backup
         from app.agents.gemini import GeminiLLM
 
         usage = UsageTracker()
-        specialist = GeminiLLM.from_settings(settings)
+        backup = AILiteLLM()  # one for both: a provider found resting is skipped by every agent
+        specialist = with_ailite_backup(GeminiLLM.from_settings(settings), backup)
 
         def agents() -> list[Agent]:
             # Built on first use: the voice container itself creates this brain, so asking for
@@ -709,7 +711,8 @@ class CoordinatorBrain:
             log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
             store = FileMemoryStore()
             routines = FileRoutineStore()
-        return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
+        return cls(llm=with_ailite_backup(GeminiLLM.from_settings(settings, coordinator=True), backup),
+                   call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),
                    routines=routines)
