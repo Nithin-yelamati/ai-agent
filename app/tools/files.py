@@ -276,9 +276,9 @@ def _listing(paths: list[Path]) -> list[dict]:
 
 async def recent_files(folder: str = "downloads", count: int = 5) -> dict:
     """The newest files in one folder ("my latest download", "what did I save to the desktop today")."""
-    root = known_folder(folder or "downloads") or Path(folder).expanduser()
-    if not root.is_dir():
-        return {"error": f"I couldn't find a folder called {folder!r}."}
+    root = await _folder_or_error(folder, "downloads")  # a drive, 'this folder', a folder's name too
+    if isinstance(root, dict):
+        return root
 
     def newest() -> list[Path]:
         files = [p for p in root.iterdir() if p.is_file() and not p.name.startswith(("~$", "."))
@@ -385,7 +385,9 @@ def _target(path: str) -> Path:
     """What the owner means: a folder's name, a real path (always as it is: 18 Dec, the path of the Screenshots
     folder opened the newest screenshot), 'the screenshot folder', 'the screenshot', 'the second one'."""
     said = (path or "").strip()
-    if (named := known_folder(said)) is not None:
+    bare = FOLDER_WORD.sub("", said).strip()  # 'the downloads folder' -> 'the downloads'
+    bare = re.sub(r"^(?:the|my) ", "", bare, flags=re.IGNORECASE)
+    if (named := known_folder(said) or known_folder(bare) or drive(said) or drive(bare)) is not None:
         return named
     as_path = Path(said).expanduser()
     if said and (as_path.is_absolute() or os.sep in said or "/" in said) and as_path.exists():
