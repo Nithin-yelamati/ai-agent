@@ -102,3 +102,10 @@ def no_search_index(monkeypatch):
     """find_file tests search their own temp folders, not the laptop's Windows Search index (test_files_index
     tests the index part itself)."""
     monkeypatch.setattr("app.tools.files.index_search", lambda words, roots: None)
+
+
+@pytest.fixture(autouse=True)
+def no_call_retries(monkeypatch):
+    """A test that finishes an unanswered call doesn't leave a retry waiting 5 minutes behind it.
+    The retry tests switch it back on themselves."""
+    monkeypatch.setenv("CALL_RETRY_MINUTES", "0")
