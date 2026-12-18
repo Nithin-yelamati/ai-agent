@@ -229,9 +229,19 @@ def is_barge_in(heard: str, recent: set[str], speaking_language: str = "en-IN") 
     return is_command(heard)  # (our own voice is already ruled out above)
 
 
+# Words that only make sense said to Jarvis: with one of them, a long follow-up is still meant for it
+# ("ఇప్పుడు వాల్యూమ్ set టు ... 50%" was dropped as room talk, 18 Dec log).
+ACTION_WORDS = re.compile(
+    r"\b(?:volume|brightness|mute|unmute|youtube|alarm|remind|reminder|screenshot|bluetooth|wifi|wi-fi|pause|"
+    r"rewind|skip|next song|play|open|close|search|google|call|whatsapp|message|email|jarvis)\b"
+    r"|వాల్యూమ్|సౌండ్|బ్రైట్|యూట్యూబ్|అలార్మ్|అలారం|గుర్తు|స్క్రీన్‌?షాట్|ఓపెన్|ప్లే|వెతుకు|కాల్|మెసేజ్"
+    r"|वॉल्यूम|आवाज|ब्राइटनेस|यूट्यूब|अलार्म|याद|स्क्रीनशॉट|खोल|चला|सर्च|कॉल|मैसेज", re.IGNORECASE)
+
+
 def addressed_to_jarvis(text: str) -> bool:
     """Heard without the wake word: for Jarvis (a short reply, "Jarvis ...", a command), or people talking?"""
-    return len(_words(text)) <= FOLLOWUP_MAX_WORDS or mentions_jarvis(text) or is_command(text)
+    return (len(_words(text)) <= FOLLOWUP_MAX_WORDS or mentions_jarvis(text) or is_command(text)
+            or bool(ACTION_WORDS.search(text)))
 
 
 def is_goodbye(text: str) -> bool:
@@ -334,6 +344,7 @@ class LocalAssistant:
         self._timer: asyncio.Task | None = None
         self._hold: asyncio.Task | None = None  # waiting for the rest of a sentence (sounds_unfinished)
         self._woken = True  # False in the follow-up window / after a barge-in: no wake word this turn
+        self._asked = False  # Jarvis's last reply was a question: the next words are its answer, not room talk
         self._responding: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._closed = False
@@ -541,7 +552,7 @@ class LocalAssistant:
             self._woken = True
             self._restart_timer(self.opts.no_speech_seconds)
             return
-        if not self._woken and not addressed_to_jarvis(text):
+        if not self._woken and not self._asked and not addressed_to_jarvis(text):
             log.info("ignored (people talking nearby?): %s", text)
             await self._go_idle(beep=False)
             return
@@ -628,6 +639,7 @@ class LocalAssistant:
             await self._go_idle(beep=False)
 
     async def _say(self, sentence: str) -> None:
+        self._asked = sentence.rstrip().endswith(("?", "？"))  # the last sentence said decides
         self._status("assistant", sentence)
         self._said.append((time.monotonic(), sorted(_spoken_words(sentence))))
         async for pcm in self.tts.stream(sentence, self.lang.code):

@@ -775,3 +775,39 @@ def test_noise_in_another_script_neither_interrupts_nor_becomes_a_command():
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_an_answer_to_jarvis_question_is_never_room_talk():
+    class AskBrain:
+        def __init__(self):
+            self.heard = []
+
+        def opening(self, ctx):
+            return _nothing()
+
+        async def respond(self, ctx, history, text):
+            self.heard.append(text)
+            yield "Which video should I play, sir?" if len(self.heard) == 1 else "Playing it."
+
+        async def summarize(self, ctx, history):
+            return None
+
+    async def scenario():
+        brain = AskBrain()
+        a, stt, tts, out, store, events = make(brain=brain, followup_seconds=1.0, max_turn_seconds=3.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        await say(stt, "play the second video on youtube")
+        await a.wait_idle()
+        await until(lambda: a.state is State.LISTENING)
+        await say(stt, "the second video that's showing on the home page right now")  # 11 words, no "Jarvis"
+        await a.wait_idle()
+        assert brain.heard[-1] == "the second video that's showing on the home page right now"
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+async def _nothing():
+    return
+    yield

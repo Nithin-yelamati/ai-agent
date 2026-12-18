@@ -46,10 +46,16 @@ class FreeVoicePCM:
 
 
 class LaptopVoice:
-    """ElevenLabs first, the free voice when it refuses. Same interface as ElevenLabsTTS."""
+    """A voice and its backup: ElevenLabs then the free voice, or the free voice then Windows' own.
 
-    def __init__(self, primary, backup, clock=time.monotonic) -> None:
+    `name` is what the log calls the first voice. After it fails, the backup speaks for `skip` seconds.
+    `retries`: tries of the first voice before the backup (the free voice now and then sends nothing once;
+    Windows' voice can't speak Telugu, so falling back at once left replies silent, 18 Dec log)."""
+
+    def __init__(self, primary, backup, clock=time.monotonic, *, name: str = "ElevenLabs",
+                 skip: float = SKIP_SECONDS, retries: int = 0) -> None:
         self.primary, self.backup, self.clock = primary, backup, clock
+        self.name, self.skip, self.retries = name, skip, retries
         self._skip_until = 0.0
 
     def __getattr__(self, name):  # anything else the assistant asks the voice (e.g. languages)
@@ -57,22 +63,28 @@ class LaptopVoice:
 
     async def stream(self, text: str, language: str):
         if self.primary is not None and self.clock() >= self._skip_until:
-            spoke = False
-            try:
-                async for chunk in self.primary.stream(text, language):
-                    spoke = True
-                    yield chunk
-                voice_state.update(refused_at=None, reason="")
-                return
-            except Exception as exc:
-                if spoke or self.backup is None:
-                    raise  # half a sentence already out (or no backup): nothing better to do
-                self._skip_until = self.clock() + SKIP_SECONDS
-                import datetime as dt
+            for attempt in range(self.retries + 1):
+                spoke = False
+                try:
+                    async for chunk in self.primary.stream(text, language):
+                        spoke = True
+                        yield chunk
+                    if self.name == "ElevenLabs":
+                        voice_state.update(refused_at=None, reason="")
+                    return
+                except Exception as exc:
+                    if spoke or self.backup is None:
+                        raise  # half a sentence already out (or no backup): nothing better to do
+                    if attempt < self.retries:
+                        log.info("voice: %s sent nothing; trying once more", self.name)
+                        continue
+                    self._skip_until = self.clock() + self.skip
+                    if self.name == "ElevenLabs":
+                        import datetime as dt
 
-                voice_state.update(refused_at=dt.datetime.now(), reason=str(exc))
-                log.warning("voice: ElevenLabs failed (%s); using the free voice for the next %d min",
-                            (str(exc).splitlines() or [type(exc).__name__])[0], SKIP_SECONDS // 60)
+                        voice_state.update(refused_at=dt.datetime.now(), reason=str(exc))
+                    log.warning("voice: %s failed (%s); using the backup voice for %d s", self.name,
+                                (str(exc).splitlines() or [type(exc).__name__])[0], self.skip)
         if self.backup is None:
             raise RuntimeError("no voice available")
         async for chunk in self.backup.stream(text, language):
@@ -99,5 +111,6 @@ def with_free_voice(tts, rate: int):
     except ImportError:
         log.warning("voice: no free online backup voice (pip install edge-tts)")
         return LaptopVoice(tts, offline) if offline else tts
-    free = LaptopVoice(FreeVoicePCM(rate), offline) if offline else FreeVoicePCM(rate)
+    free = (LaptopVoice(FreeVoicePCM(rate), offline, name="the free voice", skip=60.0, retries=1)
+            if offline else FreeVoicePCM(rate))
     return LaptopVoice(tts, free)

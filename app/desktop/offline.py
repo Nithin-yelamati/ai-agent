@@ -118,6 +118,17 @@ async def _replay(m: re.Match) -> str:
     return _done(await browser.video_control("restart"), "From the start.")
 
 
+async def _open_log(m: re.Match) -> str:
+    """'Open the Jarvis log': it lives in %LOCALAPPDATA%/ai-agent, where a file search doesn't look."""
+    from app.desktop.background import _open_file, log_path
+
+    path = log_path()
+    if not path.exists():
+        return "There's no log yet."
+    await asyncio.to_thread(_open_file, path)
+    return "Opening the Jarvis log."
+
+
 async def _shortcut(m: re.Match) -> str:
     from app.tools import keyboard
 
@@ -381,12 +392,17 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"how much (?:battery|charge) (?:do i have|is left)(?: now)?|(?:is it|am i) charging"), _battery),
     (_p(r"(?:check|test|diagnose) yourself|(?:run )?(?:a )?(?:self[- ]?check|self[- ]?test|health check)|"
         r"are you (?:working|ok|okay|alright)(?: properly)?|is everything (?:working|ok|okay)"), _self_check),
+    (_p(r"(?:open|show)(?: me)?(?: the| your| my)? (?:jarvis'?s? )?(?:logs?|log file)(?: file)?"), _open_log),
     (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
         r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
         r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
      _browser_key),
-    (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
+    (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|this file|everything))?"),
      _shortcut),
+    # "save the file that's showing on the screen": Ctrl+S in the window in front, not a file search
+    (_p(r"(?P<key>save) (?:this|the|that) (?:file|document|note)(?: (?:that'?s|that is|which is) )?"
+        r"(?:(?:showing|open|opened|shown) )?(?:on|in) (?:the |my )?(?:screen|front|window)?.*"), _shortcut),
+    (_p(r"(?P<key>save) (?:the |this )?(?:file|document) (?:on|in) (?:the |my )?(?:screen|window).*"), _shortcut),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
      _brightness),
     (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"

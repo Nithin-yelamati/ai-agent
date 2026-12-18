@@ -138,3 +138,29 @@ def test_laptop_voice_remembers_why_elevenlabs_refused_until_it_speaks_again():
     now[0] = free_voice.SKIP_SECONDS + 1
     assert asyncio.run(say()) == [b"eleven"]
     assert free_voice.voice_state == {"refused_at": None, "reason": ""}
+
+
+def test_the_free_voice_gets_a_second_try_before_windows_voice():
+    import asyncio
+
+    from app.voice import free_voice
+
+    class Flaky:
+        calls = 0
+
+        async def stream(self, text, language):
+            Flaky.calls += 1
+            if Flaky.calls == 1:
+                raise RuntimeError("The service finished the request without sending any audio.")
+            yield b"free"
+
+    class Windows:
+        async def stream(self, text, language):
+            yield b"windows"  # (it can't speak Telugu: that's why the free voice gets a second try)
+
+    voice = free_voice.LaptopVoice(Flaky(), Windows(), name="the free voice", skip=60.0, retries=1)
+
+    async def say():
+        return b"".join([c async for c in voice.stream("సరే సర్", "te-IN")])
+
+    assert asyncio.run(say()) == b"free" and Flaky.calls == 2

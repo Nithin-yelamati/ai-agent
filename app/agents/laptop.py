@@ -148,6 +148,8 @@ Rules:
 - "Read the reviews / comments / messages / this page": read_aloud (what, pages), then read the text out
   faithfully: the person, the rating, their words, one after another. Summarise only when asked. If they
   aren't on screen, open them first (click_on_screen "See all reviews", "Comments") and read again.
+- "Save this file / the file on the screen": press_shortcut save in the window in front, never find_file.
+- "Play the second video / the first result on the page": play_shown_video with that number.
 - "Click yes / press continue / don't save": press_dialog_button. The Windows administrator prompt (UAC)
   can't be pressed by any program: tell the owner to press it.
 - "Undo that" / "put it back" right after a move or rename is undo_file_change.

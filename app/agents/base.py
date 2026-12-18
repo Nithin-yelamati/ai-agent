@@ -14,9 +14,11 @@ plugged in through the small `LLM` protocol below.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -300,6 +302,8 @@ class ToolLoopAgent:
         args, problem = _check_args(tool, call.args or {})
         if problem:
             return {"error": problem}
+        if (unasked := said_for(call.name)) is not None:
+            return {"error": unasked}
         from app.agents import limits
 
         if (capped := limits.check(call.name)) is not None:  # too many sends this hour: stop a runaway
@@ -329,6 +333,22 @@ class ToolLoopAgent:
         now = time.monotonic()
         for cid in [k for k, p in self._pending.items() if now - p.created > self.confirm_ttl]:
             del self._pending[cid]
+
+
+# What the owner said for the request being handled (the coordinator sets it). Some tools only make sense when
+# the words ask for them: a mis-heard "Hajar20." was once saved with remember (18 Dec log).
+SAID: contextvars.ContextVar[str] = contextvars.ContextVar("owner_said", default="")
+MUST_SAY = {
+    "remember": r"remember|save|note|keep in mind|don'?t forget|గుర్తు|సేవ్|నోట్|याद|सेव|नोट|yaad|gurthu",
+}
+
+
+def said_for(tool: str) -> str | None:
+    """None if the owner's words fit `tool` (or aren't known); else why it shouldn't run."""
+    need, said = MUST_SAY.get(tool), SAID.get()
+    if need and said and not re.search(need, said, re.IGNORECASE):
+        return f"The owner didn't ask for {tool} (they said {said[:80]!r}): don't do it; answer what they said."
+    return None
 
 
 # Search text in a script the owner doesn't use is a model slip, not a request: asked in Telugu for

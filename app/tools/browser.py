@@ -500,6 +500,57 @@ async def video_control(action: str, seconds: int = 10) -> dict:
     return {"done": action, "seconds": presses * SEEK_STEP}
 
 
+# "Play the second video on the page": the video links the page shows, as screen readers see them. A video
+# link is wide and carries its title; menu links (Home, Shorts, Subscriptions...) are narrow or one word.
+NOT_VIDEOS = {"home", "shorts", "subscriptions", "you", "history", "library", "explore", "trending", "music",
+              "gaming", "news", "sports", "settings", "help", "send feedback", "youtube home", "all"}
+ROW = 80  # px: links whose tops are this close are on the same row
+VIDEO_HINT = re.compile(r"\d+\s*(?:views?|minutes?|seconds?|hours?|mins?)\b|\bago\b", re.IGNORECASE)
+
+
+def shown_videos(elements) -> list:
+    """The page's video links in reading order (row by row, left to right), each title once."""
+    seen, out = set(), []
+    for e in elements:
+        name = " ".join(e.name.split())
+        if e.type != "Hyperlink" or not e.on_screen or e.w < 150:
+            continue
+        if len(name) < 25 and not VIDEO_HINT.search(name):  # a channel name ("Battleworld Central"), not a video
+            continue
+        if name.lower() in NOT_VIDEOS or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        out.append(e)
+    return sorted(out, key=lambda e: (e.y // ROW, e.x))
+
+
+async def play_shown_video(number: int = 1) -> dict:
+    """Click the `number`-th video shown on the page in the browser (YouTube home, results, up next...)."""
+    from app.tools import uia
+    from app.tools._shell import NOT_WINDOWS, is_windows
+
+    if not is_windows():
+        return NOT_WINDOWS
+    if not await asyncio.to_thread(_foreground_browser) and await _bring_browser_to_front(None) is None:
+        return {"error": "No browser is open."}
+    got = await uia.window_elements()
+    if isinstance(got, dict):
+        return got
+    _title, elements = got
+    videos = shown_videos(elements)
+    number = max(int(number or 1), 1)
+    if not videos:
+        return {"error": "I can't see any videos on the page."}
+    if number > len(videos):
+        return {"error": f"I can only see {len(videos)} videos on the screen.",
+                "shown": [v.name[:80] for v in videos]}
+    pick = videos[number - 1]
+    result = await uia.press(pick)
+    if result.did == "gone":
+        return {"error": "The page changed before I could click it."}
+    return {"playing": pick.name[:120], "number": number}
+
+
 async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
     from app.tools._shell import NOT_WINDOWS, is_windows
     from app.tools.keyboard import _send
@@ -593,6 +644,12 @@ def get_tools() -> list[Tool]:
              params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
                     number={"type": "integer", "description": "tab number, only for go_to_tab"}),
              browser_control),
+        Tool("play_shown_video",
+             "Play a video that is shown on the page in the browser, by its place: 'play the second video', "
+             "'open the first result', 'the third one on the home page' (YouTube home, search results, up next). "
+             "number counts row by row, left to right. Not for a named song: that's play_youtube.",
+             params(["number"], number={"type": "integer", "description": "1 = the first video on screen"}),
+             play_shown_video, timeout=40),
         Tool("video_control",
              "The video playing in front (YouTube, any site, VLC, Media Player): rewind or forward some seconds "
              "('go back 10 seconds', 'rewind', 'skip ahead 30 seconds'), restart ('play it again', 'from the "

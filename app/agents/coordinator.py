@@ -91,6 +91,8 @@ How to work:
   account", "which Chrome profiles are there") is open_browser_profile / list_browser_profiles, never
   open_app or open_website. Pass the name or email as said (spoken digits as digits), and the site if
   one was asked for. If several match, read them out and ask which one.
+- "Save this file / the file on the screen" is press_shortcut save (the window in front), never find_file.
+  "Play the second video on the page / the first result" is play_shown_video, never play_youtube.
 - Never say what a page, the screen, comments, reviews or messages say without reading them first
   (read_aloud or read_screen): read them out as they are, and if the text isn't there, say so. Never
   make up a name, a comment or a review.
@@ -361,8 +363,12 @@ _CLAIM = re.compile(
     r"\b(opening|closing|searching|playing|launching|switching to|turning (on|off)|starting|sending|"
     r"calling|setting (the |an? |your )?(volume|alarm|reminder|brightness|timer))\b"
     r"|\bI'?ve (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
+    r"|\bI'?ve (reduced|lowered|increased|raised|muted|paused|stopped|changed|saved|added)\b"
+    r"|\bturned (it |the volume |the brightness )?(up|down)\b"
     r"|చేస్తున్నాను|చేశాను|చేసాను|పెడుతున్నాను|పెట్టాను|తెరుస్తున్నాను|తెరిచాను"
-    r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी",
+    r"|[\u0C00-\u0C7F]+ించాను|[\u0C00-\u0C7F]+ాను(?=[\s.!,]|$)"  # Telugu "I did it": తగ్గించాను, పెంచాను, ఆపాను
+    r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी|घटा दिया|घटा दी|बढ़ा दिया|बढ़ा दी"
+    r"|बंद कर दिया|चला दिया|लगा दिया",
     re.I)
 CLAIM_NUDGE = ("You said {said!r} but called no tool, so nothing happened. If a tool can do it, call it now; "
                "otherwise say plainly that you can't.")
@@ -544,7 +550,7 @@ FAST_TOOLS = frozenset({
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
     "recent_activity", "send_file_to_my_phone", "self_check", "video_control", "browser_control",
-    "press_dialog_button", "read_aloud",
+    "press_dialog_button", "read_aloud", "play_shown_video",
 })
 
 
@@ -873,6 +879,9 @@ class CoordinatorBrain:
                      inbox: Inbox | None = None) -> str:
         if inbox is not None:
             _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
+        from app.agents.base import SAID
+
+        SAID.set(user_text)  # tools that need certain words ("remember") check them (base.said_for)
         context: dict = {
             "language": LANGUAGE_NAMES.get(ctx.language, ctx.language),
             "now": self.clock().strftime("%A %d %B %Y, %I:%M %p"),
