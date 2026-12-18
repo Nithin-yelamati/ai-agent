@@ -92,6 +92,7 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("DUCK", "off")  # and don't lower the laptop's real apps while Jarvis "listens"
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
+    monkeypatch.setenv("WIDGET", "off")  # no real window from tests
     monkeypatch.setenv("AILITE_BRAIN", "off")  # never the real AI Lite server (test_ailite turns it on)
 
     async def no_page_text(limit=60000):

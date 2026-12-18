@@ -301,10 +301,14 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         from app.desktop.widget import tee
 
         on_status = tee(printer, extra_status)
-    if args.widget:
+    from app.desktop.widget import widget_setting
+
+    show_widget = args.widget or (args.background and voice_in and widget_setting() != "off")
+    if show_widget:
         from app.desktop.widget import Widget, tee
 
-        widget = Widget().start()
+        # Jarvis mode: shown only while it listens / answers (the tray icon is often hidden), unless WIDGET=on
+        widget = Widget(auto_hide=args.background and not args.widget and widget_setting() == "auto").start()
         if widget.available:
             on_status = tee(on_status, widget)
         else:

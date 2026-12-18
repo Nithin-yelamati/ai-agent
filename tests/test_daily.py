@@ -1371,3 +1371,37 @@ def test_write_email_says_so_when_no_browser_could_start(monkeypatch):
     out = run(google.write_email("ravi@example.com", "Hi", "Running late"))
     assert "couldn't start a web browser" in out["error"]
     assert google._draft == {}  # nothing was written, so nothing can be sent
+
+
+def test_widget_shows_only_while_jarvis_is_busy(monkeypatch):
+    """A real tkinter window, kept off the screen: hidden while idle, shown on 'listening', hidden after."""
+    import time
+
+    from app.desktop import widget as w
+
+    pytest.importorskip("tkinter")
+    monkeypatch.setattr(w, "POSITION", (-3000, -3000))
+    monkeypatch.setattr(w, "HIDE_AFTER_MS", 200)
+    monkeypatch.setattr(w, "watch_tool_logs", lambda widget: None)
+    win = w.Widget(auto_hide=True).start()
+    if not win.available:
+        pytest.skip("no display")
+
+    def shown() -> str:
+        box = {}
+        win._root.after(0, lambda: box.update(state=win._root.state()))
+        deadline = time.monotonic() + 2
+        while "state" not in box and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return box.get("state", "?")
+
+    time.sleep(0.3)
+    assert shown() == "withdrawn"  # idle: nothing on screen
+    win.status("state", "listening")
+    time.sleep(0.4)
+    assert shown() == "normal"  # "hey Jarvis": it appears
+    win.status("state", "responding")
+    win.status("state", "idle")
+    time.sleep(0.8)
+    assert shown() == "withdrawn"  # gone again a moment after
+    win._root.after(0, win._root.quit)

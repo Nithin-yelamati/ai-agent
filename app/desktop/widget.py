@@ -84,10 +84,56 @@ def watch_tool_logs(widget: Widget) -> None:
     base.addHandler(ToolLogHandler(widget))
 
 
-class Widget:
-    """Runs tkinter in its own thread; status() is safe to call from any thread."""
+HIDE_AFTER_MS = 3000  # auto_hide: gone this long after Jarvis is idle again
+POSITION: tuple[int, int] | None = None  # (x, y) instead of the bottom-right corner (tests: off the screen)
+BUSY = ("listening", "responding")
 
-    def __init__(self) -> None:
+
+def widget_setting() -> str:
+    """WIDGET in .env: auto (default: shown only while listening / answering), on (always), off."""
+    import os
+
+    value = os.environ.get("WIDGET", "auto").strip().lower()
+    return value if value in ("auto", "on", "off") else "auto"
+
+
+def _no_activate(hwnd: int) -> None:
+    """Windows: the widget never takes the focus (typing goes on in the window in front) and has no taskbar button."""
+    import sys
+
+    if sys.platform != "win32" or not hwnd:
+        return
+    import ctypes
+
+    gwl_exstyle, ws_ex_noactivate, ws_ex_toolwindow = -20, 0x08000000, 0x00000080
+    user32 = ctypes.windll.user32
+    user32.SetWindowLongW(hwnd, gwl_exstyle, user32.GetWindowLongW(hwnd, gwl_exstyle) | ws_ex_noactivate
+                          | ws_ex_toolwindow)
+
+
+def _show_quietly(root) -> None:
+    """Show without activating (ShowWindow SW_SHOWNOACTIVATE), so the focus stays where the owner is typing."""
+    import sys
+
+    if sys.platform == "win32":
+        import ctypes
+
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+        ctypes.windll.user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+        root.attributes("-topmost", True)
+        return
+    root.deiconify()
+
+
+class Widget:
+    """Runs tkinter in its own thread; status() is safe to call from any thread.
+
+    auto_hide: hidden while Jarvis is idle; it appears as Jarvis starts listening ("Listening…") and stays while
+    it answers, then hides HIDE_AFTER_MS later. So the owner sees that Jarvis heard the wake word without
+    looking for the tray icon."""
+
+    def __init__(self, auto_hide: bool = False) -> None:
+        self.auto_hide = auto_hide
         self._events: queue.Queue[tuple[str, str]] = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="widget", daemon=True)
         self._ready = threading.Event()
@@ -131,7 +177,20 @@ class Widget:
         width, height = 340, 168
         x = root.winfo_screenwidth() - width - 24
         y = root.winfo_screenheight() - height - 72
+        if POSITION is not None:
+            x, y = POSITION
         root.geometry(f"{width}x{height}+{x}+{y}")
+        root.update_idletasks()
+        self._root = root
+        try:
+            import ctypes
+
+            _no_activate(ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id())
+        except Exception:  # not Windows
+            pass
+        if self.auto_hide:
+            root.withdraw()
+        hide = {"job": None}
 
         top = tk.Frame(root, bg=bg)
         top.pack(fill="x", padx=10, pady=(8, 2))
@@ -184,7 +243,16 @@ class Widget:
                             past.config(text="Earlier: " + " · ".join(history))
                         rows["heard"].config(text="")
                         rows["doing"].config(text="")
-                    root.deiconify()
+                    if self.auto_hide:  # shown only while Jarvis is busy, then gone a moment after
+                        if hide["job"] is not None:
+                            root.after_cancel(hide["job"])
+                            hide["job"] = None
+                        if text in BUSY:
+                            _show_quietly(root)
+                        else:
+                            hide["job"] = root.after(HIDE_AFTER_MS, root.withdraw)
+                    else:
+                        _show_quietly(root)
                 else:
                     if kind == "doing" and rows["doing"].cget("text").startswith("Done: "):
                         history[:] = earlier(history, rows["doing"].cget("text"))
