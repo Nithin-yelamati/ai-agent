@@ -57,11 +57,14 @@ async def _open(m: re.Match) -> str:
     return _done(await apps.open_app(name), f"Opening {name}.")
 
 
-async def _switch(m: re.Match) -> str:
-    out = await apps.switch_to_app(m["name"])
+async def _switch(m: re.Match) -> str | None:
+    name = m["name"] or m["name2"]
+    out = await apps.switch_to_app(name)
     if out == apps.WHICH_APP:  # spoken straight to the owner offline, so ask them
         return "Which app? Say its name."
-    return _done(out, f"Switched to {apps._last_app['name'] or m['name']}.")  # "switch to it": say which
+    if "error" in out and m["soft"]:  # 'show me the reviews', 'go to settings': maybe not an app at all
+        return None
+    return _done(out, f"Switched to {apps._last_app['name'] or name}.")  # "switch to it": say which
 
 
 _NUMBER_WORDS = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
@@ -540,7 +543,7 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"|(?P<action2>subscribe|follow) (?:to )?(?:this|the) (?:channel|page|account)"), _social),
     (_p(r"(?:show|see|open)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
      _comments),  # "read the comments" is read_aloud (through the AI): reading them out, not just opening them
-    (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
+    (_p(r"switch to (?P<name>.+)|(?P<soft>go to|show(?: me)?) (?P<name2>\S+(?: \S+){0,2})"), _switch),
     (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
         r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),
     (_p(r"(?:open|launch|start) (?P<site>.+?) (?:in|on) (?:the )?"

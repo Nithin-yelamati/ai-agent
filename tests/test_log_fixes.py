@@ -830,3 +830,17 @@ def test_undo_a_new_folder_only_while_it_is_empty(tmp_path, monkeypatch):
     (home / "Desktop" / "y" / "note.txt").write_text("keep me")
     assert "isn't empty" in run(files.undo_file_change())["error"]
     assert (home / "Desktop" / "y" / "note.txt").exists()
+
+
+def test_show_me_a_long_request_is_not_an_app_switch(monkeypatch):
+    from app.desktop import offline
+    from app.tools import apps
+
+    async def no_window(name):
+        return {"error": f"There's no open window for {name}."}
+
+    monkeypatch.setattr(apps, "switch_to_app", no_window)
+    assert not any(p.match("show me some lofi videos on youtube to choose from") for p, h in offline.COMMANDS
+                   if h is offline._switch)
+    assert asyncio.run(offline.handle("show me the reviews")) is None  # not an app: the AI's to answer
+    assert "no open window" in asyncio.run(offline.handle("switch to photoshop"))  # asked for: say so
