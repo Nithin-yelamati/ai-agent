@@ -75,6 +75,33 @@ foreach ($e in $all) {
 }
 """
 
+# The text of the web page in the browser (the one in front, else any open one), as screen readers read it:
+# works in every language, unlike OCR. Up to ARG_MAX characters.
+PAGE_TEXT = _HEAD.replace("if ($hwnd -eq [IntPtr]::Zero) { 'NO_WINDOW'; exit }", "") + r"""
+$isBrowser = $false
+try { $cls = $root.Current.ClassName; $isBrowser = $cls -like 'Chrome_WidgetWin*' -or $cls -eq 'MozillaWindowClass' }
+catch { }
+if (-not $isBrowser) {
+  $p = Get-Process brave, chrome, msedge, firefox -ErrorAction SilentlyContinue |
+       Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  if (-not $p) { 'NO_BROWSER'; exit }
+  $root = $A::FromHandle($p.MainWindowHandle)
+}
+$doc = $null
+$cond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty,
+  [System.Windows.Automation.ControlType]::Document)
+for ($try = 0; $try -lt 4 -and -not $doc; $try++) {
+  $doc = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  if (-not $doc) { Start-Sleep -Milliseconds 700 }  # Chromium builds the page's tree after the first ask
+}
+if (-not $doc) { 'NO_PAGE'; exit }
+'TITLE' + "`t" + $root.Current.Name
+$tp = $null
+if ($doc.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$tp)) {
+  $tp.DocumentRange.GetText([int]$env:ARG_MAX)
+} else { 'NO_TEXT' }
+"""
+
 # Act on one control, found again by its runtime id. ARG_DO: press, focus or scroll.
 ACT = _HEAD + r"""
 $ids = [int[]]($env:ARG_ID -split '\.')
@@ -197,6 +224,21 @@ def parse_act(stdout: str) -> Result:
     except ValueError:
         x = y = w = h = 0
     return Result(cols[0], cols[1], _toggle(cols[2]), x, y, w, h, cols[7] == "True")
+
+
+async def page_text(limit: int = 60000) -> dict:
+    """{"title", "text"} of the page in the browser (in front, else any open one), or {"error"}."""
+    if not is_windows():
+        return NOT_WINDOWS
+    out = await powershell(PAGE_TEXT, timeout=40, max=str(limit))
+    lines = out.stdout.splitlines()
+    first = lines[0].strip() if lines else ""
+    if first in ("NO_BROWSER", "NO_PAGE", "NO_TEXT", "") or out.returncode != 0:
+        why = {"NO_BROWSER": "No browser is open.", "NO_PAGE": "I can't find a web page in the browser.",
+               "NO_TEXT": "The browser didn't share the page's text."}
+        return {"error": why.get(first, "I couldn't read the page.")}
+    title = first.split("\t", 1)[1] if first.startswith("TITLE\t") else ""
+    return {"title": title, "text": "\n".join(line for line in lines[1:] if line.strip())}
 
 
 async def act(element: Element, do: str = "press", hwnd: int | None = None, unless: str = "") -> Result:

@@ -93,6 +93,11 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
     monkeypatch.setenv("AILITE_BRAIN", "off")  # never the real AI Lite server (test_ailite turns it on)
+
+    async def no_page_text(limit=60000):
+        return {"error": "No browser is open."}
+
+    monkeypatch.setattr("app.tools.uia.page_text", no_page_text)  # never the real browser's page
     monkeypatch.setattr("app.desktop.app_volume.other_sessions", lambda only_playing=True: [])
     monkeypatch.setattr("app.desktop.app_volume.current_ducker", None)
     monkeypatch.setattr("app.desktop.media_pause.current", None)

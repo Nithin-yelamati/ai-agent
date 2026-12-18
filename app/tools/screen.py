@@ -185,7 +185,7 @@ async def read_screen() -> dict:
 
 # "Read the reviews / comments / messages": where that part starts in the text on screen.
 SECTIONS = {
-    "reviews": r"review|ratings|రివ్యూ|సమీక్ష|समीक्षा|रिव्यू",
+    "reviews": r"review|ratings|రివ్యూ|సమీక్ష|समीक्षा|रिव्यू|விமர்சன|ವಿಮರ್ಶೆ",
     "comments": r"comment|కామెంట్|టిప్పణి|टिप्पणी|कमेंट",
     "messages": r"message|chat|మెసేజ్|संदेश|मैसेज",
 }
@@ -199,9 +199,21 @@ async def _screen_lines() -> list[str] | dict:
     return [line for line in got.get("text", "").splitlines() if line.strip()]
 
 
+async def _browser_page_text() -> str | None:
+    """The page's text when a browser is in front (UI Automation: every language, the whole page); else None."""
+    from app.tools import uia
+    from app.tools._shell import foreground_exe
+
+    if foreground_exe().lower().removesuffix(".exe") not in ("chrome", "brave", "msedge", "firefox"):
+        return None
+    got = await uia.page_text()
+    return got.get("text") or None if "error" not in got else None
+
+
 async def read_aloud(what: str = "", pages: int = 1) -> dict:
-    """The text on screen to read out as it is: from the reviews / comments / messages if asked, over `pages`
-    screens (scrolling down with Page Down, without repeating lines already read)."""
+    """The text to read out as it is, from the reviews / comments / messages if asked: a web page's own text when
+    a browser is in front (any language, the whole page), else the screen's (OCR, English) over `pages` screens
+    (scrolling down with Page Down, without repeating lines already read)."""
     if not is_windows():
         return NOT_WINDOWS
     import re
@@ -211,6 +223,10 @@ async def read_aloud(what: str = "", pages: int = 1) -> dict:
     pages = min(max(int(pages or 1), 1), READ_PAGES_MAX)
     seen: set[str] = set()
     lines: list[str] = []
+    page_text = await _browser_page_text()
+    if page_text is not None:  # a web page: its real text, in any language, the whole page (no scrolling)
+        lines = [line.strip() for line in page_text.splitlines() if line.strip()]
+        pages = 0
     for page in range(pages):
         got = await _screen_lines()
         if isinstance(got, dict):
@@ -230,7 +246,7 @@ async def read_aloud(what: str = "", pages: int = 1) -> dict:
                     "note": f"I couldn't see {what} on the screen: open or scroll to them, then ask again."}
         lines = lines[start:]
     text = "\n".join(lines)
-    return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT, "pages_read": pages,
+    return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT, "pages_read": pages or "the whole page",
             "say": "Read it out as written: who, the rating, their words, one by one. Don't summarise or add "
                    "anything unless the owner asked for a summary."}
 

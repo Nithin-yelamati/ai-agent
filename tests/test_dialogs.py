@@ -94,6 +94,11 @@ def screens(monkeypatch):
 
     monkeypatch.setattr("app.tools.screen._screen_lines", lines)
     monkeypatch.setattr("app.tools.keyboard._send", lambda events: keys.append(events))
+
+    async def no_browser():
+        return None
+
+    monkeypatch.setattr("app.tools.screen._browser_page_text", no_browser)  # an app, not a web page: OCR
     return keys
 
 
@@ -107,10 +112,33 @@ def test_reads_the_reviews_from_where_they_start_over_two_screens(screens):
     assert len(screens) == 1 and "Don't summarise" in out["say"]  # one Page Down between the two screens
 
 
+def test_a_web_page_is_read_from_its_own_text_in_any_language(monkeypatch):
+    from app.tools import screen
+
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+
+    async def page():
+        return "Samsung Galaxy M35\nRs 14,999\nకస్టమర్ రివ్యూలు\nరవి: బ్యాటరీ చాలా బాగుంది.\nసీత: కెమెరా పర్వాలేదు."
+
+    async def no_ocr():
+        raise AssertionError("OCR not needed for a web page")
+
+    monkeypatch.setattr(screen, "_browser_page_text", page)
+    monkeypatch.setattr(screen, "_screen_lines", no_ocr)
+    out = asyncio.run(screen.read_aloud("reviews"))
+    assert out["text"].splitlines() == ["కస్టమర్ రివ్యూలు", "రవి: బ్యాటరీ చాలా బాగుంది.", "సీత: కెమెరా పర్వాలేదు."]
+    assert out["pages_read"] == "the whole page"
+
+
 def test_says_so_when_the_section_isnt_on_screen(monkeypatch):
     from app.tools import screen
 
     monkeypatch.setattr(screen, "is_windows", lambda: True)
+
+    async def no_browser():
+        return None
+
+    monkeypatch.setattr(screen, "_browser_page_text", no_browser)
 
     async def lines():
         return ["Inbox", "Compose"]
