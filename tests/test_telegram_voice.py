@@ -285,3 +285,33 @@ def test_updates_are_routed_by_kind(monkeypatch):
                    {"message": {"chat": {"id": 111}, "sticker": {}}}):
         asyncio.run(tv.handle_update(update, replies([]), settings=SETTINGS))
     assert seen == ["voice", "text"]
+
+
+def test_a_misheard_voice_note_is_not_acted_on():
+    asked = []
+
+    async def brain(text, language):
+        asked.append(text)
+        return "Timer set."
+
+    async def hear_arabic(audio):  # a short Telugu clip Deepgram returned in Arabic letters
+        return "تايمر"
+
+    out = asyncio.run(tv.handle_voice(b"x", brain, transcribe_fn=hear_arabic))
+    assert asked == []  # nothing was done
+    assert "didn't do anything" in out.text and "تايمر" in out.text
+    assert "మళ్ళీ చెప్పండి" in out.text
+
+
+def test_mixed_telugu_and_english_is_still_acted_on():
+    asked = []
+
+    async def brain(text, language):
+        asked.append((text, language))
+        return "Opening YouTube."
+
+    async def hear(audio):
+        return "YouTube ఓపెన్ చెయ్యి"
+
+    asyncio.run(tv.handle_voice(b"x", brain, transcribe_fn=hear))
+    assert asked == [("YouTube ఓపెన్ చెయ్యి", "te-IN")]
