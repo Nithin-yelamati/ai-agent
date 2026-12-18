@@ -104,7 +104,11 @@ def test_windows_voice_is_in_the_chain_on_windows(monkeypatch):
     while isinstance(last, fv.LaptopVoice):
         last = last.backup
         chain.append(last)
-    assert isinstance(chain[-1], WindowsVoice)
+    from app.voice.piper_voice import OfflineVoice, available
+
+    last = chain[-1]  # Piper for Telugu and Hindi, around Windows' voice (when piper-tts is installed)
+    assert isinstance(last.windows if available() else last, WindowsVoice)
+    assert isinstance(last, OfflineVoice) == available()
 
 
 def test_laptop_voice_remembers_why_elevenlabs_refused_until_it_speaks_again():

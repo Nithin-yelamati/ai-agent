@@ -98,6 +98,7 @@ def no_watchers(monkeypatch):
     for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front
         monkeypatch.setattr(f"{where}.bring_to_front", lambda process="", title="": "")
     monkeypatch.setenv("AILITE_BRAIN", "off")  # never the real AI Lite server (test_ailite turns it on)
+    monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test
     monkeypatch.setenv("AILITE_BACKUP", "off")  # nor its online providers (test_ailite_llm uses a fake gateway)
 
     async def no_page_text(limit=60000):

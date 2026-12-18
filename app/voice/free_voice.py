@@ -93,7 +93,8 @@ class LaptopVoice:
 
 def with_free_voice(tts, rate: int):
     """Wrap the laptop's ElevenLabs voice with the free one, if edge-tts and miniaudio are installed, and
-    both with Windows' own voice (app/voice/windows_voice.py), which still talks with no internet."""
+    both with the offline voice: Windows' own (app/voice/windows_voice.py) for English, Piper's for Telugu and
+    Hindi (app/voice/piper_voice.py), which still talk with no internet."""
     import sys
 
     try:
@@ -103,9 +104,13 @@ def with_free_voice(tts, rate: int):
         return tts
     offline = None
     if sys.platform == "win32":
+        from app.voice import piper_voice
         from app.voice.windows_voice import WindowsVoice
 
         offline = WindowsVoice(rate)
+        if piper_voice.available():  # Telugu and Hindi offline too (Windows has only English here)
+            offline = piper_voice.OfflineVoice(rate, offline)
+            piper_voice.download_in_background()
     try:
         import edge_tts  # noqa: F401
     except ImportError:
