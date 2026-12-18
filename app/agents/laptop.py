@@ -14,6 +14,7 @@ from app.tools import (
     ai_sites,
     apps,
     browser,
+    dialogs,
     documents,
     downloads,
     files,
@@ -159,7 +160,8 @@ def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
-            + when_done.get_tools() + activity.get_tools() + health.get_tools())
+            + when_done.get_tools() + activity.get_tools() + health.get_tools()
+            + dialogs.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

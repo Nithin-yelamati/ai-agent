@@ -54,6 +54,7 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "self_check": lambda a, r: r.get("summary"),
+    "press_dialog_button": lambda a, r: f"Pressed {r['pressed']}." if r.get("pressed") else None,
     "video_control": lambda a, r: {"rewind": f"Back {r.get('seconds', 10)} seconds.",
                                    "forward": f"Forward {r.get('seconds', 10)} seconds.",
                                    "restart": "From the start.", "previous_video": "Previous one.",

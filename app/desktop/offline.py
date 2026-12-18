@@ -489,13 +489,25 @@ def clean(text: str) -> str:
 
 def understands(text: str) -> bool:
     """Is this one of the basic commands? (Only checks; runs nothing.)"""
+    from app.tools import dialogs
+
     t = clean(text)
-    return any(pattern.match(t) for pattern, _ in COMMANDS)
+    return bool(dialogs.button_said(t)) or any(pattern.match(t) for pattern, _ in COMMANDS)
 
 
 async def handle(text: str, fast_only: bool = False) -> str | None:
     """Run a basic command; None if it isn't one (with fast_only: if it isn't one of FAST)."""
     t = clean(text)
+    from app.tools import dialogs
+
+    button = dialogs.button_said(t) or dialogs.button_said(text.strip())
+    if button:  # "click yes", "అవును నొక్కు", "कैंसल दबाओ": a dialog button, at once
+        try:
+            r = await dialogs.press_dialog_button(button)
+        except Exception as exc:
+            log.exception("dialog button failed: %s", t)
+            return f"That didn't work: {exc}"
+        return r.get("error") or f"Pressed {r.get('pressed', button)}."
     for pattern, handler in COMMANDS:
         m = pattern.match(t)
         if m:
