@@ -18,6 +18,7 @@ yet, so with no internet at all this works in text mode (python -m app.desktop -
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re
 import socket
@@ -217,22 +218,40 @@ async def _site_in_browser(m: re.Match) -> str:
     return _done(r, f"Opening {m['site']} in {m['browser'].title()}.")
 
 
+# "The video volume up" (వీడియో వాల్యూమ్ పెంచండి, वीडियो की आवाज़ कम करो): only the video / music app, never the
+# laptop. The words are taken out so the usual volume commands match, and the target rides along.
+_MEDIA_WORDS = re.compile(r"\b(?:the |this |my )?(?:youtube |video |song |music |movie |player )+(?:'s )?"
+                          r"|(?:వీడియో|యూట్యూబ్|పాట|సినిమా)(?:ని|లో| )?\s*|(?:वीडियो|यूट्यूब|गाने|गाना|फिल्म)(?: की| का| के)?\s*",
+                          re.IGNORECASE)
+_VOLUME_WORDS = re.compile(r"volume|sound|వాల్యూమ్|సౌండ్|वॉल्यूम|आवाज|साउंड", re.IGNORECASE)
+VOLUME_TARGET: contextvars.ContextVar[str] = contextvars.ContextVar("volume_target", default="")
+
+
+def media_volume(text: str) -> tuple[str, str]:
+    """('video', the text without the video words) for a video / music volume command; else ('', text)."""
+    if not (_VOLUME_WORDS.search(text) and _MEDIA_WORDS.search(text)):
+        return "", text
+    said = _MEDIA_WORDS.sub(" ", text)
+    said = re.sub(r"(వాల్యూమ్|సౌండ్)(?:ని|ను)", r"\1", said)  # "వాల్యూమ్ని" -> "వాల్యూమ్"
+    return "video", " ".join(said.split())
+
+
 async def _volume(m: re.Match) -> str:
-    r = await system.set_volume(_level(m))
+    r = await system.set_volume(_level(m), target=VOLUME_TARGET.get())
     return _done(r, f"Volume set to {r.get('volume')}.")
 
 
 async def _volume_full(m: re.Match) -> str:
-    r = await system.set_volume(100)
+    r = await system.set_volume(100, target=VOLUME_TARGET.get())
     return _done(r, f"Volume set to {r.get('volume')}.")
 
 
 async def _louder(m: re.Match) -> str:
-    return _done(await system.change_volume(20), "Turned it up.")
+    return _done(await system.change_volume(20, target=VOLUME_TARGET.get()), "Turned it up.")
 
 
 async def _quieter(m: re.Match) -> str:
-    return _done(await system.change_volume(-20), "Turned it down.")
+    return _done(await system.change_volume(-20, target=VOLUME_TARGET.get()), "Turned it down.")
 
 
 async def _mute(m: re.Match) -> str:
@@ -490,16 +509,23 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
     (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),
 ]]
-_SPOKEN_FILLER = re.compile(r"^(?:జార్విస్|जार्विस|jarvis)[,.!? ]*|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
+_SPOKEN_FILLER = re.compile(r"^(?:(?:జార్విస్|जार्विस|jarvis)[,.!? ]*)?(?:ఇప్పుడు|अब|now)?\s*"
+                            r"|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
                             re.I)
 DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
 PAUSED_IN = {"te-IN": "సరే, {n} నిమిషాలు వినను.", "hi-IN": "ठीक है, {n} मिनट तक नहीं सुनूँगा।"}
 
 
 def spoken_fast(text: str) -> str | None:
-    """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands)."""
+    """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands). 'వీడియో వాల్యూమ్ పెంచు' ->
+    'video volume up', so the volume stays on the video."""
+    target, text = media_volume(text)
     said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
-    return next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
+    english = next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
+    if english and target and english in ("volume up", "volume down"):
+        return f"video {english}"
+    return english
+
 
 
 def clean(text: str) -> str:
@@ -522,6 +548,15 @@ def understands(text: str) -> bool:
 
 async def handle(text: str, fast_only: bool = False) -> str | None:
     """Run a basic command; None if it isn't one (with fast_only: if it isn't one of FAST)."""
+    target, text = media_volume(text)
+    token = VOLUME_TARGET.set(target or VOLUME_TARGET.get())
+    try:
+        return await _handle(text, fast_only)
+    finally:
+        VOLUME_TARGET.reset(token)
+
+
+async def _handle(text: str, fast_only: bool = False) -> str | None:
     t = clean(text)
     from app.tools import dialogs
 

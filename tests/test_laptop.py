@@ -737,7 +737,7 @@ def test_laptop_tools_follow_the_contract():
     tools = laptop_tools()
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
-    assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
+    assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file", "quit_jarvis",
                      "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
                      "press_on_page", "run_and_call_me",  # running a command asks first
                      "empty_recycle_bin"}  # files gone for good: asks first

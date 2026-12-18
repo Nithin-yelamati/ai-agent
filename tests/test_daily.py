@@ -1144,7 +1144,7 @@ def test_offline_louder_and_quieter_phrases(offline_tools):
     for said, step in (("raise the sound", 20), ("turn my volume up", 20), ("reduce my volume", -20),
                        ("turn the sound down", -20), ("lower the volume", -20)):
         run(offline.handle(said))
-        assert offline_tools[-1] == ("change_volume", (step,), {}), said
+        assert offline_tools[-1] == ("change_volume", (step,), {"target": ""}), said  # not "the video's"
 
 
 def test_offline_clean_strips_polite_starts():

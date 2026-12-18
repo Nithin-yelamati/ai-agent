@@ -141,3 +141,148 @@ def test_save_a_note_is_not_ctrl_s():
     from app.desktop import offline
 
     assert not offline.understands("save my notes about the trip")
+
+
+# ---- 12:45-12:52: "video volume" changed the laptop; "mute yourself", "quit Jarvis", "open your log" ----------
+
+
+def test_video_volume_changes_only_the_media_app(monkeypatch):
+    from app.desktop import app_volume
+    from app.tools import system
+
+    monkeypatch.setattr(system, "is_windows", lambda: True)
+    pressed = []
+    monkeypatch.setattr(system, "_press", lambda key, n: pressed.append((key, n)))
+    monkeypatch.setattr(app_volume, "change_media", lambda by: {"apps": ["brave"], "volume": 60, "at_max": False})
+    assert asyncio.run(system.change_volume(20, target="video")) == {"changed_by": 20, "volume": 60, "app": "brave"}
+    monkeypatch.setattr(app_volume, "change_media", lambda by: None)
+    out = asyncio.run(system.change_volume(20, target="video"))
+    assert "No video or music app is open" in out["error"] and pressed == []  # never the laptop's volume
+    monkeypatch.setattr(app_volume, "change_playing", lambda by: {"apps": ["brave"], "volume": 50, "at_max": False})
+    asyncio.run(system.change_volume(20, target="laptop"))
+    assert pressed  # "laptop volume": the laptop, even with a video playing
+
+
+def test_media_apps_are_found_playing_or_not(monkeypatch):
+    import types
+
+    from app.desktop import app_volume
+
+    class Vol:
+        level = 0.5
+
+        def GetMasterVolume(self):
+            return self.level
+
+        def SetMasterVolume(self, v, ctx):
+            self.level = v
+
+    brave = types.SimpleNamespace(Process=types.SimpleNamespace(name=lambda: "brave.exe"), ProcessId=5, State=0,
+                                  SimpleAudioVolume=Vol())  # State 0: Windows says "not playing"
+    discord = types.SimpleNamespace(Process=types.SimpleNamespace(name=lambda: "Discord.exe"), ProcessId=6, State=1,
+                                    SimpleAudioVolume=Vol())
+    monkeypatch.setattr(app_volume, "other_sessions", lambda only_playing=True: [brave, discord])
+    assert app_volume.set_media(80) == {"apps": ["brave"], "volume": 80, "at_max": False}
+    assert discord.SimpleAudioVolume.level == 0.5  # not a video / music app
+
+
+@pytest.mark.parametrize("said, call", [
+    ("Turn up the video volume to 10%.", ("set", 10, "video")),
+    ("increase the youtube volume", ("change", 20, "video")),
+    ("వీడియో వాల్యూమ్ని పెంచండి", ("change", 20, "video")),
+    ("ఇప్పుడు వీడియో వాల్యూమ్ని పెంచండి", ("change", 20, "video")),
+    ("वीडियो की आवाज़ कम करो", ("change", -20, "video")),
+    ("set volume to 40", ("set", 40, "")),
+])
+def test_video_volume_said_in_three_languages(monkeypatch, said, call):
+    from app.desktop import offline
+    from app.tools import system
+
+    calls = []
+
+    async def set_volume(level, target=""):
+        calls.append(("set", level, target))
+        return {"volume": level}
+
+    async def change_volume(by, target=""):
+        calls.append(("change", by, target))
+        return {"changed_by": by}
+
+    monkeypatch.setattr(system, "set_volume", set_volume)
+    monkeypatch.setattr(system, "change_volume", change_volume)
+    english = offline.spoken_fast(said)
+    asyncio.run(offline.handle(english or said, fast_only=True))
+    assert calls == [call]
+
+
+def test_stop_listening_and_quit_by_voice(monkeypatch):
+    from app.desktop import offline
+    from app.tools import jarvis_self
+
+    asyncio.run(jarvis_self.stop_listening(20))
+    assert offline.take_pause_request() == 20
+    quits = []
+
+    async def go():
+        jarvis_self.QUIT_HOOK["quit"] = lambda: quits.append(1)
+        out = await jarvis_self.quit_jarvis()
+        await asyncio.sleep(3.2)
+        return out
+
+    try:
+        assert asyncio.run(go()) == {"quitting": True} and quits == [1]
+    finally:
+        jarvis_self.QUIT_HOOK["quit"] = None
+    tool = next(t for t in jarvis_self.get_tools() if t.name == "quit_jarvis")
+    assert tool.confirm  # asked first: it can't be started again by voice
+
+
+def test_open_your_log_tool(monkeypatch, tmp_path):
+    from app.desktop import background
+    from app.tools import jarvis_self
+
+    log = tmp_path / "jarvis.log"
+    log.write_text("x")
+    opened = []
+    monkeypatch.setattr(background, "log_path", lambda: log)
+    monkeypatch.setattr(background, "_open_file", lambda p: opened.append(p))
+    assert asyncio.run(jarvis_self.open_jarvis_log()) == {"opened": str(log)} and opened == [log]
+
+
+# ---- 12:57-13:00: screenshots went to C:\Users\<me>\Screenshots (Pictures is on D:), "open the screenshot" ----
+
+
+def test_known_folders_come_from_windows(monkeypatch, tmp_path):
+    from app.tools import _shell
+
+    moved = tmp_path / "D" / "Pictures"
+    moved.mkdir(parents=True)
+    monkeypatch.setattr(_shell, "_windows_folder", lambda key: moved if key == "pictures" else None)
+    assert _shell.known_folder("pictures") == moved  # moved to another drive: still found
+    assert _shell.known_folder("my pictures") == moved
+
+
+def test_open_the_screenshot_opens_the_newest(monkeypatch, tmp_path):
+    import os
+    import time
+
+    from app.tools import files, screen
+
+    shots = tmp_path / "Screenshots"
+    shots.mkdir()
+    old, new = shots / "assistant-1.png", shots / "assistant-2.png"
+    old.write_bytes(b"x")
+    new.write_bytes(b"x")
+    os.utime(old, (time.time() - 60, time.time() - 60))
+    monkeypatch.setattr(screen, "screenshot_folder", lambda: shots)
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    for said in ("the screenshot", "my last screenshot", "స్క్రీన్‌షాట్", "स्क्रीनशॉट"):
+        assert files._target(said) == new, said
+
+
+def test_screenshot_reply_says_where():
+    from app.agents.base import ToolCall
+    from app.agents.instant import instant_reply
+
+    r = {"saved": "assistant-1.png", "folder": "D:\\\\Pictures\\\\Screenshots", "path": "x", "of": "screen"}
+    assert instant_reply([(ToolCall("1", "take_screenshot", {}), r)]) == "Screenshot saved in Pictures, Screenshots."

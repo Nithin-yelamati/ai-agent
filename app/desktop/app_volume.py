@@ -87,6 +87,40 @@ def _ducked_change(level_of) -> dict | None:
     return {"apps": sorted(names - {""}), "volume": max(levels), "at_max": False}
 
 
+# "The video's volume": these apps' own volume, playing or not (Windows doesn't always call a YouTube tab
+# "playing", and then "video volume up" turned the laptop up instead, 18 Dec log).
+MEDIA_APPS = {"brave", "chrome", "msedge", "firefox", "opera", "vlc", "video.ui", "microsoft.media.player",
+              "wmplayer", "spotify", "mpc-hc64", "mpc-hc", "potplayermini64", "mpv"}
+
+
+def media_sessions() -> list:
+    return [s for s in other_sessions(only_playing=False) if _name(s).lower() in MEDIA_APPS]
+
+
+def _media(level_of) -> dict | None:
+    ducked = _ducked_change(level_of)  # paused / ducked for listening: the level it goes back to
+    if ducked is not None:
+        return ducked
+    sessions = media_sessions()
+    if not sessions:
+        return None
+    levels = []
+    for s in sessions:
+        vol = s.SimpleAudioVolume
+        new = min(max(level_of(vol.GetMasterVolume()), 0.0), 1.0)
+        vol.SetMasterVolume(new, None)
+        levels.append(round(new * 100))
+    return {"apps": sorted({_name(s) for s in sessions} - {""}), "volume": max(levels), "at_max": False}
+
+
+def change_media(by: int) -> dict | None:
+    return _media(lambda now: now + by / 100)
+
+
+def set_media(level: int) -> dict | None:
+    return _media(lambda now: min(max(level, 0), 100) / 100)
+
+
 def change_playing(by: int) -> dict | None:
     """Turn the apps that are playing up or down by `by` percent of their own volume; None if none is playing.
     {"apps": [...], "volume": new percent (the loudest), "at_max": True when they were all at 100 already}."""

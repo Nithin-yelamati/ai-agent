@@ -93,6 +93,7 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
     monkeypatch.setenv("WIDGET", "off")  # no real window from tests
+    monkeypatch.setattr("app.tools._shell._windows_folder", lambda key: None)  # never the laptop's real folders
     monkeypatch.setenv("AILITE_BRAIN", "off")  # never the real AI Lite server (test_ailite turns it on)
 
     async def no_page_text(limit=60000):

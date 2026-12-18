@@ -556,6 +556,9 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
         loop.call_soon_threadsafe(cancel)
 
     controls.on_quit = request_quit
+    from app.tools import jarvis_self
+
+    jarvis_self.QUIT_HOOK["quit"] = controls.quit  # "quit Jarvis" by voice (asked first)
     greeted = False
 
     def status(kind: str, text: str) -> None:

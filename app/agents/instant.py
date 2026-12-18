@@ -20,6 +20,14 @@ def _clean(result: dict) -> bool:
     return isinstance(result, dict) and not result.get("error") and not result.get("note")
 
 
+def _where(folder: str) -> str:
+    """'D:\\Pictures\\Screenshots' -> 'Pictures, Screenshots' (said, not spelled out)."""
+    from pathlib import Path
+
+    parts = Path(folder).parts[-2:] if folder else ()
+    return ", ".join(p for p in parts if not p.endswith(("\\", ":"))) or "your Screenshots folder"
+
+
 def _browser(result: dict) -> str:
     b = result.get("browser")
     return f" in {b.title()}" if isinstance(b, str) and b and b != "default" else ""
@@ -46,7 +54,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
     if r.get("opened") and r.get("profile") else None,
     "open_file": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
     "lock_screen": lambda a, r: "Locked." if r.get("locked") else None,
-    "take_screenshot": lambda a, r: "Screenshot saved" + (" and copied." if r.get("copied") else ".")
+    "take_screenshot": lambda a, r: f"Screenshot saved in {_where(r.get('folder', ''))}"
+    + (" and copied." if r.get("copied") else ".")
     if r.get("saved") else None,
     "battery_status": lambda a, r: (f"Battery is at {r['percent']}%" + (", charging." if r.get("charging") else
                                     f", about {r['time_left']} left." if r.get("time_left") else "."))
@@ -54,6 +63,11 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "self_check": lambda a, r: r.get("summary"),
+    "open_jarvis_log": lambda a, r: "Opening my log." if r.get("opened") else None,
+    "stop_listening": lambda a, r: (f"Okay, I won't listen for {r['not_listening_for_minutes']} minutes. "
+                                    "Unmute me from the tray icon to start sooner.")
+    if r.get("not_listening_for_minutes") else None,
+    "quit_jarvis": lambda a, r: "Goodbye, sir." if r.get("quitting") else None,
     "play_shown_video": lambda a, r: f"Playing {r['playing']}." if r.get("playing") else None,
     "press_dialog_button": lambda a, r: f"Pressed {r['pressed']}." if r.get("pressed") else None,
     "video_control": lambda a, r: {"rewind": f"Back {r.get('seconds', 10)} seconds.",

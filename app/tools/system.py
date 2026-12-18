@@ -47,11 +47,18 @@ async def _playing_app(change, *args) -> dict | None:
         return None
 
 
-async def set_volume(level: int) -> dict:
+NO_MEDIA = {"error": "No video or music app is open (a browser, VLC, Media Player, Spotify), so I didn't change "
+                    "the laptop's volume."}
+
+
+async def set_volume(level: int, target: str = "") -> dict:
     if not is_windows():
         return NOT_WINDOWS
     level = _clamp(level)
-    app = await _playing_app("set_playing", level)
+    if target == "video":  # "the video's volume": only the browser / player, never the laptop
+        app = await _playing_app("set_media", level)
+        return {"volume": app["volume"], "app": ", ".join(app["apps"])} if app else NO_MEDIA
+    app = await _playing_app("set_playing", level) if target != "laptop" else None
     if app:
         return {"volume": app["volume"], "app": ", ".join(app["apps"])}
     # We can't read the current level without extra packages, so go to 0 and count up.
@@ -60,11 +67,14 @@ async def set_volume(level: int) -> dict:
     return {"volume": level - level % VOLUME_STEP}
 
 
-async def change_volume(by: int) -> dict:
+async def change_volume(by: int, target: str = "") -> dict:
     if not is_windows():
         return NOT_WINDOWS
     by = _clamp(by, -100, 100)
-    app = await _playing_app("change_playing", by)
+    if target == "video":
+        app = await _playing_app("change_media", by)
+        return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])} if app else NO_MEDIA
+    app = await _playing_app("change_playing", by) if target != "laptop" else None
     if app and not app["at_max"]:  # already at 100% and asked for louder: the laptop's volume goes up instead
         return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])}
     presses = abs(by) // VOLUME_STEP
@@ -355,6 +365,10 @@ async def system_usage() -> dict:
         return {"error": "Windows didn't say how busy the laptop is."}
 
 
+TARGET = {"type": "string", "enum": ["", "video", "laptop"],
+          "description": "video = only the video / music app; laptop = the whole laptop; empty = usual"}
+
+
 def get_tools() -> list[Tool]:
     percent = {"type": "integer", "description": "0 to 100"}
     return [
@@ -365,13 +379,16 @@ def get_tools() -> list[Tool]:
              "full?').", params(), disk_space),
         Tool("battery_status", "How much battery is left, whether it's charging, and about how long it lasts "
              "('how much charge do I have?').", params(), battery_status),
-        Tool("set_volume", "Set the speaker volume to a level from 0 to 100, e.g. 'volume 30'.",
-             params(["level"], level=percent), set_volume),
+        Tool("set_volume", "Set the volume to a level from 0 to 100, e.g. 'volume 30'. target=video when the owner "
+             "says video / YouTube / song / music / the player (only that app's volume); target=laptop for the "
+             "laptop / system volume; leave it empty otherwise.",
+             params(["level"], level=percent, target=TARGET), set_volume),
         Tool("change_volume",
              "Turn the volume up or down by an amount: positive is louder, negative is quieter. "
              "Use about 20 for a plain 'louder' / 'quieter', about 10 for 'a little' (కొంచెం, thoda, zara) and "
-             "about 40 for 'a lot' (బాగా, చాలా, bahut).",
-             params(["by"], by={"type": "integer", "description": "-100 to 100"}), change_volume),
+             "about 40 for 'a lot' (బాగా, చాలా, bahut). target=video when the owner says video / YouTube / song / "
+             "music (only that app); target=laptop for the laptop / system volume.",
+             params(["by"], by={"type": "integer", "description": "-100 to 100"}, target=TARGET), change_volume),
         Tool("toggle_mute", "Mute the speakers, or unmute them if they are muted.", params(), toggle_mute),
         Tool("set_brightness", "Set the laptop screen brightness from 0 to 100.",
              params(["level"], level=percent), set_brightness),

@@ -110,12 +110,47 @@ def home() -> Path:
 KNOWN_FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
 
 
+# Windows' own ids for the folders an owner can move (this laptop keeps Documents, Pictures, Videos and Downloads on
+# D:\). Asking Windows finds them wherever they are; guessing C:\Users\<me>\Pictures saved screenshots elsewhere.
+_FOLDER_IDS = {
+    "desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}", "documents": "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+    "downloads": "{374DE290-123F-4565-9164-39C4925E467B}", "pictures": "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
+    "music": "{4BD8D571-6D19-48D3-BE97-422220080E43}", "videos": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+}
+
+
+def _windows_folder(key: str) -> Path | None:
+    """Where Windows keeps this folder (SHGetKnownFolderPath), or None."""
+    if not is_windows() or key not in _FOLDER_IDS:
+        return None
+    import ctypes
+    import uuid as _uuid
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("data", ctypes.c_ubyte * 16)]
+
+    guid = GUID()
+    ctypes.memmove(ctypes.byref(guid), _uuid.UUID(_FOLDER_IDS[key]).bytes_le, 16)
+    out = ctypes.c_wchar_p()
+    try:
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), wintypes.DWORD(0), None,
+                                                      ctypes.byref(out)) != 0:
+            return None
+        path = Path(out.value) if out.value else None
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(out)
+    return path if path and path.is_dir() else None
+
+
 def known_folder(name: str) -> Path | None:
-    """'downloads', 'my documents', 'Desktop' -> the real folder, preferring OneDrive's copy
-    when Windows keeps Desktop/Documents/Pictures there."""
+    """'downloads', 'my documents', 'Desktop' -> the real folder: where Windows keeps it (even moved to another
+    drive), else OneDrive's copy or the one in the home folder."""
     key = name.strip().lower().removeprefix("my ").strip()
     if key not in KNOWN_FOLDERS:
         return None
+    if (found := _windows_folder(key)) is not None:
+        return found
     for base in (home() / "OneDrive", home()):
         path = base / key.capitalize()
         if path.is_dir():

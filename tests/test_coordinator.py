@@ -634,7 +634,8 @@ def test_more_instant_replies():
         return ToolCall(id="x", name=tool, args=args)
 
     assert instant_reply([(c("open_file", path="it"), {"opened": "plan.pdf"})]) == "Opening plan.pdf."
-    assert instant_reply([(c("take_screenshot"), {"saved": "a.png", "copied": True})]) == "Screenshot saved and copied."
+    assert instant_reply([(c("take_screenshot"), {"saved": "a.png", "copied": True})]) == (
+        "Screenshot saved in your Screenshots folder and copied.")  # where it went: the owner looked in vain
     assert instant_reply([(c("battery_status"), {"battery": True, "percent": 64, "charging": True})]) == \
         "Battery is at 64%, charging."
     on_battery = {"battery": True, "percent": 80, "charging": False, "time_left": "2 h 30 min"}

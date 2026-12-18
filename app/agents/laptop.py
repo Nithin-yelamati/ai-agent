@@ -20,6 +20,7 @@ from app.tools import (
     files,
     forms,
     health,
+    jarvis_self,
     jobs,
     keyboard,
     screen,
@@ -168,7 +169,7 @@ def laptop_tools() -> list[Tool]:
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
             + when_done.get_tools() + activity.get_tools() + health.get_tools()
-            + dialogs.get_tools())
+            + dialogs.get_tools() + jarvis_self.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

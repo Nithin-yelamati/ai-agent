@@ -240,8 +240,26 @@ def _from_recent(said: str) -> Path | None:
     return found[n - 1] if n else None
 
 
+_SCREENSHOT = re.compile(r"screen ?shot|స్క్రీన్‌?షాట్|स्क्रीनशॉट", re.IGNORECASE)
+
+
+def _latest_screenshot(said: str) -> Path | None:
+    """'the screenshot' / 'that screenshot' / 'my last screenshot': the newest one (18 Dec: 'open the
+    screenshot' searched files and gave up)."""
+    if not _SCREENSHOT.search(said or ""):
+        return None
+    last = _recent["last"]
+    if last is not None and _SCREENSHOT.search(last.name.replace("assistant-", "screenshot ")) and last.exists():
+        return last
+    from app.tools.screen import screenshot_folder
+
+    folder = screenshot_folder()
+    shots = [p for p in folder.glob("*.png")] if folder.is_dir() else []
+    return max(shots, key=lambda p: p.stat().st_mtime) if shots else None
+
+
 def _target(path: str) -> Path:
-    return known_folder(path) or _from_recent(path) or Path(path).expanduser()
+    return known_folder(path) or _latest_screenshot(path) or _from_recent(path) or Path(path).expanduser()
 
 
 NO_APP_FOR_FILE = 1155  # WinError: no app is set to open this kind of file
