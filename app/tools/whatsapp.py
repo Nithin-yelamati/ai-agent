@@ -17,7 +17,7 @@ import re
 from urllib.parse import urlencode
 
 from app.agents.base import Tool, params
-from app.tools._shell import NOT_WINDOWS, foreground_title, is_windows
+from app.tools._shell import NOT_WINDOWS, bring_to_front, foreground_title, is_windows
 from app.tools._shell import foreground_exe as foreground_app
 
 VK_RETURN = 0x0D
@@ -25,6 +25,7 @@ KEYEVENTF_KEYUP = 0x2
 LOAD_SECONDS = 4.0  # WhatsApp needs a moment to open the chat
 WAIT_FOR_FRONT = 15.0  # seconds to wait for WhatsApp to start and come to the front
 POLL_SECONDS = 0.5
+NUDGE_EVERY = 1.5  # seconds between attempts to bring an open WhatsApp up from behind
 WHATSAPP_CONFIRM = 'Send this WhatsApp to {name}: "{text}"?'
 COLD_START_EXTRA = 2.0  # after a slow start, the chat itself still needs a moment
 
@@ -85,9 +86,13 @@ async def _wait_until_in_front() -> bool:
     load: at least LOAD_SECONDS after opening, or COLD_START_EXTRA more if it came up late."""
     loop = asyncio.get_running_loop()
     start = loop.time()
+    nudged = start
     while not await _in_front():
         if loop.time() - start >= WAIT_FOR_FRONT:
             return False
+        if loop.time() - nudged >= NUDGE_EVERY:  # open but stuck behind (Windows only flashed it): bring it up
+            nudged = loop.time()
+            await asyncio.to_thread(bring_to_front, "whatsapp")
         await asyncio.sleep(POLL_SECONDS)
     waited = loop.time() - start
     await asyncio.sleep(LOAD_SECONDS - waited if waited < LOAD_SECONDS else COLD_START_EXTRA)

@@ -137,6 +137,22 @@ async def _shortcut(m: re.Match) -> str:
     return _done(await keyboard.press_shortcut(name), "Done.")
 
 
+async def _submit(m: re.Match) -> str:
+    """'press Enter', 'click Post', 'post the comment': the owner says it, so it's pressed now (send_now asks
+    first only when the AI decides to send by itself). 18 Dec: 'ఎంటర్ ప్రెస్ చేయండి' went to the WhatsApp agent."""
+    from app.tools import screen
+    from app.tools._shell import session_locked
+
+    if session_locked():
+        return "The laptop is locked, so I didn't press anything."
+    groups = m.groupdict()
+    button = (groups.get("button") or groups.get("b2") or groups.get("b3") or "enter").lower()
+    out = await screen.send_now("Enter" if button in {"enter", "return"} else button.capitalize())
+    if "error" in out:
+        return out["error"]
+    return "Pressed Enter." if button in {"enter", "return"} else f"Clicked {button.capitalize()}."
+
+
 async def _scroll(m: re.Match) -> str:
     from app.tools import browser
 
@@ -418,6 +434,12 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
      _browser_key),
     (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|this file|everything))?"),
      _shortcut),
+    (_p(r"(?:press|hit|tap|click|push)(?: the| on)? (?P<button>enter|return)(?: key| button)?(?: now)?|"
+        r"(?P<b2>enter) (?:press|dabao|daba do|nokku|nokkandi|kottu)(?: (?:karo|cheyyi|cheyyandi|chey))?"),
+     _submit),
+    (_p(r"(?:click|press|tap|hit)(?: the| on)? (?P<button>post|comment|send|reply|tweet|publish|submit|share)"
+        r"(?: button)?(?: now)?|(?P<b3>post|publish|submit) (?:it|that|this|the comment|my comment|the post|the reply|"
+        r"the review|my review)(?: now)?"), _submit),
     # "save the file that's showing on the screen": Ctrl+S in the window in front, not a file search
     (_p(r"(?P<key>save) (?:this|the|that) (?:file|document|note)(?: (?:that'?s|that is|which is) )?"
         r"(?:(?:showing|open|opened|shown) )?(?:on|in) (?:the |my )?(?:screen|front|window)?.*"), _shortcut),
@@ -460,12 +482,13 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 # What the fast commands say when they worked (anything else is a problem, said as it is).
 _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
             "From the start.", "Back 10 seconds.", "Forward 10 seconds.",
-            "Scrolling. Say stop when you want me to stop."}
+            "Scrolling. Say stop when you want me to stop.", "Pressed Enter.", "Clicked Post.", "Clicked Comment.",
+            "Clicked Send.", "Clicked Reply.", "Clicked Submit."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
-                             _self_check})
+                             _self_check, _submit})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -508,6 +531,16 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
     (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
     (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),
+    # 'ఎంటర్ ప్రెస్ చేయండి' (heard 'ప్లేస్' on 18 Dec), 'एंटर दबाओ': Enter in the window in front
+    (r"(?:ఎంటర్|[Ee]nter) (?:నొక్కు|నొక్కండి|నొక్కేయ్|కొట్టు|కొట్టండి|(?:ప్రెస్|ప్లేస్|press) " + _TE_DO + ")",
+     "press enter"),
+    (r"(?:एंटर|[Ee]nter) (?:दबाओ|दबा दो|दबाइए|दबाइये|मारो|(?:प्रेस|press) " + _HI_DO + ")", "press enter"),
+    (r"(?:కామెంట్|పోస్ట్|రివ్యూ|రిప్లై)?\s?(?:పోస్ట్|పబ్లిష్) " + _TE_DO, "post it"),
+    (r"(?:कमेंट|पोस्ट|रिव्यू|रिप्लाई)?\s?(?:पोस्ट|पब्लिश) " + _HI_DO, "post it"),
+    *[(rf"(?:{te})(?: బటన్)? (?:నొక్కు|నొక్కండి|క్లిక్ {_TE_DO})", f"click {en}") for te, en in
+      [("పోస్ట్", "post"), ("కామెంట్", "comment"), ("సెండ్", "send"), ("రిప్లై", "reply"), ("సబ్మిట్", "submit")]],
+    *[(rf"(?:{hi})(?: बटन)? (?:दबाओ|दबा दो|(?:क्लिक) {_HI_DO})", f"click {en}") for hi, en in
+      [("पोस्ट", "post"), ("कमेंट", "comment"), ("सेंड", "send"), ("रिप्लाई", "reply"), ("सबमिट", "submit")]],
 ]]
 _SPOKEN_FILLER = re.compile(r"^(?:(?:జార్విస్|जार्विस|jarvis)[,.!? ]*)?(?:ఇప్పుడు|अब|now)?\s*"
                             r"|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",

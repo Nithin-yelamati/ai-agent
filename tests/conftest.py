@@ -94,6 +94,9 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
     monkeypatch.setenv("WIDGET", "off")  # no real window from tests
     monkeypatch.setattr("app.tools._shell._windows_folder", lambda key: None)  # never the laptop's real folders
+    monkeypatch.setattr("app.tools.files.fixed_drives", lambda: [])  # a folder by name: never walk the real drives
+    for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front
+        monkeypatch.setattr(f"{where}.bring_to_front", lambda process="", title="": "")
     monkeypatch.setenv("AILITE_BRAIN", "off")  # never the real AI Lite server (test_ailite turns it on)
 
     async def no_page_text(limit=60000):

@@ -2,7 +2,8 @@
 
 ElevenLabs and the free edge-tts voice are both online. When neither can be reached, the offline brain
 still answers simple commands, and this speaks them. Windows usually has only English voices (David,
-Zira); a voice for the reply's language is used when one is installed, otherwise a male English voice.
+Zira); a voice for the reply's language is used when one is installed (a male one first), otherwise a male
+English voice.
 Telugu or Hindi text with no voice for it is skipped (the widget still shows it) rather than mumbled.
 """
 
@@ -26,6 +27,7 @@ $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 try {
   $voices = @($s.GetInstalledVoices() | Where-Object { $_.Enabled })
   $lang = $env:ARG_LANG.Split('-')[0]
+  $voices = @($voices | Sort-Object { if ($_.VoiceInfo.Gender -eq 'Male') { 0 } else { 1 } })  # Jarvis is male
   $v = $voices | Where-Object { $_.VoiceInfo.Culture.Name -eq $env:ARG_LANG } | Select-Object -First 1
   if (-not $v) { $v = $voices | Where-Object { $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq $lang } |
                  Select-Object -First 1 }

@@ -38,7 +38,7 @@ class Language:
 LANGUAGES: dict[str, Language] = {
     "en-IN": Language(
         code="en-IN",
-        twilio_voice="Polly.Kajal-Neural",
+        twilio_voice="Google.en-IN-Chirp3-HD-Charon",  # male, like Jarvis's voice on the laptop (was Polly Kajal)
         stt_code="en-IN",
         stt_model="nova-3",
         greeting="Hi! I'm your assistant. How can I help you?",
@@ -58,7 +58,7 @@ LANGUAGES: dict[str, Language] = {
     ),
     "hi-IN": Language(
         code="hi-IN",
-        twilio_voice="Polly.Kajal-Neural",
+        twilio_voice="Google.hi-IN-Chirp3-HD-Charon",  # male (was Polly Kajal, a woman's voice)
         stt_code="hi",
         stt_model="nova-3",
         greeting="नमस्ते! मैं आपका असिस्टेंट हूँ। मैं आपकी क्या मदद कर सकता हूँ?",

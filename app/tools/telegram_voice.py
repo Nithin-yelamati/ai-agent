@@ -193,13 +193,14 @@ class EdgeVoice:
     """Free backup voice (Microsoft's neural voices, the edge-tts package): male Telugu, English, Hindi."""
 
     VOICES = {"te-IN": "te-IN-MohanNeural", "en-IN": "en-IN-PrabhatNeural", "hi-IN": "hi-IN-MadhurNeural"}
-    SECOND = {"te-IN": "te-IN-ShrutiNeural", "en-IN": "en-IN-NeerjaNeural", "hi-IN": "hi-IN-SwaraNeural"}
 
     async def stream(self, text: str, language: str):
         import edge_tts
 
-        # Sometimes a voice returns no audio for a sentence: try the language's second voice once.
-        voices = [self.VOICES.get(language, self.VOICES["en-IN"]), self.SECOND.get(language, self.SECOND["en-IN"])]
+        # Sometimes a voice returns no audio for a sentence: try it once more. The same voice, not the language's
+        # other one: those are women's voices (Shruti, Neerja, Swara), and Jarvis is a man in every language.
+        voice = self.VOICES.get(language, self.VOICES["en-IN"])
+        voices = [voice, voice]
         last: Exception | None = None
         for voice in voices:
             try:

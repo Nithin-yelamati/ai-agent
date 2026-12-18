@@ -232,7 +232,7 @@ def test_edge_voices_are_male_jarvis_voices():
     assert set(tv.EdgeVoice.VOICES) == {"te-IN", "en-IN", "hi-IN"}
 
 
-def test_free_voice_tries_the_second_voice(monkeypatch):
+def test_free_voice_tries_the_same_male_voice_again(monkeypatch):
     import sys
 
     used = []
@@ -243,12 +243,12 @@ def test_free_voice_tries_the_second_voice(monkeypatch):
             used.append(voice)
 
         async def stream(self):
-            if self.voice == "te-IN-ShrutiNeural":
-                yield {"type": "audio", "data": b"shruti"}
+            if len(used) == 2:  # the first try sent nothing
+                yield {"type": "audio", "data": b"mohan"}
 
     monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=Communicate))
-    assert collect(tv.EdgeVoice()) == b"shruti"
-    assert used == ["te-IN-MohanNeural", "te-IN-ShrutiNeural"]
+    assert collect(tv.EdgeVoice()) == b"mohan"
+    assert used == ["te-IN-MohanNeural", "te-IN-MohanNeural"]  # never a woman's voice (owner, 18 Dec)
 
 
 def test_typed_message_gets_a_text_answer_owner_only():

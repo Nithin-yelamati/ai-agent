@@ -286,3 +286,219 @@ def test_screenshot_reply_says_where():
 
     r = {"saved": "assistant-1.png", "folder": "D:\\\\Pictures\\\\Screenshots", "path": "x", "of": "screen"}
     assert instant_reply([(ToolCall("1", "take_screenshot", {}), r)]) == "Screenshot saved in Pictures, Screenshots."
+
+
+# ---- 18 Dec: "rename / make / move / delete files and folders, anywhere on my PC" -------------------------------
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def _owner_home(tmp_path, monkeypatch):
+    from app.tools import _shell, files
+
+    home = tmp_path / "home"
+    for name in ("Desktop", "Documents", "Downloads"):
+        (home / name).mkdir(parents=True)
+    monkeypatch.setattr(_shell, "home", lambda: home)
+    monkeypatch.setattr(files, "home", lambda: home)
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    return files, home
+
+
+def test_drives_said_in_three_languages(monkeypatch):
+    from pathlib import Path
+
+    from app.tools import _shell
+
+    monkeypatch.setattr(Path, "is_dir", lambda self: str(self).upper().startswith(("C:", "D:")))
+    for said in ("D drive", "d:", "the D drive", "డి డ్రైవ్", "डी ड्राइव में", "D:\\"):
+        assert str(_shell.drive(said)).upper().startswith("D:"), said
+    for said in ("drive", "documents", "d", "z drive", "a song"):
+        assert _shell.drive(said) is None, said
+
+
+def test_windows_programs_jarvis_and_keys_are_never_changed(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    files, home = _owner_home(tmp_path, monkeypatch)
+    windows = tmp_path / "Windows"
+    (windows / "System32").mkdir(parents=True)
+    monkeypatch.setenv("SystemRoot", str(windows))
+    monkeypatch.setattr(files, "_in_temp", lambda path: False)  # this test's "Windows" sits in the temp folder
+    (home / "Documents" / ".env").write_text("KEY=x")
+    (home / ".ssh").mkdir()
+    (home / "Documents" / "notes.txt").write_text("x")
+    assert "Windows" in files.protected(windows / "System32")
+    assert "keys" in files.protected(home / "Documents" / ".env")
+    assert "hidden" in files.protected(home / ".ssh")
+    assert "Jarvis" in files.protected(Path(files.__file__))  # its own code
+    assert "whole Documents" in files.protected(home / "Documents")
+    assert "drive" in files.protected(Path(Path.cwd().anchor))
+    assert files.protected(home / "Documents" / "notes.txt") == ""  # the owner's own files are theirs
+    for out in (run(files.delete_file(str(windows / "System32"))),
+                run(files.rename_file(str(home / "Documents" / ".env"), "x")),
+                run(files.move_file(str(home / "Documents"), "desktop")),
+                run(files.copy_file(str(home / "Documents" / "notes.txt"), str(windows)))):
+        assert "error" in out
+    assert (windows / "System32").is_dir() and (home / "Documents" / ".env").exists()
+
+
+def test_folders_rename_move_copy_and_new_folder_inside_a_folder_found_by_name(tmp_path, monkeypatch):
+    files, home = _owner_home(tmp_path, monkeypatch)
+    other = tmp_path / "D"  # another drive
+    (other / "Work" / "Projects").mkdir(parents=True)
+    monkeypatch.setattr(files, "fixed_drives", lambda: [other])
+    trip = home / "Desktop" / "trip photos"
+    trip.mkdir()
+    (trip / "a.jpg").write_text("x")
+    # rename a folder: no extension added
+    assert run(files.rename_file(str(trip), "goa 2026")) == {"renamed": "trip photos", "to": "goa 2026"}
+    goa = home / "Desktop" / "goa 2026"
+    # move it into 'Projects', found by name on the other drive
+    assert run(files.move_file(str(goa), "Projects folder"))["to"] == str(other / "Work" / "Projects")
+    assert (other / "Work" / "Projects" / "goa 2026" / "a.jpg").exists()
+    # copy it back to documents, make a folder in Projects
+    assert run(files.copy_file(str(other / "Work" / "Projects" / "goa 2026"), "documents"))["saved_as"] == "goa 2026"
+    assert run(files.new_folder("bills", "projects"))["in"] == str(other / "Work" / "Projects")
+    # never into itself
+    assert "into itself" in run(files.move_file(str(other / "Work"), str(other / "Work" / "Projects")))["error"]
+    assert "no folder" in run(files.move_file(str(home / "Documents" / "goa 2026"), "nowhere"))["error"]
+
+
+def test_two_folders_with_the_name_are_asked_about(tmp_path, monkeypatch):
+    files, home = _owner_home(tmp_path, monkeypatch)
+    (home / "Documents" / "Notes").mkdir()
+    (home / "Desktop" / "Notes").mkdir()
+    (home / "Downloads" / "x.txt").write_text("x")
+    out = run(files.move_file(str(home / "Downloads" / "x.txt"), "notes"))
+    assert "Which one" in out["error"] and len(out["found"]) == 2
+    # then 'the second one' is a folder just listed
+    second = files._recent["found"][1]
+    assert run(files.move_file(str(home / "Downloads" / "x.txt"), "the second one"))["to"] == str(second)
+
+
+def test_find_file_everywhere_searches_every_drive(tmp_path, monkeypatch):
+    files, home = _owner_home(tmp_path, monkeypatch)
+    other = tmp_path / "D"
+    other.mkdir()
+    monkeypatch.setattr(files, "fixed_drives", lambda: [other])
+    assert files.search_roots("everywhere") == [home, other]
+    assert files.search_roots("అన్నిచోట్ల") == [home, other]
+
+
+# ---- 18 Dec 13:01-13:08: "press Enter" / post / comment, WhatsApp stuck behind, a woman's voice -----------------
+
+
+@pytest.mark.parametrize("said, button", [
+    ("press enter", "Enter"), ("hit enter jarvis", "Enter"), ("enter dabao", "Enter"),
+    ("click post", "Post"), ("post the comment", "Post"), ("press the comment button", "Comment"),
+    ("ఎంటర్ ప్లేస్ చేయండి Jarvis", "Enter"), ("ఎంటర్ నొక్కు", "Enter"), ("Enter press చేయండి", "Enter"),
+    ("एंटर दबाओ", "Enter"), ("కామెంట్ పోస్ట్ చేయండి", "Post"), ("पोस्ट कर दो", "Post"),
+    ("సెండ్ బటన్ నొక్కండి", "Send"), ("कमेंट बटन दबाओ", "Comment"),
+])
+def test_press_enter_post_and_comment_by_voice(monkeypatch, said, button):
+    from app.desktop import offline
+    from app.tools import screen
+
+    pressed = []
+
+    async def send_now(b):
+        pressed.append(b)
+        return {"pressed": b}
+
+    monkeypatch.setattr(screen, "send_now", send_now)
+    monkeypatch.setattr("app.tools._shell.session_locked", lambda: False)
+    out = asyncio.run(offline.handle(said, fast_only=True))
+    if out is None:
+        out = asyncio.run(offline.handle(offline.spoken_fast(said) or "", fast_only=True))
+    assert pressed == [button] and out in offline._FAST_OK
+
+
+@pytest.mark.parametrize("said", ["send it", "పంపియ్యండి", "comment on this video", "post a comment saying nice",
+                                  "enter the password", "సెండ్ చేయండి"])
+def test_words_that_answer_a_question_or_need_more_are_left_to_the_ai(monkeypatch, said):
+    from app.desktop import offline
+    from app.tools import screen
+
+    async def send_now(b):
+        raise AssertionError("pressed")
+
+    monkeypatch.setattr(screen, "send_now", send_now)
+    assert asyncio.run(offline.handle(said, fast_only=True)) is None
+    assert offline.spoken_fast(said) is None
+
+
+def test_nothing_is_pressed_on_a_locked_laptop(monkeypatch):
+    from app.desktop import offline
+    from app.tools import screen
+
+    monkeypatch.setattr(screen, "send_now", lambda b: (_ for _ in ()).throw(AssertionError("pressed")))
+    monkeypatch.setattr("app.tools._shell.session_locked", lambda: True)
+    assert "locked" in asyncio.run(offline.handle("press enter", fast_only=True))
+
+
+def test_whatsapp_stuck_behind_is_brought_to_the_front(monkeypatch):
+    from app.tools import whatsapp
+
+    monkeypatch.setattr(whatsapp, "LOAD_SECONDS", 0)
+    monkeypatch.setattr(whatsapp, "COLD_START_EXTRA", 0)
+    monkeypatch.setattr(whatsapp, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(whatsapp, "NUDGE_EVERY", 0.02)
+    monkeypatch.setattr(whatsapp, "WAIT_FOR_FRONT", 2)
+    front = {"exe": "Code.exe"}
+    nudges = []
+
+    def bring(process="", title=""):
+        nudges.append(process)
+        front["exe"] = "WhatsApp.Root.exe"  # Windows let it up
+        return "WhatsApp"
+
+    monkeypatch.setattr(whatsapp, "bring_to_front", bring)
+    monkeypatch.setattr(whatsapp, "foreground_app", lambda: front["exe"])
+    assert asyncio.run(whatsapp._wait_until_in_front()) is True and nudges == ["whatsapp"]
+
+
+def test_switch_to_app_brings_the_window_up_from_this_program(monkeypatch):
+    from app.tools import apps
+
+    monkeypatch.setattr(apps, "is_windows", lambda: True)
+    monkeypatch.setattr(apps, "bring_to_front", lambda process="", title="": "WhatsApp")
+
+    async def no_powershell(*a, **k):
+        raise AssertionError("AppActivate from PowerShell was not needed")
+
+    monkeypatch.setattr(apps, "powershell", no_powershell)
+    assert asyncio.run(apps.switch_to_app("WhatsApp")) == {"switched_to": "WhatsApp"}
+
+
+def test_jarvis_speaks_with_a_mans_voice_in_every_language(monkeypatch):
+    import sys
+    import types
+
+    from app.tools.telegram_voice import EdgeVoice
+    from app.voice import languages, windows_voice
+
+    used = []
+
+    class Communicate:
+        def __init__(self, text, voice):
+            used.append(voice)
+
+        async def stream(self):
+            if len(used) == 1:
+                return  # the first try sends nothing
+            yield {"type": "audio", "data": b"mp3"}
+
+    monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=Communicate))
+
+    async def speak(language):
+        return [c async for c in EdgeVoice().stream("hello", language)]
+
+    for language, man in (("te-IN", "Mohan"), ("en-IN", "Prabhat"), ("hi-IN", "Madhur")):
+        used.clear()
+        assert asyncio.run(speak(language)) == [b"mp3"] and all(man in v for v in used) and len(used) == 2
+    for name in ("Kajal", "Shruti", "Neerja", "Swara", "Zira"):
+        assert name not in repr([lang.twilio_voice for lang in languages.LANGUAGES.values()]), name
+    assert "Gender -eq 'Male'" in windows_voice.SPEAK.split("$v = $voices | Where-Object { $_.VoiceInfo.Culture")[0]
