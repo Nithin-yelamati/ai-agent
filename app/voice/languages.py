@@ -109,6 +109,21 @@ def get_language(code: str | None, default: str = "en-IN") -> Language:
 _SCRIPTS = {"te-IN": ("\u0c00", "\u0c7f"), "hi-IN": ("\u0900", "\u097f")}
 
 
+def looks_garbled(text: str, allowed: list[str]) -> bool:
+    """True when speech-to-text clearly misheard: most letters are in a script none of the allowed
+    languages use (a short Telugu clip coming back as Arabic or Cyrillic), or there are no letters.
+
+    English (Latin letters) is always allowed, since people mix it into Telugu and Hindi."""
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return True
+    ranges = [_SCRIPTS[code] for code in allowed if code in _SCRIPTS]
+    def known(ch: str) -> bool:
+        return ch.isascii() or "\u00c0" <= ch <= "\u024f" or any(lo <= ch <= hi for lo, hi in ranges)
+    strange = sum(1 for ch in letters if not known(ch))
+    return strange / len(letters) > 0.3
+
+
 def detect_language(text: str, allowed: list[str], default: str = "en-IN") -> str:
     """The language of one utterance: the Indic script it is mostly written in, else `default`.
 
