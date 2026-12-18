@@ -140,9 +140,10 @@ def test_online_gemini_goes_first_until_it_struggles():
     brain = ailite.AILiteFirst(p, ask=lambda t, timeout: asked.append(t) or {"tool": "set_alarm",
                                                                              "args": {"time": "07:00"}},
                                clock=lambda: now[0])
-    assert say(brain, "set an alarm for 7 am") == [RATE_LIMITED["en-IN"]]  # healthy so far: Gemini first
-    assert asked == []
-    assert say(brain, "set an alarm for 7 am") == ["Alarm set for 7:00 AM tomorrow."]  # it hit its limit: brain
+    # Gemini first; it says "too many requests", so the brain does this same command at once
+    assert say(brain, "set an alarm for 7 am") == ["Alarm set for 7:00 AM tomorrow."]
+    assert asked == ["set an alarm for 7 am"]
+    assert say(brain, "set an alarm for 7 am") == ["Alarm set for 7:00 AM tomorrow."]  # struggling: brain first
     now[0] += ailite.STRUGGLE_FOR + 1
     assert say(brain, "set an alarm for 7 am") == ["(Gemini)"]  # two minutes later: Gemini first again
 
@@ -207,3 +208,15 @@ def test_ensure_server_does_nothing_without_a_backend_folder(monkeypatch):
     monkeypatch.delenv("AILITE_BACKEND", raising=False)
     monkeypatch.setattr(ailite, "server_up", lambda timeout=2.0: False)
     assert ailite.ensure_server() is False
+
+
+def test_when_neither_can_do_it_gemini_says_why():
+    from app.agents.coordinator import RATE_LIMITED
+
+    async def respond(ctx, history, text):
+        yield RATE_LIMITED["en-IN"]
+
+    p = primary(Runner("set_alarm"))
+    p.respond = respond
+    brain = ailite.AILiteFirst(p, ask=lambda t, timeout: None)
+    assert say(brain, "who won the last world cup") == [RATE_LIMITED["en-IN"]]

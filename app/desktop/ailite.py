@@ -219,10 +219,20 @@ class AILiteFirst:
         async for out in self.primary.respond(ctx, history, user_text):
             if first and isinstance(out, str):
                 first = False
-                self._note_gemini(out, self.clock() - started)
+                down = self._note_gemini(out, self.clock() - started)
+                if down:  # "too many requests" for THIS command too: the brain may still do it
+                    try:
+                        rescued = await self._brain_reply(ctx, user_text, online=False)
+                    except Exception:
+                        log.exception("AI Lite brain step failed")
+                        rescued = None
+                    if rescued:
+                        yield rescued
+                        return
             yield out
 
-    def _note_gemini(self, first_reply: str, seconds: float) -> None:
+    def _note_gemini(self, first_reply: str, seconds: float) -> bool:
+        """Remember a struggling Gemini; True when this reply was 'too many requests' / 'can't reach the AI'."""
         try:
             from app.desktop.offline import _ai_down_messages
 
@@ -234,6 +244,7 @@ class AILiteFirst:
                 log.info("Gemini %s: AI Lite's brain goes first for %.0f s", "is down / at its limit" if down
                          else f"took {seconds:.0f} s", STRUGGLE_FOR)
             self._struggling_until = self.clock() + STRUGGLE_FOR
+        return down
 
     async def offline_reply(self, ctx, user_text: str) -> str | None:
         """No internet: the brain on this laptop, said with a fixed sentence (no Gemini)."""
