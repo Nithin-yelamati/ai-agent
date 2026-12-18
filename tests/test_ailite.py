@@ -15,6 +15,7 @@ def key(monkeypatch):
     monkeypatch.setenv("AILITE_KEY", "ailite-test")
     monkeypatch.delenv("AILITE_BRAIN", raising=False)
     monkeypatch.setattr("app.tools._shell.session_locked", lambda: False)
+    monkeypatch.setattr(ailite, "ask_local_chat", lambda *a, **k: None)  # never the real laptop model
 
 
 class Runner:
@@ -226,3 +227,87 @@ def test_when_neither_can_do_it_gemini_says_why():
     p.respond = respond
     brain = ailite.AILiteFirst(p, ask=lambda t, timeout: None)
     assert say(brain, "who won the last world cup") == [RATE_LIMITED["en-IN"]]
+
+
+def test_the_brains_tool_failing_goes_to_the_main_ai_not_sorry():
+    """18 Dec: 'Now open chat.' -> open_app 'Chat' -> 'Sorry, that didn't work'. The main AI tries instead."""
+    runner = Runner("open_app")
+
+    async def no_such_app(call):
+        runner.ran.append((call.name, call.args))
+        return {"error": "I couldn't find an app called 'Chat' on this laptop."}
+
+    runner._execute = no_such_app
+    brain = struggling(ailite.AILiteFirst(primary(runner),
+                                          ask=lambda t, timeout: {"tool": "open_app", "args": {"name": "Chat"}}))
+    assert say(brain, "open chat") == ["(Gemini)"] and runner.ran == [("open_app", {"name": "Chat"})]
+
+
+def test_with_no_online_ai_the_laptops_model_talks_but_never_claims_a_deed():
+    """The owner: 'it should use ailite brain when there is no online or free limit is used'. Not a command the
+    brain can run: the local model answers in words instead of only 'today's free limit is used up'."""
+    from app.agents.coordinator import OUT_FOR_TODAY
+
+    runner = Runner("open_app")
+
+    def down():
+        async def respond(ctx, history, text):
+            yield OUT_FOR_TODAY["en-IN"]
+
+        return types.SimpleNamespace(coordinator=runner, respond=respond, _get_pending=lambda cid: None,
+                                     _inboxes={}, call_llm=None, llm=None, owner_name="Jai")
+
+    asked = []
+    chat = lambda text, language, owner: asked.append((text, language, owner)) or "All good, sir. How can I help?"  # noqa: E731
+    brain = ailite.AILiteFirst(down(), ask=lambda t, timeout: None, chat=chat)
+    assert say(brain, "what's up") == ["All good, sir. How can I help?"]
+    assert asked == [("what's up", "English", "Jai")]
+    hindi = ailite.AILiteFirst(down(), ask=lambda t, timeout: None, chat=lambda *a: "मैं ठीक हूँ, सर।")
+    assert say(hindi, "आप कैसे हो", ctx("hi-IN")) == ["मैं ठीक हूँ, सर।"]
+    # Telugu: the laptop's model makes up words, so the plain message stays
+    telugu = ailite.AILiteFirst(down(), ask=lambda t, timeout: None, chat=lambda *a: pytest.fail("asked"))
+    assert say(telugu, "ఎలా ఉన్నావు", ctx("te-IN")) == [OUT_FOR_TODAY["en-IN"]]
+    # a reply that claims something was done is never said: nothing was done
+    liar = ailite.AILiteFirst(down(), ask=lambda t, timeout: None, chat=lambda *a: "I have opened WhatsApp.")
+    assert say(liar, "open whatsapp chat") == [OUT_FOR_TODAY["en-IN"]]
+    # no internet at all: the same
+    offline = ailite.AILiteFirst(down(), ask=lambda t, timeout: None, chat=lambda *a: "I'm here, sir.")
+    assert asyncio.run(offline.offline_reply(ctx(), "are you there")) == "I'm here, sir."
+    # the brain's command still comes first
+    runner2 = Runner("set_alarm")
+    both = ailite.AILiteFirst(primary(runner2), ask=lambda t, timeout: {"tool": "set_alarm", "args": {"time": "07:00"}},
+                              chat=lambda *a: pytest.fail("chat asked"))
+    assert asyncio.run(both.offline_reply(ctx(), "set an alarm for 7 am")) == "Alarm set for 7:00 AM tomorrow."
+
+
+def test_ask_local_chat_sends_a_short_request_to_the_laptops_model(monkeypatch):
+    import json as js
+
+    sent = {}
+
+    class Reply:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self):
+            return js.dumps(self.data).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout):
+        sent.update(url=req.full_url, body=js.loads(req.data), auth=req.headers["Authorization"], timeout=timeout)
+        return Reply({"choices": [{"message": {"content": "<think>hmm</think> Hello sir."}}]})
+
+    monkeypatch.undo()  # the real ask_local_chat (the fixture stubbed it)
+    monkeypatch.setenv("AILITE_KEY", "ailite-test")
+    monkeypatch.setattr(ailite.urllib.request, "urlopen", urlopen)
+    assert ailite.ask_local_chat("hi", "Telugu", "Jai") == "Hello sir."
+    assert sent["url"].endswith("/v1/chat/completions") and sent["body"]["model"] == "ollama"
+    assert "Telugu" in sent["body"]["messages"][0]["content"] and sent["body"]["messages"][1]["content"] == "hi"
+    assert sent["auth"] == "Bearer ailite-test"
+    monkeypatch.delenv("AILITE_KEY")
+    assert ailite.ask_local_chat("hi") is None

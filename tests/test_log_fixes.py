@@ -1068,3 +1068,83 @@ def test_whatsapp_already_open_isnt_waited_on_and_the_coordinator_sends_without_
 
 async def _done(value):
     return value
+
+
+def test_the_ai_failing_after_the_tools_ran_says_what_was_done_not_the_limit():
+    """18 Dec 21:26: the WhatsApp chat was opened, then the last AI call hit Groq's limit and the owner heard
+    'used up today's free limit'."""
+    from app.agents.base import LLMResponse, Task, Tool, ToolCall, ToolLoopAgent, params
+
+    class OnceThenOut:
+        def __init__(self, call):
+            self.call, self.calls = call, 0
+
+        async def generate(self, *, system, messages, tools):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResponse(tool_calls=[self.call])
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: today's free requests per day are used up")
+
+    specialist = Tool("ask_daily_agent", "x", params(),
+                      lambda **kw: {"ok": True, "summary": "Opened the Nithin Home chat.", "data": {}})
+    agent = ToolLoopAgent(name="coordinator", description="d", instructions="", llm=OnceThenOut(
+        ToolCall(id="1", name="ask_daily_agent", args={})), tools=[specialist])
+    out = asyncio.run(agent.run(Task(instruction="open Nithin Home chat")))
+    assert out.ok and out.summary == "Opened the Nithin Home chat." and not out.error
+    # nothing ran: the limit is said as before
+    agent = ToolLoopAgent(name="coordinator", description="d", instructions="", llm=OnceThenOut(None),
+                          tools=[specialist])
+    agent.llm.calls = 1
+    out = asyncio.run(agent.run(Task(instruction="hi")))
+    assert not out.ok and out.error.startswith("llm_error")
+    # a tool that failed isn't reported as done
+    broken = Tool("ask_daily_agent", "x", params(), lambda **kw: {"error": "WhatsApp isn't open"})
+    agent = ToolLoopAgent(name="coordinator", description="d", instructions="", llm=OnceThenOut(
+        ToolCall(id="1", name="ask_daily_agent", args={})), tools=[broken])
+    assert asyncio.run(agent.run(Task(instruction="open chat"))).error.startswith("llm_error")
+
+
+def test_out_for_today_is_remembered_across_a_restart_for_the_same_key_only(monkeypatch):
+    from google.genai import types
+
+    from app.agents import gemini
+    from app.agents.base import LLMMessage
+    from tests.test_gemini import FakeClient, FlakyModels, generate, reply
+
+    monkeypatch.setitem(gemini._OUT, "until", 0.0)
+    monkeypatch.setattr(gemini, "_KEY_OUT", {})
+    client = FakeClient()
+    client.models = FlakyModels([_out_for_today(), _out_for_today()], reply(types.Part(text="x")))
+    llm = gemini.GeminiLLM(model="m", client=client, fallback_models=["fb1"])
+    llm._fingerprint = gemini._fingerprint("key-1")
+    llm.retry_delay = 0
+    with pytest.raises(gemini.OutForToday):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    assert gemini.out_for_now() > 70000  # until Google's reset (~21.7 h), not 10 minutes
+    # restart: forgotten in memory, read back from the file
+    gemini._OUT["until"] = 0.0
+    gemini._load_out(gemini._fingerprint("key-1"))
+    assert gemini.out_for_now() > 70000
+    gemini._OUT["until"] = 0.0
+    gemini._load_out(gemini._fingerprint("a-new-key"))  # a new key in .env starts fresh
+    assert gemini.out_for_now() == 0
+    gemini._out_file().write_text("not json", encoding="utf-8")
+    gemini._load_out(gemini._fingerprint("key-1"))
+    assert gemini.out_for_now() == 0
+
+
+def test_learning_at_the_limit_logs_one_line(caplog):
+    from app.brain import learning
+
+    class Brain:
+        memory = None
+
+        class llm:  # noqa: N801
+            @staticmethod
+            async def generate(**kw):
+                raise RuntimeError("429 RESOURCE_EXHAUSTED: used up")
+
+    turns = [learning.Turn(role="user", text="my sister is Priya")] if hasattr(learning, "Turn") else []
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(learning.learn_safely(turns, Brain(), "Jai")) == []
+    assert not any(r.exc_info for r in caplog.records)

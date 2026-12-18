@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 LOCAL_PROVIDERS = {"ollama", "lmstudio", "llamacpp", "local"}  # on this laptop: not a backup for the tool loop
 PROVIDERS_FOR = 300.0  # seconds the list of AI Lite's providers is kept before asking again
-REST_FOR = 300.0  # a provider that failed rests this long (its own limit, a bad key, ...)
+REST_FOR = 60.0  # a provider that failed rests this long: Groq's limits are per minute (18 Dec: 5 min was too long)
 TIMEOUT = 30.0
 
 

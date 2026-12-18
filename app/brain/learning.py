@@ -115,6 +115,9 @@ async def learn_safely(turns: list[Turn], brain, owner: str) -> list[str]:
     try:
         return await learn_from_conversation(list(turns), brain.memory, brain.llm, owner=owner,
                                              user_id=getattr(brain, "user_id", DEFAULT_USER))
-    except Exception:
-        log.exception("learning from the conversation failed")
+    except Exception as exc:
+        if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):  # the AI is at its limit: not a bug
+            log.warning("learning skipped: %s", str(exc).splitlines()[0][:120])
+        else:
+            log.exception("learning from the conversation failed")
         return []

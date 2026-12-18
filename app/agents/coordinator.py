@@ -381,7 +381,8 @@ _CLAIM = re.compile(
     r"removed|moved|renamed|copied|created|made|cleared|cancelled|canceled|forgotten|undone|put)\b"
     r"|\bturned (it |the volume |the brightness )?(up|down)\b"
     r"|చేస్తున్నాను|చేశాను|చేసాను|పెడుతున్నాను|పెట్టాను|తెరుస్తున్నాను|తెరిచాను"
-    r"|[\u0C00-\u0C7F]+ించాను|[\u0C00-\u0C7F]+ాను(?=[\s.!,]|$)"  # Telugu "I did it": తగ్గించాను, పెంచాను, ఆపాను
+    r"|[\u0C00-\u0C7F]+ించాను"  # Telugu "I did it": తగ్గించాను, పెంచాను, ఆపాను; not ఉన్నాను / బాగున్నాను ("I am")
+    r"|(?<![\u0C00-\u0C7F])(?!ఉన్నాను|బాగున్నాను|బాగానే)[\u0C00-\u0C7F]+ాను(?=[\s.!,]|$)"
     r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी|घटा दिया|घटा दी|बढ़ा दिया|बढ़ा दी"
     r"|बंद कर दिया|चला दिया|लगा दिया",
     re.I)

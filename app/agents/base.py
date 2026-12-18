@@ -222,6 +222,19 @@ class ToolLoopAgent:
         """A finished reply for these tool results without another LLM call, or None (the default)."""
         return None
 
+    def _what_was_done(self, ran: list[tuple[ToolCall, Any]]) -> str | None:
+        """A reply from the tools' own results: the fixed one for them, else the last specialist's answer."""
+        try:
+            if said := self.instant_reply(ran):
+                return said
+        except Exception:
+            log.debug("instant reply failed", exc_info=True)
+        for _, result in reversed(ran):
+            if isinstance(result, dict) and result.get("ok") and isinstance(result.get("summary"), str) \
+                    and result["summary"].strip() and not result.get("needs_confirmation"):
+                return result["summary"].strip()
+        return None
+
     async def _loop(
         self, messages: list[LLMMessage], steps_left: int, data: dict[str, Any] | None = None,
         *, instant: bool = False,
@@ -229,6 +242,7 @@ class ToolLoopAgent:
         declarations = [t.declaration() for t in self.tools.values()]
         data = dict(data or {})
         first = True
+        ran: list[tuple[ToolCall, Any]] = []  # this turn's tools, for a reply if the AI fails after them
         while steps_left > 0:
             steps_left -= 1
             try:
@@ -239,6 +253,11 @@ class ToolLoopAgent:
                     log.warning("%s: LLM call refused: %s", self.name, str(exc).splitlines()[0][:160])
                 else:
                     log.exception("%s: LLM call failed", self.name)
+                if ran and (said := self._what_was_done(ran)):
+                    # 18 Dec: the chat was opened, then the AI hit its limit before saying so, and the owner
+                    # heard "used up today's free limit" for something that worked
+                    log.info("%s: the AI couldn't word the reply; saying what was done", self.name)
+                    return AgentResult(ok=True, summary=said, data=data)
                 return AgentResult(ok=False, summary="Sorry, I couldn't reach the AI service.",
                                    error=f"llm_error: {exc}")
             self.usage.record(self.name, response)
@@ -251,6 +270,7 @@ class ToolLoopAgent:
             if risky:
                 return self._ask_first(messages, response.tool_calls, risky, steps_left)
             done = await self._run_tools(response.tool_calls, messages)
+            ran.extend(done)
             for call, result in done:
                 data[call.name] = result
             if instant and first and (reply := self.instant_reply(done)):

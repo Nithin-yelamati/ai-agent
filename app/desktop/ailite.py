@@ -115,6 +115,41 @@ def ask_brain(text: str, timeout: float = TIMEOUT) -> dict | None:
     return {"tool": data["tool"], "args": args if isinstance(args, dict) else {}}
 
 
+CHAT_TIMEOUT = 25.0  # the laptop's model, maybe loading cold (~6.5 s) before a short answer
+# Languages the laptop's model speaks well enough (18 Dec, qwen3.5:4b: English and Hindi fine in ~9-12 s; its Telugu
+# was words that meant nothing, so Telugu keeps the plain "the online AI is out" message).
+LOCAL_CHAT_LANGUAGES = {"en", "hi"}
+LOCAL_MODEL = os.environ.get("AILITE_LOCAL_MODEL", "ollama")  # AI Lite's provider on this laptop
+CHAT_RULES = ("You are Jarvis, {owner}'s voice assistant on their laptop. The online AI is out right now (no internet "
+              "or today's free limit used up), so you are the small model on the laptop. Reply in {language}, in one "
+              "or two short spoken sentences, no markdown, no lists. You can't do anything on the laptop now: if "
+              "asked to, never say it is done; say quick commands still work and the rest will after the online AI "
+              "is back.")
+
+
+def ask_local_chat(text: str, language: str = "English", owner: str = "the owner",
+                   timeout: float = CHAT_TIMEOUT) -> str | None:
+    """A short spoken answer from AI Lite's model on this laptop (no tools), or None."""
+    url = os.environ.get("AILITE_URL", "http://127.0.0.1:8000").rstrip("/") + "/v1/chat/completions"
+    key = os.environ.get("AILITE_KEY", "")
+    if not key or not text.strip() or not url.startswith(("http://", "https://")):
+        return None
+    body = {"model": LOCAL_MODEL, "max_tokens": 60, "messages": [  # ~3 words a second on the laptop: keep it short
+        {"role": "system", "content": CHAT_RULES.format(owner=owner, language=language)},
+        {"role": "user", "content": text[:500]}]}
+    req = urllib.request.Request(  # noqa: S310 (http(s) only, checked above)
+        url, data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+            data = json.loads(r.read())
+        reply = (data["choices"][0]["message"].get("content") or "").strip()
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError, KeyError, IndexError, TypeError):
+        return None
+    reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S).strip()  # thinking models: only the answer
+    return reply[:400] or None
+
+
 def server_up(timeout: float = 2.0) -> bool:
     url = os.environ.get("AILITE_URL", "http://127.0.0.1:8000").rstrip("/") + "/health"
     try:
@@ -196,11 +231,12 @@ def believable(call: dict, text: str) -> str | None:
 class AILiteFirst:
     """Jarvis brain wrapper: AI Lite's brain for a simple command, the real brain (Gemini) otherwise."""
 
-    def __init__(self, primary, ask=None, clock=None) -> None:
+    def __init__(self, primary, ask=None, clock=None, chat=None) -> None:
         import time
 
         self.primary = primary
         self.ask = ask or ask_brain
+        self.chat = chat or ask_local_chat
         self.clock = clock or time.monotonic
         self._struggling_until = 0.0
 
@@ -255,6 +291,7 @@ class AILiteFirst:
                     except Exception:
                         log.exception("AI Lite brain step failed")
                         rescued = None
+                    rescued = rescued or await self._chat_reply(ctx, user_text)  # not a command: it talks
                     if rescued:
                         yield rescued
                         return
@@ -278,10 +315,32 @@ class AILiteFirst:
     async def offline_reply(self, ctx, user_text: str) -> str | None:
         """No internet: the brain on this laptop, said with a fixed sentence (no Gemini)."""
         try:
-            return await self._brain_reply(ctx, user_text, online=False)
+            reply = await self._brain_reply(ctx, user_text, online=False)
         except Exception:
             log.exception("AI Lite brain step failed offline")
+            reply = None
+        return reply or await self._chat_reply(ctx, user_text)
+
+    async def _chat_reply(self, ctx, user_text: str) -> str | None:
+        """No online AI (no internet, or its free limit used up) and not a command the brain can run: the laptop's
+        model answers in words, so Jarvis still talks instead of only saying the AI is out. Never a claim of an
+        action: nothing was done."""
+        if not brain_enabled() or ctx.direction != "local" or getattr(ctx, "task", None):
             return None
+        if (ctx.language or "en-IN")[:2] not in LOCAL_CHAT_LANGUAGES:
+            return None
+        from app.agents.coordinator import LANGUAGE_NAMES, bare_ok_to_a_request, claims_action
+
+        language = LANGUAGE_NAMES.get(ctx.language or "en-IN", "English")
+        owner = getattr(self.primary, "owner_name", "") or "the owner"
+        reply = await asyncio.to_thread(self.chat, user_text, language, owner)
+        if not reply:
+            return None
+        if claims_action(reply) or bare_ok_to_a_request(reply, user_text):
+            log.info("AI Lite local model: %r -> %r not used (claims something was done)", user_text, reply[:80])
+            return None
+        log.info("AI Lite local model answered: %s", user_text)
+        return reply
 
     # -- when the brain may answer ------------------------------------------------------------------------
 
@@ -354,6 +413,10 @@ class AILiteFirst:
         tool_call = ToolCall(id="ailite-brain", name=call["tool"], args=dict(call["args"]))
         log.info("AI Lite brain, no Gemini call for choosing: %s -> %s %s", user_text, tool_call.name, tool_call.args)
         result = await runner._execute(tool_call)
+        if online and isinstance(result, dict) and result.get("error"):
+            # 18 Dec: "Now open chat." -> open_app 'Chat' -> "Sorry, that didn't work". The main AI may know better.
+            log.info("AI Lite brain: %s failed (%s); the main AI tries", tool_call.name, str(result["error"])[:80])
+            return None
         return await self._say(ctx, user_text, tool_call, result, online=online)
 
     async def _say(self, ctx, user_text: str, tool_call, result, *, online: bool) -> str:

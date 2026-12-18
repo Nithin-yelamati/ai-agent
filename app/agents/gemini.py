@@ -75,6 +75,44 @@ def _key_free(number: int) -> bool:
     return time.monotonic() >= _KEY_OUT.get(number, 0.0)
 
 
+# "Every model is out for today" survives a restart (18 Dec: after one, the first request asked all five models
+# again, 11 s of 429s, before AI Lite answered). Kept per key: a new key in .env isn't blocked by the old one's day.
+def _out_file():
+    from app.tools._shell import data_dir
+
+    return data_dir() / "gemini_out.json"
+
+
+def _fingerprint(key: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(key.encode()).hexdigest()[:12] if key else ""
+
+
+def _save_out(fingerprint: str, seconds: float) -> None:
+    if not fingerprint:
+        return
+    try:
+        _out_file().write_text(json.dumps({"key": fingerprint, "until": time.time() + seconds}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_out(fingerprint: str) -> None:
+    """At start: still out for today with this key? Then don't ask Gemini until it resets."""
+    if not fingerprint:
+        return
+    try:
+        saved = json.loads(_out_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    left = float(saved.get("until", 0)) - time.time() if saved.get("key") == fingerprint else 0
+    if left > 0:
+        _OUT["until"] = max(_OUT["until"], time.monotonic() + left)
+        log.warning("Gemini: today's free requests were used up before the restart; not asking for %.0f min",
+                    left / 60)
+
+
 class GeminiLLM:
     """One instance can be shared by all agents (it holds no per-conversation state
     except a small cache of thought signatures, keyed by tool-call id)."""
@@ -114,6 +152,9 @@ class GeminiLLM:
         self.clients = [client, *backups]  # key 1, then the backup keys in order
         self.client = client
         self._key = 0
+        # every key's fingerprint: "out for today" is remembered across restarts only for this same set of keys
+        self._fingerprint = _fingerprint(",".join([api_key, *backup_keys])) if api_key else ""
+        _load_out(self._fingerprint)
         self.model = model
         self.fallback_models = [m for m in dict.fromkeys(fallback_models) if m and m != model]
         self._main_down_until = 0.0
@@ -203,12 +244,18 @@ class GeminiLLM:
                 if any(_key_free(n) for n in range(len(self.clients))):
                     log.warning("Gemini key %d has used today's free requests; trying the next key", self._key + 1)
                     return await self.generate(system=system, messages=messages, tools=tools)
-                _OUT["until"] = time.monotonic() + RECHECK_SECONDS  # every key is out: rest, then ask once more
+                rest = max(RECHECK_SECONDS, _retry_after(error))  # daily limits all reset together
+                _OUT["until"] = time.monotonic() + rest
+                _save_out(self._fingerprint, rest)
                 log.warning("Gemini: every key has used today's free requests")
                 raise OutForToday() from error
-            _OUT["until"] = time.monotonic() + RECHECK_SECONDS  # every model said no: stop asking for a while
+            # Every model said "per day": the free daily limits all reset at the same time (midnight Pacific),
+            # so wait for that (Google's retryDelay), not just 10 minutes; remembered across a restart.
+            rest = max(RECHECK_SECONDS, _retry_after(error)) if per_day(error) else RECHECK_SECONDS
+            _OUT["until"] = time.monotonic() + rest
+            _save_out(self._fingerprint, rest)
             log.warning("Gemini: today's free requests are used up on every model; not asking again for %.0f min",
-                        RECHECK_SECONDS / 60)
+                        rest / 60)
             raise OutForToday() from error
         raise error
 
