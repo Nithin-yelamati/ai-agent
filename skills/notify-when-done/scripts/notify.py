@@ -23,6 +23,7 @@ import argparse
 import base64
 import json
 import os
+import ssl
 import subprocess
 import sys
 import time
@@ -130,11 +131,25 @@ def spoken(name: str, result: dict) -> str:
 # ---- telling the owner ---------------------------------------------------------------------------
 
 
+def tls_context() -> ssl.SSLContext:
+    """The system's trusted certificates, plus certifi's list when it's installed. A freshly installed
+    Windows only downloads root certificates when a browser asks for them, so Python alone can fail
+    with CERTIFICATE_VERIFY_FAILED; certifi's list fixes that. Verification always stays on."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+
+        ctx.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass
+    return ctx
+
+
 def _post(url: str, data: dict, headers: dict | None = None, timeout: int = 20) -> dict:
     body = urllib.parse.urlencode(data).encode()
     req = urllib.request.Request(url, data=body, headers=headers or {}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as resp:
             return json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as exc:
         return {"error": f"HTTP {exc.code}: {exc.read().decode(errors='replace')[:200]}"}
