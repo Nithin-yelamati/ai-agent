@@ -41,7 +41,9 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "web_search": lambda a, r: f"Searching for {a['query']}{_browser(r)}." if a.get("query") else None,
     "play_youtube": lambda a, r: f"Playing {a['query']} on YouTube{_browser(r)}." if a.get("query") else None,
     "set_volume": lambda a, r: f"Volume set to {r['volume']}." if "volume" in r else None,
-    "change_volume": lambda a, r: ("Turned it up." if r.get("changed_by", 0) > 0 else "Turned it down.")
+    "change_volume": lambda a, r: ("The video was already at full volume, so I turned the laptop up."
+                                   if r.get("laptop_up") else
+                                   "Turned it up." if r.get("changed_by", 0) > 0 else "Turned it down.")
     if "changed_by" in r else None,
     "toggle_mute": lambda a, r: "Done." if r.get("toggled_mute") else None,
     "set_brightness": lambda a, r: f"Brightness set to {r['brightness']}." if "brightness" in r else None,
@@ -73,7 +75,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "video_control": lambda a, r: {"rewind": f"Back {r.get('seconds', 10)} seconds.",
                                    "forward": f"Forward {r.get('seconds', 10)} seconds.",
                                    "restart": "From the start.", "previous_video": "Previous one.",
-                                   "next_video": "Next one.", "play_pause": "Done."}.get(r.get("done")),
+                                   "next_video": "Next one.", "play_pause": "Done.", "mute": "Muted the video.",
+                                   "unmute": "Unmuted the video."}.get(r.get("done")),
     "add_todo": lambda a, r: f"Added {r['added_todo']} to your to-do list." if r.get("added_todo")
     else f"{r['already_on_list']} is already on your to-do list." if r.get("already_on_list") else None,
     "add_note": lambda a, r: "Noted." if r.get("saved_note") else None,

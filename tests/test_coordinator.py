@@ -346,9 +346,9 @@ def test_phone_call_does_not_get_remembered_facts():
     memory = Memory(InMemoryStore())
     asyncio.run(memory.save_contact("owner", "Amma", "+919812345678", "mother"))
     asyncio.run(memory.remember("owner", "Amma takes her tablets at 7 pm."))
-    llm = ScriptedLLM(say("ok"))
+    llm = ScriptedLLM(say("ok"), say("ok"))  # a bare "ok" to a request is asked again once
     collect(brain(llm, memory=memory).respond(inbound_owner(), [], "Call Amma about her tablets"))
-    ctx = context_of(llm)
+    ctx = context_of(llm, 0)
     assert ctx["channel"] == "phone call"
     assert "remembered_facts" not in ctx
     assert ctx["known_contacts"][0]["name"] == "Amma"  # needed to place calls

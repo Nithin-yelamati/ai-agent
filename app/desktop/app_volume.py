@@ -71,9 +71,10 @@ def _ducked_change(level_of) -> dict | None:
     if d is None or not d.ducked:
         return None
     with d._lock:
-        names, levels = set(), []
+        names, levels, at_max = set(), [], True
         for pid, (s, before, _low) in list(d._saved.items()):
             new = min(max(level_of(before), 0.0), 1.0)
+            at_max = at_max and before >= FULL and level_of(before) > before
             new_low = new * DUCK_TO
             try:
                 s.SimpleAudioVolume.SetMasterVolume(new_low, None)
@@ -84,7 +85,10 @@ def _ducked_change(level_of) -> dict | None:
             levels.append(round(new * 100))
     if not levels:
         return None
-    return {"apps": sorted(names - {""}), "volume": max(levels), "at_max": False}
+    return {"apps": sorted(names - {""}), "volume": max(levels), "at_max": at_max}
+
+
+FULL = 0.99  # an app at this level or more is at full volume: "louder" can't come from it
 
 
 # "The video's volume": these apps' own volume, playing or not (Windows doesn't always call a YouTube tab
@@ -104,13 +108,25 @@ def _media(level_of) -> dict | None:
     sessions = media_sessions()
     if not sessions:
         return None
-    levels = []
+    levels, at_max = [], True
     for s in sessions:
         vol = s.SimpleAudioVolume
-        new = min(max(level_of(vol.GetMasterVolume()), 0.0), 1.0)
+        before = vol.GetMasterVolume()
+        new = min(max(level_of(before), 0.0), 1.0)
+        at_max = at_max and before >= FULL and level_of(before) > before  # louder asked, already at 100%
         vol.SetMasterVolume(new, None)
         levels.append(round(new * 100))
-    return {"apps": sorted({_name(s) for s in sessions} - {""}), "volume": max(levels), "at_max": False}
+    return {"apps": sorted({_name(s) for s in sessions} - {""}), "volume": max(levels), "at_max": at_max}
+
+
+def mute_media(mute: bool) -> list[str] | None:
+    """Mute or unmute the video / music apps' own sound (the browser, VLC...), not the laptop. None if none is open."""
+    sessions = media_sessions()
+    if not sessions:
+        return None
+    for s in sessions:
+        s.SimpleAudioVolume.SetMute(1 if mute else 0, None)
+    return sorted({_name(s) for s in sessions} - {""})
 
 
 def change_media(by: int) -> dict | None:

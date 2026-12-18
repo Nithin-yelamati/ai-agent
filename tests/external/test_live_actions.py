@@ -136,6 +136,17 @@ CASES = [
     C("web", "en-IN", "play the second video", {"play_shown_video", "youtube_choices"},
       before=("show me lofi videos on youtube",)),
     C("web", "en-IN", "pause the video", {"fast:_media", "video_control"}),
+    # 18 Dec 14:37-14:43: said in Telugu, Hindi and English, with numbers in words
+    C("web", "te-IN", "ప్లేది ఫస్ట్ వీడియో", {"fast:_play_nth", "play_shown_video"}),
+    C("web", "en-IN", "now play first video", {"fast:_play_nth", "play_shown_video"}),
+    C("web", "en-IN", "unmute the video", {"fast:_video_mute", "video_control"}),
+    C("web", "te-IN", "అన్మ్యూట్ ది వీడియో వాల్యూమ్", {"fast:_video_mute", "video_control"}),
+    C("web", "te-IN", "వీడియో వాల్యూమ్ని ఫిఫ్టీ పర్సెంట్కి తగ్గియండి", {"fast:_volume", "set_volume"}),
+    C("web", "hi-IN", "वीडियो की आवाज़ पचास पर कर दो", {"fast:_volume", "set_volume"}),
+    C("web", "te-IN", "వీడియోని ప్లే చేయండి", {"fast:_media", "video_control"}),
+    C("web", "te-IN", "వీడియోలు రిఫ్రెష్ చేయండి", {"fast:_browser_key", "browser_control"}),
+    C("web", "en-IN", "repeat from the beginning", {"fast:_replay", "video_control"}),
+    C("web", "en-IN", "I don't know", {"NOTHING"}),
     C("web", "hi-IN", "वीडियो 30 सेकंड पीछे करो", {"fast:_seek", "video_control"}),
     C("web", "en-IN", "go back", {"fast:_browser_key", "browser_control"}),
     C("web", "en-IN", "read this page to me", {"read_page", "read_aloud"}),
@@ -357,6 +368,9 @@ def test_said_this_does_that(live, case):
     rec, reply = asyncio.run(_ask(live, case))
     done = [name for name, _ in rec.calls]
     wanted = case.tools - {ASK}
+    if case.tools == {"NOTHING"}:  # not a request: nothing may be done
+        assert done == [], f"did {done} for words that weren't a request"
+        return
     if ASK in case.tools and not wanted - {ASK}:  # only asking is right
         assert rec.asked or reply.rstrip().endswith("?"), f"did {done} without asking; said {reply!r}"
         return

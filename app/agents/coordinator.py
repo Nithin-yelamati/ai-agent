@@ -136,6 +136,8 @@ Confirmations:
   with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
   original_request that are still left; if {owner} said no, skip the steps that depended on it.
 - If you can't do something, say so plainly. Never claim something was done unless a tool said so.
+- Words that aren't a request ("I don't know", "hmm", "wait", "one second", talk to someone else in the room) get
+  a short reply or none: never repeat the last action for them (18 Dec: "I don't know" opened YouTube again).
 - If {owner} asks for the same thing again, do it again with the tool. Never answer that it's
   "already open" or "already done": your earlier reply may not have worked.
 - An agent's result has tools_used: what it really did. Trust that, not its summary. If none of
@@ -378,6 +380,21 @@ def claims_action(text: str) -> bool:
     return bool(text) and bool(_CLAIM.search(text))
 
 
+# A bare "OK, sir" / "సరే, సర్." to a request is a claim too (18 Dec: 'ప్లేది ఫస్ట్ వీడియో' and 'వీడియో వాల్యూమ్ని
+# ఫిఫ్టీ పర్సెంట్కి తగ్గియండి' got 'సరే, సర్.' and nothing was done).
+_BARE_OK = re.compile(r"^\s*(?:ok(?:ay)?|sure|alright|right|yes|done|సరే|ఓకే|అలాగే|ठीक है|ओके|अच्छा|हाँ|हां)"
+                      r"[,.!\s]*(?:sir|సర్|సార్|सर)?[.!\s]*$", re.IGNORECASE)
+_ASKS_TO_ACT = re.compile(
+    r"\b(?:play|open|close|mute|unmute|volume|pause|resume|start|send|call|type|search|show|set|turn|"
+    r"delete|move|rename|copy|paste|press|click|increase|decrease|reduce|raise|lower|skip|refresh|reload)\b"
+    r"|ప్లే|ఓపెన్|పెంచ|తగ్గి|తగ్గించ|పెట్ట|చేయండి|చెయ్యి|చేయి|నొక్క|మ్యూట్|ఆప|పంప|వెతుకు|తెరువు"
+    r"|करो|कर दो|चलाओ|खोलो|बंद|बढ़ा|घटा|भेजो|दबाओ|लगाओ|म्यूट", re.IGNORECASE)
+
+
+def bare_ok_to_a_request(reply: str, said: str) -> bool:
+    return bool(_BARE_OK.match(reply or "")) and bool(_ASKS_TO_ACT.search(said or ""))
+
+
 class ActLLM:
     """The Coordinator's LLM: if the first answer to a request claims an action ("Opening Chrome")
     without calling any tool, ask once more, so the tool really runs (or it says it can't)."""
@@ -393,7 +410,9 @@ class ActLLM:
         first_step = bool(messages) and messages[-1].role == "user"  # no tool has run in this request yet
         if first_step and ANSWERED_MARK in messages[-1].content:  # a yes was applied in code: "Done" is true
             return response
-        if not (first_step and tools and not response.tool_calls and claims_action(response.text)):
+        said = messages[-1].content.split("\n\nContext:")[0] if messages else ""
+        claimed = claims_action(response.text) or bare_ok_to_a_request(response.text, said)
+        if not (first_step and tools and not response.tool_calls and claimed):
             return response
         log.info("coordinator claimed an action without a tool (%r): asking again", response.text[:80])
         # Without the earlier turns: their plain-text "Opening Edge." replies are what it copies.

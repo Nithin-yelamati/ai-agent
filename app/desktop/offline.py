@@ -138,6 +138,28 @@ async def _shortcut(m: re.Match) -> str:
     return _done(await keyboard.press_shortcut(name), "Done.")
 
 
+_ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
+             "fifth": 5, "5th": 5, "sixth": 6, "6th": 6}
+
+
+async def _play_nth(m: re.Match) -> str:
+    """'play the first video' / 'ప్లేది ఫస్ట్ వీడియో': the video shown on the page (18 Dec: 'OK sir' and nothing)."""
+    from app.tools import browser
+
+    said = (m["nth"] or m["nth2"] or "1").lower()
+    out = await browser.play_shown_video(_ORDINALS.get(said) or int(said))
+    return out["error"] if "error" in out else f"Playing {out['playing']}."
+
+
+async def _video_mute(m: re.Match) -> str:
+    """'unmute the video': the video's own sound, never the laptop's (18 Dec: it muted the laptop)."""
+    from app.tools import browser
+
+    mute = not (m["un"] or m["un2"])
+    out = await browser.video_control("mute" if mute else "unmute")
+    return _done(out, "Muted the video." if mute else "Unmuted the video.")
+
+
 async def _screenshots(m: re.Match) -> str:
     """'open the screenshot folder' / 'open my last screenshot': always the right one (18 Dec: the AI opened a
     screenshot for the folder, and took a new screenshot for 'open the screenshot')."""
@@ -439,6 +461,12 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:increase|raise) (?:the |my )?(?:volume|sound))"), _louder),
     (_p(r"(?:turn (?:the |my )?(?:volume|sound) down|volume down|quieter|"
         r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
+    (_p(r"(?P<un>un)?mute (?:the |this |my )?(?:youtube |video |song |music |movie )*"
+        r"(?:youtube|video|song|music|movie)(?:'s)?(?: (?:sound|volume|audio))?|"
+        r"(?:video|youtube) (?P<un2>un)?mute"), _video_mute),
+    (_p(r"(?:now |ok |okay )?(?:play|open|start) (?:the )?"
+        r"(?P<nth>first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) "
+        r"(?:video|one|result)(?: on the (?:page|screen))?|play video (?:number )?(?P<nth2>[1-6])"), _play_nth),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
     (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
         r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
@@ -451,7 +479,8 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))(?: in the video)?|skip ahead|skip forward"), _seek),
     (_p(r"(?:play|start|watch) (?:it|this|that|the video|the song|this video|that video)? ?(?:again|over)|replay"
         r"(?: (?:it|this|that|the video))?|restart (?:the |this )?(?:video|song)|(?:play|start)(?: it| the video)? "
-        r"from the (?:beginning|start)|start (?:it )?(?:again|over)"), _replay),
+        r"from the (?:beginning|start)|start (?:it )?(?:again|over)|(?:now )?(?:repeat|replay|play)(?: it| the video)? "
+        r"from the (?:beginning|start)|(?:go )?(?:back )?to the (?:beginning|start)"), _replay),
     (_p(r"(?:(?:stop|quit) listening|(?:don't|do not) listen(?:ing)?)(?: to (?:me|us))?(?: for (?P<n>\d+|five|"
         r"ten|fifteen|twenty|thirty|a few|half an hour|an hour|one hour)(?: ?(?:minutes?|mins?|hours?))?)?"),
      _pause_listening),
@@ -524,12 +553,13 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
             "From the start.", "Back 10 seconds.", "Forward 10 seconds.",
             "Scrolling. Say stop when you want me to stop.", "Pressed Enter.", "Clicked Post.", "Clicked Comment.",
-            "Clicked Send.", "Clicked Reply.", "Clicked Submit.", "Opening the Screenshots folder."}
+            "Clicked Send.", "Clicked Reply.", "Clicked Submit.", "Opening the Screenshots folder.",
+            "Muted the video.", "Unmuted the video."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
-                             _self_check, _submit, _screenshots, _count_files})
+                             _self_check, _submit, _screenshots, _count_files, _play_nth, _video_mute})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -538,14 +568,19 @@ _TE_DO = r"(?:చేయి|చేయండి|చెయ్యి|చెయ్య
 _HI_DO = r"(?:करो|कर दो|कीजिए|करिए)"
 SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
-    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "volume down"),
+    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")", "volume down"),
     (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
-    (r"(?:పాజ్|ప్లే) " + _TE_DO, "pause"),
+    (r"పాజ్ " + _TE_DO, "pause"),  # 'ప్లే చేయండి' is play, not pause (it was the same line before 18 Dec)
+    (r"ప్లే " + _TE_DO, "play"),
+    (r"(?:ఇప్పుడు )?(?:యూట్యూబ్(?:లో|లొ) ఉన్న )?(?:యూట్యూబ్ )?వీడియో(?:ని|ను)? (?:ప్లే|రెజ్యూమ్|స్టార్ట్) " + _TE_DO,
+     "play the video"),
+    (r"(?:యూట్యూబ్ )?వీడియో(?:ని|ను)? (?:పాజ్ " + _TE_DO + "|ఆపు|ఆపండి|ఆపేయండి|ఆపేయ్)", "pause the video"),
+    (r"(?:वीडियो|गाना|यूट्यूब वीडियो) (?:चलाओ|चला दो|प्ले करो|प्ले कर दो|शुरू करो)", "play the video"),
     (r"(?:నెక్స్ట్|తర్వాతి|తరువాతి) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?", "next song"),
     (r"(?:ముందు|ముందటి|ప్రీవియస్) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?",
      "previous song"),
-    (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం)", "go back"),
-    (r"(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
+    (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం|పో|పోండి|పోదాం|పోవు)", "go back"),
+    (r"(?:(?:పేజీ|పేజ్|వీడియో|వీడియోలు|వీడియోని|యూట్యూబ్)(?:ని|ను)? )?(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
     (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
     (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
     (r"(?:రివైండ్ " + _TE_DO + "|వెనక్కి తిప్పు|కొంచెం వెనక్కి)", "rewind"),
@@ -599,11 +634,52 @@ DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठ�
 PAUSED_IN = {"te-IN": "సరే, {n} నిమిషాలు వినను.", "hi-IN": "ठीक है, {n} मिनट तक नहीं सुनूँगा।"}
 
 
+# Numbers said in Telugu or Hindi, or English numbers written in their script ('ఫిఫ్టీ పర్సెంట్', 'पचास')
+_SAID_NUMBERS = {
+    "పది": 10, "ఇరవై": 20, "ముప్పై": 30, "ముప్ఫై": 30, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70,
+    "ఎనభై": 80, "తొంభై": 90, "వంద": 100, "సగం": 50, "జీరో": 0, "టెన్": 10, "ట్వంటీ": 20, "థర్టీ": 30, "ఫార్టీ": 40,
+    "ఫోర్టీ": 40, "ఫిఫ్టీ": 50, "సిక్స్టీ": 60, "సెవెంటీ": 70, "ఎయిటీ": 80, "ఎయిట్టీ": 80, "నైంటీ": 90,
+    "హండ్రెడ్": 100, "ఫుల్": 100,
+    "दस": 10, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
+    "सौ": 100, "आधा": 50, "आधी": 50, "ज़ीरो": 0, "जीरो": 0, "टेन": 10, "ट्वेंटी": 20, "थर्टी": 30, "फोर्टी": 40,
+    "फ़िफ्टी": 50, "फिफ्टी": 50, "सिक्सटी": 60, "सेवेंटी": 70, "सेवंटी": 70, "एटी": 80, "नाइंटी": 90, "हंड्रेड": 100,
+    "फुल": 100}
+_SAID_NUM = r"(?P<n>\d{1,3}|" + "|".join(sorted(_SAID_NUMBERS, key=len, reverse=True)) + ")"
+_SAID_LEVEL = re.compile(
+    r"(?:వాల్యూమ్|సౌండ్|आवाज़|आवाज|वॉल्यूम|साउंड)(?:ని|ను| को)?\s+(?:.*?\s)?" + _SAID_NUM
+    + r"\s*(?:%|పర్సెంట్|పర్సెంటు|శాతం|శాతానికి|परसेंट|प्रतिशत|percent)?\s*(?:కి|కు|కీ| पर| तक| पे)?\s*"
+    r"(?:పెట్టు|పెట్టండి|పెట్టేయండి|తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|పెంచు|పెంచండి|చేయి|చేయండి|చెయ్యి|చేయ్|"
+    r"సెట్ \S+|करो|कर दो|कीजिए|करिए|रखो|रख दो|घटाओ|घटा दो|बढ़ाओ|बढ़ा दो|कम करो|कम कर दो)$")
+_UNMUTE_SAID = re.compile(r"అన్‌?\s?మ్యూట్|अन\s?म्यूट|\bunmute\b", re.IGNORECASE)
+_MUTE_SAID = re.compile(r"మ్యూట్|म्यूट|\bmute\b", re.IGNORECASE)
+_VIDEO_SAID = re.compile(r"వీడియో|యూట్యూబ్|వీడియో|वीडियो|यूट्यूब|\bvideo\b|\byoutube\b", re.IGNORECASE)
+_NTH_SAID = {"ఫస్ట్": 1, "మొదటి": 1, "ఒకటో": 1, "సెకండ్": 2, "రెండో": 2, "రెండవ": 2, "థర్డ్": 3, "మూడో": 3,
+             "మూడవ": 3, "ఫోర్త్": 4, "నాలుగో": 4, "నాలుగవ": 4, "ఫిఫ్త్": 5, "ఐదో": 5, "ఐదవ": 5,
+             "पहला": 1, "पहली": 1, "फर्स्ट": 1, "फ़र्स्ट": 1, "दूसरा": 2, "दूसरी": 2, "सेकंड": 2, "तीसरा": 3, "तीसरी": 3,
+             "थर्ड": 3, "चौथा": 4, "चौथी": 4, "पांचवा": 5, "पांचवीं": 5, "पाँचवाँ": 5}
+_NTH_VIDEO = re.compile(
+    r"^(?:ప్లే\S*\s+|प्ले\s+)?(?P<o>" + "|".join(sorted(_NTH_SAID, key=len, reverse=True)) + r")\s*"
+    r"(?:వీడియో|वीडियो)(?:ని|ను|ది)?(?:\s+(?:ప్లే\s*\S*|పెట్టు|పెట్టండి|ఓపెన్\s*\S*|చూపించు|चलाओ|चला दो|"
+    r"प्ले\s*\S*(?: दो)?|लगाओ|खोलो))?$")
+_NTH_WORD = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth"}
+
+
 def spoken_fast(text: str) -> str | None:
     """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands). 'వీడియో వాల్యూమ్ పెంచు' ->
-    'video volume up', so the volume stays on the video."""
+    'video volume up', so the volume stays on the video. 'వీడియో వాల్యూమ్ ఫిఫ్టీ పర్సెంట్కి తగ్గించండి' -> 'video
+    volume to 50'; 'అన్మ్యూట్ ది వీడియో' -> 'unmute the video'; 'ప్లేది ఫస్ట్ వీడియో' -> 'play the first video'."""
+    original = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
+    if len(original.split()) <= 7 and _MUTE_SAID.search(original) and _VIDEO_SAID.search(original):
+        return "unmute the video" if _UNMUTE_SAID.search(original) else "mute the video"
+    if (nth := _NTH_VIDEO.match(original)) and _NTH_SAID[nth["o"]] in _NTH_WORD:
+        return f"play the {_NTH_WORD[_NTH_SAID[nth['o']]]} video"
     target, text = media_volume(text)
     said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
+    if level := _SAID_LEVEL.search(said):
+        n = level["n"]
+        n = _SAID_NUMBERS.get(n, None) if not n.isdigit() else int(n)
+        if n is not None and 0 <= n <= 100:
+            return f"{'video ' if target else ''}volume to {n}"
     english = next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
     if english and target and english in ("volume up", "volume down"):
         return f"video {english}"

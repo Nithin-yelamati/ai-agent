@@ -1,6 +1,7 @@
 """Fixes from the owner's log of 18 Dec (12:08-12:15)."""
 
 import asyncio
+import types
 
 import pytest
 
@@ -619,3 +620,183 @@ def test_the_ai_can_count_a_folder_itself():
     from app.agents.coordinator import FAST_TOOLS
 
     assert {"list_folder", "recent_files"} <= FAST_TOOLS
+
+
+# ---- 18 Dec 14:37-14:43: video commands in Telugu, levels said in words, 'OK sir' and nothing done ------------
+
+
+def _fast(said):
+    from app.desktop import offline
+
+    out = asyncio.run(offline.handle(offline.clean(said), fast_only=True))
+    english = None
+    if out is None and (english := offline.spoken_fast(said)):
+        out = asyncio.run(offline.handle(english, fast_only=True))
+    return english, out
+
+
+@pytest.fixture
+def video_stubs(monkeypatch):
+    from app.desktop import media_pause
+    from app.tools import browser, system
+
+    calls = []
+
+    def rec(name, out):
+        async def f(*a, **k):
+            calls.append((name, a, k))
+            return out
+        return f
+
+    monkeypatch.setattr(browser, "play_shown_video", rec("play_shown_video", {"playing": "Golmaal 5 trailer"}))
+    monkeypatch.setattr(browser, "video_control", rec("video_control", {"done": "x"}))
+    monkeypatch.setattr(browser, "browser_control", rec("browser_control", {"done": "x"}))
+    monkeypatch.setattr(system, "set_volume", rec("set_volume", {"volume": 50}))
+    monkeypatch.setattr(system, "change_volume", rec("change_volume", {"changed_by": 20}))
+    monkeypatch.setattr(system, "toggle_mute", rec("toggle_mute", {"toggled_mute": True}))
+    monkeypatch.setattr(media_pause, "play_now", lambda: calls.append(("play_now", (), {})) or True)
+    monkeypatch.setattr(media_pause, "pause_now", lambda: calls.append(("pause_now", (), {})) or True)
+    monkeypatch.setattr("app.tools._shell.session_locked", lambda: False)
+    return calls
+
+
+@pytest.mark.parametrize("said, call", [
+    ("ప్లేది ఫస్ట్ వీడియో", ("play_shown_video", (1,), {})),
+    ("Now play first video.", ("play_shown_video", (1,), {})),
+    ("play the second video", ("play_shown_video", (2,), {})),
+    ("दूसरा वीडियो चलाओ", ("play_shown_video", (2,), {})),
+    ("Unmute the video.", ("video_control", ("unmute",), {})),
+    ("అన్మ్యూట్ ది వీడియో వాల్యూమ్", ("video_control", ("unmute",), {})),
+    ("వీడియోని అన్మ్యూట్ చేయండి", ("video_control", ("unmute",), {})),
+    ("వీడియో మ్యూట్ చేయండి", ("video_control", ("mute",), {})),
+    ("वीडियो अनम्यूट करो", ("video_control", ("unmute",), {})),
+    ("వీడియో వాల్యూమ్ని ఫిఫ్టీ పర్సెంట్కి తగ్గియండి", ("set_volume", (50,), {"target": "video"})),
+    ("YouTube వీడియో సౌండ్ని ఫిఫ్టీ పర్సెంట్కి తగ్గియండి", ("set_volume", (50,), {"target": "video"})),
+    ("వీడి వీడియో వాల్యూమ్ తగ్గియండి ఫిఫ్టీ పర్సెంట్కి తగ్గియండి", ("set_volume", (50,), {"target": "video"})),
+    ("వాల్యూమ్ నలభైకి పెట్టు", ("set_volume", (40,), {"target": ""})),
+    ("वीडियो की आवाज़ पचास पर कर दो", ("set_volume", (50,), {"target": "video"})),
+    ("वॉल्यूम 30 परसेंट कर दो", ("set_volume", (30,), {"target": ""})),
+    ("వీడియో వాల్యూమ్ని పెంచండి", ("change_volume", (20,), {"target": "video"})),
+    ("వీడియోని ప్లే చేయండి", ("play_now", (), {})),
+    ("ఇప్పుడు యూట్యూబ్లో ఉన్న వీడియోని ప్లే చేయండి", ("play_now", (), {})),
+    ("ప్లే చేయండి", ("play_now", (), {})),  # was 'pause'
+    ("పాజ్ చేయండి", ("pause_now", (), {})),
+    ("వీడియో ఆపండి", ("pause_now", (), {})),
+    ("वीडियो चलाओ", ("play_now", (), {})),
+    ("వీడియోలు రిఫ్రెష్ చేయండి", ("browser_control", ("reload",), {})),
+    ("వెనక్కి పోండి", ("browser_control", ("go_back",), {})),
+    ("Repeat from the beginning.", ("video_control", ("restart",), {})),
+])
+def test_video_commands_said_any_way_run_at_once(video_stubs, said, call):
+    english, out = _fast(said)
+    assert video_stubs == [call] and out, (english, out)
+
+
+def test_mute_alone_is_still_the_laptop(video_stubs):
+    _fast("mute")
+    assert video_stubs == [("toggle_mute", (), {})]
+
+
+def test_a_video_at_full_volume_turns_the_laptop_up(monkeypatch):
+    from app.agents.base import ToolCall
+    from app.agents.instant import instant_reply
+    from app.tools import system
+
+    pressed = []
+    monkeypatch.setattr(system, "is_windows", lambda: True)
+    monkeypatch.setattr(system, "_press", lambda key, n: pressed.append((key, n)))
+
+    async def full(change, *args):
+        return {"apps": ["brave"], "volume": 100, "at_max": True}
+
+    monkeypatch.setattr(system, "_playing_app", full)
+    out = asyncio.run(system.change_volume(20, target="video"))
+    assert out["laptop_up"] and pressed == [(system.VK_VOLUME_UP, 20 // system.VOLUME_STEP)]
+    assert "full volume" in instant_reply([(ToolCall("1", "change_volume", {"by": 20}), out)])
+
+
+def test_media_volume_says_when_it_is_already_full(monkeypatch):
+    from app.desktop import app_volume
+
+    class Vol:
+        def __init__(self, v):
+            self.v = v
+
+        def GetMasterVolume(self):
+            return self.v
+
+        def SetMasterVolume(self, v, _):
+            self.v = v
+
+    session = types.SimpleNamespace(SimpleAudioVolume=Vol(1.0))
+    monkeypatch.setattr(app_volume, "media_sessions", lambda: [session])
+    monkeypatch.setattr(app_volume, "_name", lambda s: "brave")
+    monkeypatch.setattr(app_volume, "current_ducker", None)
+    assert app_volume.change_media(20)["at_max"] is True
+    assert app_volume.change_media(-20)["at_max"] is False and session.SimpleAudioVolume.v == pytest.approx(0.8)
+
+
+def test_unmute_the_video_unmutes_the_browser_and_youtubes_button(monkeypatch):
+    from app.desktop import app_volume
+    from app.tools import browser, uia
+
+    muted = []
+    monkeypatch.setattr(app_volume, "mute_media", lambda mute: muted.append(mute) or ["brave"])
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "brave")
+    monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
+    pressed = []
+    els = [Element("e1", "Button", "Unmute (m)"), Element("e2", "Button", "Settings")]
+
+    async def window_elements():
+        return "YouTube", els
+
+    async def press(e, *a, **k):
+        pressed.append(e.name)
+        return Result("pressed")
+
+    monkeypatch.setattr(uia, "window_elements", window_elements)
+    monkeypatch.setattr(uia, "press", press)
+    assert asyncio.run(browser.video_control("unmute")) == {"done": "unmute"}
+    assert muted == [False] and pressed == ["Unmute (m)"]
+    pressed.clear()
+    asyncio.run(browser.video_control("mute"))  # no "Mute (m)" button showing: the browser's sound only
+    assert muted == [False, True] and pressed == []
+
+
+def test_play_a_shown_video_looks_again_when_youtube_redraws(monkeypatch):
+    from app.tools import browser, uia
+
+    video = Element("e1", "Hyperlink", "Golmaal 5 | Official Trailer 3 million views 2 days ago", x=10, y=10, w=300,
+                    h=40)
+    looks, presses = [], iter(["gone", "pressed"])
+
+    async def window_elements():
+        looks.append(1)
+        return "YouTube", [video]
+
+    async def press(e, *a, **k):
+        return Result(next(presses))
+
+    monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
+    monkeypatch.setattr(uia, "window_elements", window_elements)
+    monkeypatch.setattr(uia, "press", press)
+    assert asyncio.run(browser.play_shown_video(1))["playing"].startswith("Golmaal") and len(looks) == 2
+
+
+@pytest.mark.parametrize("reply, said, nudged", [
+    ("సరే, సర్.", "ప్లేది ఫస్ట్ వీడియో", True),
+    ("సరే, సర్.", "వీడియో వాల్యూమ్ని ఫిఫ్టీ పర్సెంట్కి తగ్గియండి", True),
+    ("Okay, sir.", "play the video", True),
+    ("Okay, sir.", "thanks jarvis", False),
+    ("OK sir", "ok", False),
+])
+def test_a_bare_ok_to_a_request_is_asked_again(reply, said, nudged):
+    from app.agents.coordinator import bare_ok_to_a_request
+
+    assert bare_ok_to_a_request(reply, said) is nudged
+
+
+def test_words_that_arent_a_request_dont_repeat_the_last_action():
+    from app.agents.coordinator import COORDINATOR_INSTRUCTIONS
+
+    assert "never repeat the last action" in COORDINATOR_INSTRUCTIONS

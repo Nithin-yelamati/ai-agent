@@ -73,7 +73,12 @@ async def change_volume(by: int, target: str = "") -> dict:
     by = _clamp(by, -100, 100)
     if target == "video":
         app = await _playing_app("change_media", by)
-        return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])} if app else NO_MEDIA
+        if not app:
+            return NO_MEDIA
+        if app["at_max"] and by > 0:  # the video is at 100% already: louder can only come from the laptop
+            await asyncio.to_thread(_press, VK_VOLUME_UP, max(by // VOLUME_STEP, 1))
+            return {"changed_by": by, "volume": 100, "app": ", ".join(app["apps"]), "laptop_up": True}
+        return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])}
     app = await _playing_app("change_playing", by) if target != "laptop" else None
     if app and not app["at_max"]:  # already at 100% and asked for louder: the laptop's volume goes up instead
         return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])}
