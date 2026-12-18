@@ -278,7 +278,8 @@ yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, 
 - **Real mic + speaker** testing of the hands-free loop is still pending. Recent help: the mic opens in
   Windows' speech mode (WASAPI), a new headset is picked up, people talking nearby are ignored, and
   Ctrl+Alt+J works like "hey Jarvis".
-- **Telugu voice notes** are sometimes misheard by Deepgram (short clips); Jarvis should ask before acting.
+- **Telugu voice notes** are sometimes misheard by Deepgram (short clips). When the text comes back in
+  the wrong script, Jarvis now asks you to say it again instead of acting on it.
 - **Not possible / not built:** reading personal WhatsApp messages (no API), call recording, live call
   translation, booking things by phone, voice recognition of the owner.
 - **Now built** (were limits before): custom dropdowns and "Upload resume" buttons in web forms, and
