@@ -265,6 +265,13 @@ Check a call: `GET /calls/{call_id}` (same API key header).
 
 > On a Twilio trial account you can only call numbers you have verified in the console.
 
+## Agent skills (for Claude Code, Codex, Cursor...)
+
+Parts of Jarvis packaged as agent skills (SKILL.md standard), in `skills/`:
+
+- **notify-when-done**: "run the tests and ping me when they're done". Telegram message with success
+  or the error, optionally a phone call in English, Telugu or Hindi. Python standard library only.
+
 ## Known limits (honest status)
 
 Built and tested on real use: laptop text mode, Telegram text + voice notes, Telugu calls to others and to
