@@ -1,4 +1,4 @@
-"""Jarvis about itself (Jai Surya): open its log, stop listening for a while, quit.
+"""Jarvis about itself (Jai Surya): open its log, what went wrong today, stop listening for a while, quit.
 
 Asked by voice in any language ("Jarvis మీ లాగ్ ఓపెన్ చేయండి", "mute yourself", "quit Jarvis"), Gemini used to answer
 "I can't do that" (18 Dec log): these are the tools for it.
@@ -23,6 +23,30 @@ async def open_jarvis_log() -> dict:
     return {"opened": str(path)}
 
 
+async def what_went_wrong(day: str = "", show: bool = False) -> dict:
+    """Today's (or another day's) requests that failed, were slow or got no answer, from the log. The full report
+    is saved in the reports folder next to the log; `show` opens it."""
+    from datetime import date, timedelta
+
+    from app.desktop import day_report
+    from app.desktop.background import _open_file
+
+    said = (day or "today").strip().lower()
+    try:
+        when = (date.today() - timedelta(days=1) if said == "yesterday"
+                else date.today() if said in {"today", "now"} else date.fromisoformat(said))
+    except ValueError:
+        return {"error": "Which day? Say today, yesterday, or a date like 2026-12-18."}
+    d = await asyncio.to_thread(day_report.read_day, when)
+    path = await asyncio.to_thread(day_report.save, d)
+    if show:
+        await asyncio.to_thread(_open_file, path)
+    return {"summary": day_report.summary(d) if when == date.today() else
+            day_report.summary(d).replace("Today you", f"On {when:%d %B} you"),
+            "requests": len(d.turns), "went_wrong": len(d.failed) + len(d.unanswered), "slow": len(d.slow),
+            "report": str(path), "opened": show}
+
+
 async def stop_listening(minutes: int = 10) -> dict:
     """Not listening for the wake word for `minutes` (the tray's Unmute ends it sooner)."""
     from app.desktop import offline
@@ -44,6 +68,12 @@ def get_tools() -> list[Tool]:
     return [
         Tool("open_jarvis_log", "Open Jarvis's own log file ('open your log', 'show me the Jarvis log').",
              params(), open_jarvis_log),
+        Tool("what_went_wrong",
+             "Jarvis's own day from its log: how many requests, which failed, were slow or got no answer ('what went "
+             "wrong today', 'how did you do yesterday', 'show me today's report'). show=true opens the full report.",
+             params(day={"type": "string", "description": "today (default), yesterday, or YYYY-MM-DD"},
+                    show={"type": "boolean", "description": "open the full report (only when asked to show it)"}),
+             what_went_wrong),
         Tool("stop_listening",
              "Stop listening for the wake word for some minutes: 'mute yourself', 'stop listening', 'don't listen "
              "for 20 minutes', 'be quiet for a while'. Not the speakers' mute (that's toggle_mute).",

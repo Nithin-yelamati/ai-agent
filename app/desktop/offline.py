@@ -267,6 +267,15 @@ async def _self_check(m: re.Match) -> str:
     return (await self_check())["summary"]
 
 
+async def _went_wrong(m: re.Match) -> str:
+    """'what went wrong today': read from the log, no AI needed (and it works when the AI is the thing that went
+    wrong). 'show me today's report' also opens the full report."""
+    from app.tools.jarvis_self import what_went_wrong
+
+    out = await what_went_wrong(m["day"] or m["d2"] or m["d3"] or "today", show=bool(m["show"]))
+    return out.get("summary") or out.get("error", "")
+
+
 async def _battery_in(language: str) -> str:
     from app.agents.instant import BATTERY
 
@@ -448,6 +457,10 @@ def _p(pattern: str) -> re.Pattern:
 # Order matters: the first match wins.
 COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time"), _time),
+    (_p(r"what (?:went|was going|has gone) wrong(?: with you)?(?: (?P<day>today|yesterday))?|"
+        r"what (?:failed|didn'?t work)(?: (?P<d2>today|yesterday))?|how did you do(?: (?P<d3>today|yesterday))?|"
+        r"(?:(?P<show>show|open)(?: me)?|give me|tell me)(?: the)? (?:today'?s|(?:your |the )?daily|your|jarvis'?s?)"
+        r" (?:day )?report(?: for today)?"), _went_wrong),
     (_p(r"what(?:'s| is) (?:the date|today'?s date)(?: today)?|what day is it(?: today)?"), _date),
     (_p(r"remind me in (?P<n>\d+) (?P<unit>minutes?|mins?|hours?|hrs?) to (?P<text>.+)"), _remind_in),
     (_p(r"snooze(?: it| that| the alarm| the reminder)?(?: for (?P<n>\d+|a few|five|ten|fifteen|twenty|thirty)"
@@ -562,7 +575,7 @@ _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous 
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
-                             _self_check, _submit, _screenshots, _count_files, _play_nth, _video_mute})
+                             _self_check, _went_wrong, _submit, _screenshots, _count_files, _play_nth, _video_mute})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -625,6 +638,12 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:इस |उस )?(?:फ़ोल्डर|फोल्डर) में (?:कितनी|कितने) (?:फ़ाइलें|फाइलें|फ़ाइल|फाइल)(?: हैं| है)?",
      "how many files are in this folder"),
     (r"(?:कमेंट|पोस्ट|रिव्यू|रिप्लाई)?\s?(?:पोस्ट|पब्लिश) " + _HI_DO, "post it"),
+    # 'ఈరోజు ఏం తప్పు జరిగింది', 'आज क्या गलत हुआ': Jarvis's own day from the log
+    (r"(?:ఈరోజు|ఈ రోజు|ఇవాళ) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)|(?:ఈరోజు|ఇవాళ) (?:ఏం|ఏమి) పని చేయలేదు",
+     "what went wrong today"),
+    (r"(?:నిన్న) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)", "what went wrong yesterday"),
+    (r"आज (?:क्या|क्या क्या) (?:गलत|ग़लत) (?:हुआ|हुआ है)|आज क्या (?:काम )?नहीं (?:हुआ|चला)", "what went wrong today"),
+    (r"कल (?:क्या|क्या क्या) (?:गलत|ग़लत) (?:हुआ|हुआ था)", "what went wrong yesterday"),
     *[(rf"(?:{te})(?: బటన్)? (?:నొక్కు|నొక్కండి|క్లిక్ {_TE_DO})", f"click {en}") for te, en in
       [("పోస్ట్", "post"), ("కామెంట్", "comment"), ("సెండ్", "send"), ("రిప్లై", "reply"), ("సబ్మిట్", "submit")]],
     *[(rf"(?:{hi})(?: बटन)? (?:दबाओ|दबा दो|(?:क्लिक) {_HI_DO})", f"click {en}") for hi, en in
