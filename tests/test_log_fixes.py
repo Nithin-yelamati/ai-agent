@@ -931,6 +931,46 @@ def test_todays_limit_stops_asking_gemini_and_rests_the_main_model_until_it_rese
     assert len(llm.client.models.requests) == sent and gemini.out_for_now() > 0
 
 
+def test_a_backup_key_answers_when_the_first_has_used_todays_requests_and_the_first_comes_back(monkeypatch):
+    from google.genai import types
+
+    from app.agents import gemini
+    from app.agents.base import LLMMessage
+    from app.config import Settings
+    from tests.test_gemini import FakeClient, FlakyModels, generate, reply
+
+    now = [1000.0]
+    monkeypatch.setattr("app.agents.gemini.time.monotonic", lambda: now[0])
+    monkeypatch.setitem(gemini._OUT, "until", 0.0)
+    monkeypatch.setattr(gemini, "_KEY_OUT", {})
+    first, second = FakeClient(), FakeClient()
+    first.models = FlakyModels([_out_for_today(3600), _out_for_today(3600)], reply(types.Part(text="first again")))
+    second.models = FlakyModels([], reply(types.Part(text="from key 2")), reply(types.Part(text="key 2 again")))
+    llm = gemini.GeminiLLM(model="m", client=first, backup_clients=[second], fallback_models=["fb1"])
+    llm.retry_delay = 0
+    # key 1: main model and fallback both out for today -> key 2 answers the same request
+    assert generate(llm, [LLMMessage(role="user", content="x")]).text == "from key 2"
+    assert [r["model"] for r in first.models.requests] == ["m", "fb1"]
+    assert generate(llm, [LLMMessage(role="user", content="y")]).text == "key 2 again"
+    assert len(first.models.requests) == 2 and not gemini.out_for_now()  # key 1 isn't asked again meanwhile
+    # after key 1 resets, it is used again
+    now[0] += 3601
+    assert generate(llm, [LLMMessage(role="user", content="z")]).text == "first again"
+    # every key out: OutForToday, and nothing is sent for 10 minutes
+    gemini._KEY_OUT.clear()
+    a, b = FakeClient(), FakeClient()
+    a.models = FlakyModels([_out_for_today(), _out_for_today()])
+    b.models = FlakyModels([_out_for_today(), _out_for_today()])
+    llm = gemini.GeminiLLM(model="m", client=a, backup_clients=[b], fallback_models=["fb1"])
+    with pytest.raises(gemini.OutForToday):
+        generate(llm, [LLMMessage(role="user", content="x")])
+    assert len(a.models.requests) == len(b.models.requests) == 2 and gemini.out_for_now() > 0
+    # the setting: GEMINI_BACKUP_KEYS and GEMINI_API_KEY_2 both count, the main key isn't repeated
+    settings = Settings(gemini_api_key="k1", gemini_backup_keys="k2, k1 ,k3")
+    built = gemini.GeminiLLM.from_settings(settings)
+    assert len(built.clients) == 3
+
+
 def test_todays_limit_is_said_plainly_and_the_laptops_brain_goes_first(monkeypatch):
     from app.agents import coordinator, gemini
     from app.desktop import ailite

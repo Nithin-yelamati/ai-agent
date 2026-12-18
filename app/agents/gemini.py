@@ -61,13 +61,18 @@ class OutForToday(Exception):
         return "429 RESOURCE_EXHAUSTED: today's free requests per day are used up"
 
 
-_OUT = {"until": 0.0}  # all models out (shared: Jarvis has one key)
+_OUT = {"until": 0.0}  # every key out (shared by all GeminiLLM instances)
 RECHECK_SECONDS = 600.0  # then ask once more: a fallback model's own limit may have reset
+_KEY_OUT: dict[int, float] = {}  # key number -> when it may answer again (it used today's free requests)
 
 
 def out_for_now() -> float:
     """Seconds until Gemini is asked again (0: ask it)."""
     return max(0.0, _OUT["until"] - time.monotonic())
+
+
+def _key_free(number: int) -> bool:
+    return time.monotonic() >= _KEY_OUT.get(number, 0.0)
 
 
 class GeminiLLM:
@@ -95,13 +100,20 @@ class GeminiLLM:
         temperature: float | None = None,
         timeout: float = 30.0,
         fallback_models: list[str] | tuple[str, ...] = (),
+        backup_keys: list[str] | tuple[str, ...] = (),
+        backup_clients: list[Any] | tuple[Any, ...] = (),
     ) -> None:
+        def make(key: str) -> Any:
+            return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+
         if client is None:
             if not api_key:
                 raise ValueError("GEMINI_API_KEY is not set (get a free key at aistudio.google.com)")
-            client = genai.Client(api_key=api_key,
-                                  http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+            client = make(api_key)
+        backups = [*backup_clients, *(make(k) for k in dict.fromkeys(backup_keys) if k and k != api_key)]
+        self.clients = [client, *backups]  # key 1, then the backup keys in order
         self.client = client
+        self._key = 0
         self.model = model
         self.fallback_models = [m for m in dict.fromkeys(fallback_models) if m and m != model]
         self._main_down_until = 0.0
@@ -115,7 +127,17 @@ class GeminiLLM:
     def from_settings(cls, settings: Settings, *, coordinator: bool = False) -> GeminiLLM:
         model = (settings.gemini_coordinator_model if coordinator else "") or settings.gemini_model
         fallbacks = [m.strip() for m in settings.gemini_fallback_models.split(",")]
-        return cls(model=model, api_key=settings.gemini_api_key, fallback_models=fallbacks)
+        backups = [k.strip() for k in settings.gemini_backup_keys.split(",") if k.strip()]
+        return cls(model=model, api_key=settings.gemini_api_key, fallback_models=fallbacks, backup_keys=backups)
+
+    def _use_key(self) -> None:
+        """The first key that hasn't used today's free requests. A newly chosen key starts with a clean slate:
+        its models' limits are its own."""
+        number = next((n for n in range(len(self.clients)) if _key_free(n)), self._key)
+        if number != self._key:
+            log.warning("Gemini: using key %d of %d", number + 1, len(self.clients))
+            self._key, self.client = number, self.clients[number]
+            self._main_down_until, self._main_out_for_day = 0.0, False
 
     # ---- LLM protocol --------------------------------------------------------
 
@@ -131,6 +153,7 @@ class GeminiLLM:
         )
         if out_for_now():
             raise OutForToday()  # nothing to gain from asking: every model said no for today
+        self._use_key()
         contents = self._contents(messages)
         plan = self._plan()
         error: Exception | None = None
@@ -174,6 +197,15 @@ class GeminiLLM:
                 log.info("answered by the fallback model %s", model)
             return self._parse(response)
         if self._main_out_for_day and time.monotonic() < self._main_down_until and getattr(error, "code", None) == 429:
+            if len(self.clients) > 1:
+                # This key is out for today: rest it until Google says it resets, then try the next key.
+                _KEY_OUT[self._key] = time.monotonic() + min(_retry_after(error), 2 * 86400.0)
+                if any(_key_free(n) for n in range(len(self.clients))):
+                    log.warning("Gemini key %d has used today's free requests; trying the next key", self._key + 1)
+                    return await self.generate(system=system, messages=messages, tools=tools)
+                _OUT["until"] = time.monotonic() + RECHECK_SECONDS  # every key is out: rest, then ask once more
+                log.warning("Gemini: every key has used today's free requests")
+                raise OutForToday() from error
             _OUT["until"] = time.monotonic() + RECHECK_SECONDS  # every model said no: stop asking for a while
             log.warning("Gemini: today's free requests are used up on every model; not asking again for %.0f min",
                         RECHECK_SECONDS / 60)
