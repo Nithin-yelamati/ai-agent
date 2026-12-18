@@ -57,6 +57,12 @@ async def _open(m: re.Match) -> str:
     return _done(await apps.open_app(name), f"Opening {name}.")
 
 
+async def _whatsapp(m: re.Match) -> str:
+    """'open WhatsApp', also as it gets misheard ('open what's up', 'open water': 18 Dec, it became WhatsApp Web,
+    or a question): the app, at once, no AI."""
+    return _done(await apps.open_app("WhatsApp"), "Opening WhatsApp.")
+
+
 async def _switch(m: re.Match) -> str | None:
     name = m["name"] or m["name2"]
     out = await apps.switch_to_app(name)
@@ -456,6 +462,8 @@ def _p(pattern: str) -> re.Pattern:
 
 # Order matters: the first match wins.
 COMMANDS: list[tuple[re.Pattern, Handler]] = [
+    (_p(r"(?:now )?(?:open|launch|start) (?:the |my )?(?:what'?s ?app|what'?s ?up|what is up|what'?s|water)"
+        r"(?: app)?(?: now)?"), _whatsapp),
     (_p(r"what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time"), _time),
     (_p(r"what (?:went|was going|has gone) wrong(?: with you)?(?: (?P<day>today|yesterday))?|"
         r"what (?:failed|didn'?t work)(?: (?P<d2>today|yesterday))?|how did you do(?: (?P<d3>today|yesterday))?|"
@@ -575,7 +583,8 @@ _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous 
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
-                             _self_check, _went_wrong, _submit, _screenshots, _count_files, _play_nth, _video_mute})
+                             _self_check, _went_wrong, _whatsapp, _submit,
+                             _screenshots, _count_files, _play_nth, _video_mute})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -586,6 +595,8 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
     (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")", "volume down"),
     (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
+    (r"(?:వాట్సాప్|వాట్సప్|వాట్సాప్‌|[Ww]hats[Aa]pp)(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|తెరవండి)", "open whatsapp"),
+    (r"(?:व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|[Ww]hats[Aa]pp) (?:खोलो|खोल दो|खोलिए|ओपन " + _HI_DO + ")", "open whatsapp"),
     (r"పాజ్ " + _TE_DO, "pause"),  # 'ప్లే చేయండి' is play, not pause (it was the same line before 18 Dec)
     (r"ప్లే " + _TE_DO, "play"),
     (r"(?:ఇప్పుడు )?(?:యూట్యూబ్(?:లో|లొ) ఉన్న )?(?:యూట్యూబ్ )?వీడియో(?:ని|ను)? (?:ప్లే|రెజ్యూమ్|స్టార్ట్) " + _TE_DO,

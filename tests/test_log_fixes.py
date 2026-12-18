@@ -1148,3 +1148,27 @@ def test_learning_at_the_limit_logs_one_line(caplog):
     with caplog.at_level("WARNING"):
         assert asyncio.run(learning.learn_safely(turns, Brain(), "Jai")) == []
     assert not any(r.exc_info for r in caplog.records)
+
+
+@pytest.mark.parametrize("said", ["open whatsapp", "Open WhatsApp.", "open what's up", "open what's", "open water",
+                                  "Now open whats app"])
+def test_open_whatsapp_is_instant_however_it_is_heard(monkeypatch, said):
+    from app.desktop import offline
+
+    opened = []
+
+    async def open_app(name, new_window=False):
+        opened.append(name)
+        return {"opened": name}
+
+    monkeypatch.setattr(offline.apps, "open_app", open_app)
+    assert asyncio.run(offline.handle(said, fast_only=True)) == "Opening WhatsApp." and opened == ["WhatsApp"]
+
+
+def test_whatsapp_in_telugu_and_hindi_and_whats_up_stays_a_greeting():
+    from app.desktop import offline
+
+    assert offline.spoken_fast("వాట్సాప్ ఓపెన్ చేయండి") == "open whatsapp"
+    assert offline.spoken_fast("व्हाट्सएप खोलो") == "open whatsapp"
+    for said in ("what's up", "open whatsapp chat with Nithin", "open whatsapp web"):
+        assert not any(p.match(said) and h is offline._whatsapp for p, h in offline.COMMANDS), said

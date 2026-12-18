@@ -811,3 +811,60 @@ def test_an_answer_to_jarvis_question_is_never_room_talk():
 async def _nothing():
     return
     yield
+
+
+def test_a_lost_speaker_is_noticed_once_and_restarts_the_audio(monkeypatch, caplog):
+    """18 Dec 22:05: 'There is no driver installed' for every sentence, and every reply silent."""
+    import argparse
+
+    import pytest
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import audio
+
+    class Gone(FakeStream):
+        def write(self, data):
+            raise OSError("There is no driver installed on your system.")
+
+    class Mic:
+        def __init__(self, loop, device):
+            self.queue = asyncio.Queue()
+            self.queue.put_nowait(b"frame")
+
+        def start(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio, "MicInput", Mic)
+
+    async def scenario():
+        spk = SpeakerOutput(24000, stream=Gone())
+        assert not spk.broken
+        spk.play(b"\x00\x00" * 5000)
+        spk.play(b"\x00\x00" * 5000)
+        await asyncio.wait_for(spk.drain(), 2)  # never hangs on a dead speaker
+        assert spk.broken and caplog.text.count("the speaker stopped working") == 1
+        args = argparse.Namespace(input_device=None, mode="push-none")
+        with pytest.raises(desktop.MicStopped):  # the quiet restart that re-reads the devices
+            await desktop._voice_loop(argparse.Namespace(output=spk), args, None, detector=object())
+        spk.close()
+
+    asyncio.run(scenario())
+
+
+def test_the_next_turn_is_heard_by_deepgram_again_after_an_offline_spell():
+    async def scenario():
+        stt = FakeSTT()
+        a, *_ = make(stt=stt, barge_in=True, beeps=False, followup_seconds=5)
+        await a.on_wake()
+        first = a._stt
+        stt.should_reopen = lambda session: session is first
+        a._words.append("hello there")
+        await a._end_user_turn()
+        await until(lambda: a._stt is not None)
+        assert a._stt is not first
+        await a.close()
+
+    asyncio.run(scenario())

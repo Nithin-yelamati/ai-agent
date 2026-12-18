@@ -442,6 +442,9 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
     try:
         while True:
             frame = await next_frame(mic)
+            if getattr(getattr(assistant, "output", None), "broken", False):
+                log.warning("restarting the audio with the speaker that's there now")
+                raise SpeakerStopped("the speaker stopped working")
             await _handle_frame(frame, assistant, args, controls, detector)
     finally:
         if talk is not None:
@@ -451,6 +454,11 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
 
 class MicStopped(RuntimeError):
     """The microphone sent nothing for MIC_SILENT_LIMIT seconds (sleep, a headset gone): start again."""
+
+
+class SpeakerStopped(MicStopped):
+    """The speaker's device is gone (18 Dec: every reply was silent until Jarvis was restarted by hand): start the
+    audio again with the speaker that's there now, like a lost microphone."""
 
 
 # A working mic sends a frame every 80 ms, even in a silent room. Nothing for this long means the audio device

@@ -197,6 +197,7 @@ class SpeakerOutput:
         self._gen = 0
         self._pending = 0
         self._carry = b""  # half a sample left over from an odd-sized chunk
+        self.broken = False  # the device went away (headset unplugged): the voice loop starts the audio again
         self._thread = threading.Thread(target=self._run, name="speaker", daemon=True)
         self._thread.start()
 
@@ -249,12 +250,14 @@ class SpeakerOutput:
                 return
             gen, data = item
             for i in range(0, len(data), self._chunk_bytes):
-                if gen != self._gen:
+                if gen != self._gen or self.broken:
                     break
                 try:
                     self._stream.write(data[i : i + self._chunk_bytes])
-                except Exception:
-                    log.exception("speaker write failed")
+                except Exception as exc:
+                    log.warning("the speaker stopped working (%s)", str(exc).splitlines()[0][:160] if str(exc)
+                                else type(exc).__name__)
+                    self.broken = True
                     break
             with self._lock:
                 if gen == self._gen and self._pending > 0:

@@ -571,6 +571,9 @@ class LocalAssistant:
         self._cancel_timer()
         if not self.opts.barge_in:
             self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
+        elif self._stt is not None and getattr(self.stt, "should_reopen", lambda session: False)(self._stt):
+            self._close_stt()  # heard offline so far: back to Deepgram while we answer, if it can be reached
+            self._spawn(self._open_stt())
         if self.opts.auto_languages:
             chosen = language_switch(text) if self.opts.switch_by_word else None
             if chosen in self.opts.auto_languages:  # "switch to Telugu": answered here, no AI call
