@@ -441,9 +441,10 @@ async def send_now(button: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     if " ".join(tokens(button)) in {"", "enter", "press enter", "return"}:
-        from app.tools.keyboard import VK_RETURN, _send, chord
+        from app.tools.keyboard import VK_RETURN, _send, chord, forget_typed
 
         await asyncio.to_thread(_send, chord((VK_RETURN,)))
+        forget_typed()
         out = {"pressed": "Enter"}
         if title := _window():
             out["window"] = title

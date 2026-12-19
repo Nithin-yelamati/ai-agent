@@ -14,7 +14,7 @@ import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ class Waiting:
     request: Request
     asked_at: float = field(default_factory=time.monotonic)
     again: bool = False  # already asked a second time
+    meant: bool = False  # "Did you mean Nithin home?": a yes does the request with that name
 
 
 _LEAD = re.compile(r"^(?:(?:ok|okay|no|now|so|and|please|hey|jarvis|can you|could you)\b[,.!? ]*)+", re.I)
@@ -53,8 +54,8 @@ _OPEN = [re.compile(rf"^(?:{p})$", re.I) for p in (
     rf"(?:{_WA}\s+(?:में|पर)\s+)?{_NAME}\s+(?:की\s+|का\s+)?(?:चैट|chat)\s+{_HI_OPEN}",
 )]
 _SEND = [re.compile(rf"^(?:{p})$", re.I | re.S) for p in (
-    rf"send\s+(?:a\s+)?(?:whats\s?app\s+)?message\s+to\s+{_NAME}{_ON}?[,:]?\s+(?:saying|that|as)\s+(?P<text>.+?){_ON}?",
-    rf"(?:message|whats\s?app|text)\s+{_NAME}{_ON}?[,:]?\s+(?:saying|that)\s+(?P<text>.+?){_ON}?",
+    rf"send\s+(?:a\s+)?(?:whats\s?app\s+)?message\s+to\s+{_NAME}{_ON}?[,:.]?\s+(?:saying|that|as)\s+(?P<text>.+?){_ON}?",
+    rf"(?:message|whats\s?app|text)\s+{_NAME}{_ON}?[,:.]?\s+(?:saying|that)\s+(?P<text>.+?){_ON}?",
     rf"send\s+(?:to\s+)?{_NAME}{_ON}?[.:]\s+(?P<text>.+)",  # "Send Nithin home. I will come at 2PM."
     rf"send\s+(?:the\s+message\s+)?(?P<text>.+?)\s+to\s+{_NAME}{_ON}",
     rf"(?:{_WA}\s?(?:లో|లొ)\s+)?(?P<name>\S+(?:\s+\S+)?)\s?(?:కి|కు)\s+(?P<text>.+?)\s+అని\s+(?:{_WA}\s+)?"
@@ -117,6 +118,9 @@ def parse(text: str) -> Request | None:
 
 
 SAY = {  # en, te, hi
+    "mean": ("There's no chat called {text}. Did you mean {name}?", "{text} అనే చాట్ లేదు. {name} అనా?",
+             "{text} नाम की चैट नहीं है। क्या {name}?"),
+    "who": ("Okay. Say the name again.", "సరే. పేరు మళ్ళీ చెప్పండి.", "ठीक है। नाम फिर से बोलिए।"),
     "opened": ("Opened the chat with {name}.", "{name} చాట్ ఓపెన్ చేశాను.", "{name} की चैट खोल दी।"),
     "what": ("Opened the chat with {name}. What should I send?", "{name} చాట్ ఓపెన్ చేశాను. ఏం పంపమంటారు?",
              "{name} की चैट खोल दी। क्या भेजूँ?"),
@@ -175,12 +179,26 @@ class LocalWhatsApp:
         if out is None:
             return None
         log.info("WhatsApp chat without AI: %s", request.name)
+        if near := out.get("did_you_mean"):
+            return self._ask_name(call_id, request, near[0], language)
         if problem := _problem(out):
             return problem
         if request.then_send:
             self._waiting[call_id] = Waiting(request, self.clock())
             return say("what", language, request)
         return say("opened", language, request)
+
+    def _ask_name(self, call_id: str, request: Request, name: str, language: str) -> str:
+        """"meeting home" for "Nithin home" (19 Dec): asked, never guessed."""
+        self._waiting[call_id] = Waiting(replace(request, name=name), self.clock(), meant=True)
+        return say("mean", language, Request(request.kind, name, request.name))
+
+    def ask_what(self, call_id: str, request: Request, language: str) -> str:
+        """"Send a message", with a chat open: what should it say?"""
+        from app.desktop import workplace
+
+        self._waiting[call_id] = Waiting(replace(request, then_send=True), self.clock())
+        return workplace.say("what_to_say", language, name=request.name)
 
     def ask(self, call_id: str, request: Request, language: str) -> str:
         from app.voice.stt import unsure
@@ -204,6 +222,15 @@ class LocalWhatsApp:
             return None
         from app.agents.coordinator import clear_answer
 
+        if waiting.meant:
+            said = clear_answer(text)
+            if said is None:
+                return None
+            if not said:
+                return say("who", language, waiting.request)
+            if waiting.request.kind == "open":
+                return await self.open(call_id, waiting.request, language)
+            return self.ask(call_id, waiting.request, language)
         if waiting.request.then_send:  # "What should I send?": these are the words, unless it's something else
             from app.desktop.offline import spoken_fast, understands
 
@@ -233,6 +260,8 @@ class LocalWhatsApp:
             raise
         if out is None:
             return None
+        if near := out.get("did_you_mean"):
+            return self._ask_name(call_id, request, near[0], language)
         return _problem(out) or say("sent", language, request)
 
 

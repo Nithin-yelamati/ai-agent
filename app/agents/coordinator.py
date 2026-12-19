@@ -371,6 +371,9 @@ def failure(applied: dict | None, language: str) -> str | None:
     return _localized(FAILED, language).format(error=results[0]["error"])
 
 
+# The window the owner works in, from app/desktop/workplace.py ("WhatsApp, the chat with Nithin home").
+WORKING_IN: contextvars.ContextVar[str] = contextvars.ContextVar("working_in", default="")
+
 ANSWERED_MARK = "It is already applied"
 
 
@@ -559,6 +562,11 @@ def honest_typing(tool: Tool) -> Tool:
     type_text = tool.handler
 
     async def handler(**kwargs):
+        from app.agents.base import SAID
+        from app.desktop.workplace import nothing_to_type
+
+        if nothing_to_type(SAID.get()):
+            return {"error": "The owner didn't say what to type, so nothing was typed. Ask: what should I type?"}
         result = await type_text(**kwargs)
         if isinstance(result, dict) and typed_shortcut(kwargs.get("text")):
             result = {**result, "not_done": SHORTCUT_NOTE.format(text=kwargs.get("text"))}
@@ -684,7 +692,7 @@ FAST_TOOLS = frozenset({
     "set_reminder", "set_alarm", "list_reminders", "get_weather",
     "list_emails", "read_email", "open_email",
     # also common, and one call each: asking a specialist costs 2 more Gemini round-trips
-    "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text",
+    "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text", "clear_typed_text",
     "list_folder", "recent_files",
     # the live test (18 Dec): without these the coordinator answered from its head ("I have saved your phone
     # number", "I have deleted the folder") or used the wrong tool
@@ -1045,6 +1053,8 @@ class CoordinatorBrain:
             "channel": "laptop" if ctx.direction == "local" else "phone call",
         }
         on_laptop = ctx.direction == "local"
+        if on_laptop and (where := WORKING_IN.get()):
+            context["working_in"] = where  # "send hello", "type ...": there, unless the owner names another place
         started = time.monotonic()
         try:
             context.update(await self.memory.context_for(self.user_id, user_text))

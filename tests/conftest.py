@@ -101,6 +101,14 @@ def no_watchers(monkeypatch):
 
     monkeypatch.setattr(keyboard, "_send", lambda events: None)  # (tests of the keys put their own recorder here)
     monkeypatch.setattr(windows, "_front", lambda: windows.Front(1, "A window", "Window"))
+    from app.desktop import workplace
+    from app.tools import whatsapp
+
+    monkeypatch.setattr(workplace, "_front", lambda: None)  # never the owner's real windows
+    monkeypatch.setattr(workplace, "_bring_back", lambda window: True)
+    monkeypatch.setattr(workplace, "SETTLE", 0)
+    monkeypatch.setattr(whatsapp, "opened", {"chat": ""})
+    monkeypatch.setattr(keyboard, "_typed", {"hwnd": 0, "text": ""})
     monkeypatch.setattr(windows, "_show", lambda hwnd, how: None)
     monkeypatch.setattr(windows, "_others", lambda front: [])
     monkeypatch.setattr(windows, "CHANGE_WITHIN", 0.0)

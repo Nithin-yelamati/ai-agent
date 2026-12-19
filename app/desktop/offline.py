@@ -952,6 +952,7 @@ NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చ�
 # Nothing to do, and nothing for an AI: "Okay." after "No." (19 Dec: the chat model answered "Hello there").
 _JUST_OK = re.compile(r"^(?:ok(?:ay)?|no|nope|yes|yeah|fine|alright|sure|thanks?(?: you)?|thank you|stop|never ?mind|leave it|"  # noqa: E501
                       r"సరే|ఓకే|వద్దు|అవును|కాదు|థాంక్స్|ఆపు|ठीक है|नहीं|हाँ|हां|शुक्रिया|रुको)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+_ONLY_OKAY = re.compile(r"^(?:ok(?:ay)?|alright|fine|సరే|ఓకే|ठीक है|ओके)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)
 OKAY = {"en-IN": "Okay.", "te-IN": "సరే.", "hi-IN": "ठीक है।"}
 
 
@@ -964,6 +965,10 @@ class OfflineFallbackBrain:
         self.ai_down = _ai_down_messages()
         self._last_text = ""  # the latest request, for offline_announce
         self._whatsapp = None
+        from app.desktop.workplace import Workplace
+
+        self.place = Workplace()  # the window the owner works in
+        self._ask_words: dict[str, float] = {}  # conversation -> when "What should I type?" was asked
         self._closing: dict[str, float] = {}  # conversation -> when "Close this tab?" was asked
 
     # ---- what the laptop does by itself, one command at a time ------------------------------------------
@@ -1053,7 +1058,55 @@ class OfflineFallbackBrain:
     def opening(self, ctx: CallContext) -> AsyncIterator[BrainOutput]:
         return self.primary.opening(ctx)
 
+    def _ai_waits(self, ctx: CallContext) -> bool:
+        """The AI's own question ("Close Chrome?") is waiting for an answer."""
+        get_pending = getattr(self.primary, "_get_pending", None)
+        return bool(callable(get_pending) and get_pending(ctx.call_id))
+
+    async def _here(self, ctx: CallContext, text: str) -> str | None:
+        """What is said about the window in front: typing, sending or removing it (app/desktop/workplace.py)."""
+        from app.desktop import whatsapp_local, window_words, workplace
+
+        asked = self._ask_words.pop(ctx.call_id, None)
+        here = workplace.parse(text, chat=self.place.chat, typed=self.place.typed)
+        if here is None and asked is not None and time.monotonic() - asked <= workplace.ASK_WITHIN:
+            if whatsapp_local._DROP_IT.match(text.strip()):
+                return workplace.say("left", ctx.language)
+            if not (understands(clean(text)) or spoken_fast(text) or window_words.window_command(text)
+                    or whatsapp_local.parse(text)):
+                here = workplace.Here("type", text.strip())  # the answer to "What should I type?"
+        if here is None or (here.kind != "what_to_type" and whatsapp_local.parse(text)):
+            return None
+        log.info("in %s, no AI call: %s -> %s", self.place.describe() or "the window in front", text, here.kind)
+        if here.kind == "what_to_type":
+            self._ask_words[ctx.call_id] = time.monotonic()
+            return workplace.say("what_to_type", ctx.language)
+        sends = here.kind in ("say", "what_to_say", "send_typed")
+        if sends and not await self.is_online():  # offline, nothing is ever sent
+            return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
+        if here.kind in ("say", "what_to_say"):
+            request = whatsapp_local.Request("send", self.place.chat, here.text, sure=True)
+            ask = self.whatsapp().ask_what if here.kind == "what_to_say" else self.whatsapp().ask
+            return ask(ctx.call_id, request, ctx.language)
+        return await workplace.do(here, self.place, ctx.language)
+
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
+        """_respond, in the window the owner works in (it stays the one until they say otherwise)."""
+        if ctx.direction != "local" or await _locked_laptop(ctx):
+            async for out in self._respond(ctx, history, user_text):
+                yield out
+            return
+        from app.agents.coordinator import WORKING_IN
+
+        await self.place.hold(user_text)
+        WORKING_IN.set(self.place.describe())
+        try:
+            async for out in self._respond(ctx, history, user_text):
+                yield out
+        finally:
+            await self.place.settle(user_text)
+
+    async def _respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         self._last_text = user_text
         if _stops_what_we_started(user_text):  # "stop" while it scrolls: stop that, at once, no AI call
             stop_running = getattr(self.primary, "stop_background", None)
@@ -1072,6 +1125,14 @@ class OfflineFallbackBrain:
                 yield done
                 return
             chat = whatsapp_local.parse(user_text)
+            if not self._ai_waits(ctx):
+                last = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+                if _ONLY_OKAY.match(user_text.strip()) and not last.rstrip().endswith(("?", "？")):
+                    yield OKAY.get(ctx.language, OKAY["en-IN"])  # 19 Dec: the AI was asked for a "Sure, sir."
+                    return
+                if (done := await self._here(ctx, user_text)) is not None:
+                    yield done
+                    return
         steps = compound.split(user_text, self._knows) if ctx.direction == "local" else []
         if steps:  # "open downloads. scroll": one after the other
             log.info("%d commands in one: %s", len(steps), " | ".join(steps))

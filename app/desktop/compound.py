@@ -37,7 +37,10 @@ def pieces(text: str) -> list[str]:
 
 def split(text: str, knows: Callable[[str], bool]) -> list[str]:
     """The commands in order, or [] if this is one command (or any part isn't one the laptop knows)."""
-    parts = pieces(text)
+    said = pieces(text)
+    parts = [p for i, p in enumerate(said) if not i or p.lower() != said[i - 1].lower()]
+    if len(parts) == 1 < len(said):  # "Open Nithin home chat. Open Nithin home chat."
+        return parts if knows(parts[0]) else []
     if not 2 <= len(parts) <= MOST:
         return []
     if _FREE_TEXT.search(parts[0]) and not re.search(r"[.!?।]\s", text):  # "note call amma and lock the laptop"

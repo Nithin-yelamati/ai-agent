@@ -79,7 +79,10 @@ def contact_keyterm_source(brain):
 
     async def load() -> list[str]:
         contacts = await store.list_contacts(user_id)
-        return [n for c in contacts for n in c.names() if n]
+        from app.tools.whatsapp import known_chats
+
+        names = [n for c in contacts for n in c.names() if n]
+        return list(dict.fromkeys([*names, *known_chats()[-30:]]))  # "Nithin home" was heard as "meeting home"
 
     return load
 
