@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -91,6 +92,82 @@ def foreground_exe() -> str:
         kernel32.CloseHandle(handle)
 
 
+def _window_exe(window: int) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        return os.path.basename(buf.value) if kernel32.QueryFullProcessImageNameW(
+            handle, 0, buf, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+SW_RESTORE = 9
+VK_MENU = 0x12
+KEYEVENTF_KEYUP = 0x2
+
+
+def bring_to_front(process: str = "", title: str = "") -> str:
+    """Bring an open window to the front: its program ('whatsapp' matches WhatsApp.Root.exe) or words of its
+    title. Asked from a background program, Windows often only flashes the taskbar button (18 Dec: WhatsApp
+    never came up, so nothing was typed); restoring it and tapping Alt first lets Windows hand it the front.
+    Returns the window's title, or '' if there's no such window or it didn't come up."""
+    found = find_window(process, title)
+    return _bring_up(*found) if found else ""
+
+
+def find_window(process: str = "", title: str = "") -> tuple[int, str] | None:
+    """The first visible main window of `process` (part of its exe name) or with `title` in its title."""
+    if sys.platform != "win32" or not (process or title):
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    process, title = process.lower(), title.lower()
+    found: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(window, _):
+        if not user32.IsWindowVisible(window) or user32.GetWindow(window, 4):  # GW_OWNER: a dialog's owner
+            return True
+        length = user32.GetWindowTextLengthW(window)
+        if not length:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(window, buf, length + 1)
+        name = buf.value
+        if (title and title in name.lower()) or (process and process in _window_exe(window).lower()):
+            found.append((window, name))
+            return False
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found[0] if found else None
+
+
+def _bring_up(window: int, name: str) -> str:
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(window):
+        user32.ShowWindow(window, SW_RESTORE)
+    user32.keybd_event(VK_MENU, 0, 0, 0)  # an Alt tap: Windows then lets this program set the front window
+    user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+    user32.SetForegroundWindow(window)
+    user32.BringWindowToTop(window)
+    return name if user32.GetForegroundWindow() == window else ""
+
+
 def foreground_title() -> str:
     """Title of the window in front, e.g. 'Compose Mail - Gmail - Brave' ('' if unknown)."""
     import ctypes
@@ -110,12 +187,47 @@ def home() -> Path:
 KNOWN_FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
 
 
+# Windows' own ids for the folders an owner can move (this laptop keeps Documents, Pictures, Videos and Downloads on
+# D:\). Asking Windows finds them wherever they are; guessing C:\Users\<me>\Pictures saved screenshots elsewhere.
+_FOLDER_IDS = {
+    "desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}", "documents": "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+    "downloads": "{374DE290-123F-4565-9164-39C4925E467B}", "pictures": "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
+    "music": "{4BD8D571-6D19-48D3-BE97-422220080E43}", "videos": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+}
+
+
+def _windows_folder(key: str) -> Path | None:
+    """Where Windows keeps this folder (SHGetKnownFolderPath), or None."""
+    if not is_windows() or key not in _FOLDER_IDS:
+        return None
+    import ctypes
+    import uuid as _uuid
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("data", ctypes.c_ubyte * 16)]
+
+    guid = GUID()
+    ctypes.memmove(ctypes.byref(guid), _uuid.UUID(_FOLDER_IDS[key]).bytes_le, 16)
+    out = ctypes.c_wchar_p()
+    try:
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), wintypes.DWORD(0), None,
+                                                      ctypes.byref(out)) != 0:
+            return None
+        path = Path(out.value) if out.value else None
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(out)
+    return path if path and path.is_dir() else None
+
+
 def known_folder(name: str) -> Path | None:
-    """'downloads', 'my documents', 'Desktop' -> the real folder, preferring OneDrive's copy
-    when Windows keeps Desktop/Documents/Pictures there."""
+    """'downloads', 'my documents', 'Desktop' -> the real folder: where Windows keeps it (even moved to another
+    drive), else OneDrive's copy or the one in the home folder."""
     key = name.strip().lower().removeprefix("my ").strip()
     if key not in KNOWN_FOLDERS:
         return None
+    if (found := _windows_folder(key)) is not None:
+        return found
     for base in (home() / "OneDrive", home()):
         path = base / key.capitalize()
         if path.is_dir():
@@ -124,6 +236,38 @@ def known_folder(name: str) -> Path | None:
 
 
 # ---- the assistant's own small files (reminders, notes, Google login) -------------
+
+
+DRIVE_FIXED = 3  # GetDriveTypeW: a disk in the laptop (not a USB stick, CD or network share)
+
+
+def fixed_drives() -> list[Path]:
+    """C:\\, D:\\... the laptop's own disks."""
+    if sys.platform != "win32":
+        return [Path("/")]
+    import ctypes
+
+    kind = ctypes.windll.kernel32.GetDriveTypeW
+    return [Path(d) for d in os.listdrives() if kind(d) == DRIVE_FIXED]
+
+
+# 'D drive', 'D:', 'డి డ్రైవ్', 'डी ड्राइव' -> D:\
+_LETTER_SAID = {"సి": "c", "డి": "d", "ఇ": "e", "ఎఫ్": "f", "జి": "g", "सी": "c", "डी": "d", "ई": "e", "एफ": "f",
+                "जी": "g", "see": "c", "dee": "d"}
+_DRIVE = re.compile(r"^(?:the |my )?(?:(?P<colon>[a-z]):[\\/]?|(?P<said>[a-z]|\S+)\s*(?:drive|డ్రైవ్|ड्राइव)"
+                    r"(?:\s*(?:లో|में|मे))?)$", re.IGNORECASE)
+
+
+def drive(name: str) -> Path | None:
+    m = _DRIVE.match((name or "").strip())
+    if not m:
+        return None
+    letter = m["colon"] or m["said"]
+    letter = _LETTER_SAID.get(letter.lower(), letter.lower())
+    if len(letter) != 1 or not letter.isalpha():
+        return None
+    root = Path(f"{letter.upper()}:\\") if sys.platform == "win32" else Path("/")
+    return root if root.is_dir() else None
 
 
 def data_dir() -> Path:

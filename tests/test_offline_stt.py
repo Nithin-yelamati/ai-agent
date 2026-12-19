@@ -127,6 +127,18 @@ def test_deepgram_first_then_vosk_when_it_cant_be_reached(monkeypatch):
     assert run(hanging.open("en-IN", "nova-3", None)) == "vosk session"
 
 
+def test_a_conversation_heard_offline_goes_back_to_deepgram():
+    clock = [0.0]
+    deepgram = Deepgram(fail="TimeoutError")
+    stt = offline_stt.FallbackSTT(deepgram, Offline(), clock=lambda: clock[0])
+    session = run(stt.open("en-IN", "nova-3", None))
+    assert not stt.should_reopen(session)  # only just failed
+    clock[0] += offline_stt.BACK_ONLINE_AFTER + 1
+    assert not stt.should_reopen("deepgram session")  # a good session is never dropped
+    deepgram.fail = None
+    assert stt.should_reopen(session) and run(stt.open("en-IN", "nova-3", None)) == "deepgram session"
+
+
 def test_only_switched_on_when_vosk_and_a_model_are_there(monkeypatch):
     deepgram = Deepgram()
     monkeypatch.setitem(sys.modules, "vosk", None)  # not installed

@@ -71,6 +71,10 @@ COORDINATOR_INSTRUCTIONS = """You are {owner}'s personal voice assistant, an AI.
 
 How to reply:
 - One or two short sentences. No lists, no markdown, no emojis.{address_rule}
+- Talk like a person helping a friend, not a machine. After doing something, say what you did in a few words
+  ("Opened WhatsApp.", "Volume's at 50.", "వాల్యూమ్ 50 కి పెట్టాను.", "आवाज़ 50 पर कर दी।"), never just
+  "Done". Vary your words; don't start every reply the same way. Telugu and Hindi as people speak them at
+  home, not formal written words.
 - Never mention agents, tools or confirmation ids: speak as one assistant ("Should I call Amma...?").
 - Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
   If {owner} mixes Telugu or Hindi with English, reply the same way.
@@ -91,6 +95,11 @@ How to work:
   account", "which Chrome profiles are there") is open_browser_profile / list_browser_profiles, never
   open_app or open_website. Pass the name or email as said (spoken digits as digits), and the site if
   one was asked for. If several match, read them out and ask which one.
+- "Save this file / the file on the screen" is press_shortcut save (the window in front), never find_file.
+  "Play the second video on the page / the first result" is play_shown_video, never play_youtube.
+- Never say what a page, the screen, comments, reviews or messages say without reading them first
+  (read_aloud or read_screen): read them out as they are, and if the text isn't there, say so. Never
+  make up a name, a comment or a review.
 - Use web_search only when {owner} asks you to search or look something up online. Never open a
   search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
 - "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
@@ -131,6 +140,8 @@ Confirmations:
   with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
   original_request that are still left; if {owner} said no, skip the steps that depended on it.
 - If you can't do something, say so plainly. Never claim something was done unless a tool said so.
+- Words that aren't a request ("I don't know", "hmm", "wait", "one second", talk to someone else in the room) get
+  a short reply or none: never repeat the last action for them (18 Dec: "I don't know" opened YouTube again).
 - If {owner} asks for the same thing again, do it again with the tool. Never answer that it's
   "already open" or "already done": your earlier reply may not have worked.
 - An agent's result has tools_used: what it really did. Trust that, not its summary. If none of
@@ -188,6 +199,11 @@ Reply with JSON only: {{"summary": "<one sentence for {owner}, in English, with 
 END_TOKEN = "[END]"
 MAX_TASK_TURNS = 10  # the other person's replies before we politely wrap up anyway (room for a real conversation)
 
+OUT_FOR_TODAY = {  # Gemini's free requests for the day are used up: say so plainly, not "try in a minute"
+    "en-IN": "My online AI has used up today's free limit. Quick commands still work; the rest will after it resets.",
+    "hi-IN": "मेरी ऑनलाइन AI की आज की मुफ़्त सीमा खत्म हो गई। छोटे कमांड अब भी चलेंगे, बाकी सीमा रीसेट होने के बाद।",
+    "te-IN": "నా ఆన్‌లైన్ AI కి ఈరోజు ఉచిత పరిమితి అయిపోయింది. చిన్న కమాండ్స్ పనిచేస్తాయి, మిగతావి రీసెట్ అయ్యాక.",
+}
 RATE_LIMITED = {
     "en-IN": "I'm getting too many requests right now. Please try again in a minute.",
     "hi-IN": "अभी बहुत सारे अनुरोध आ रहे हैं। कृपया एक मिनट बाद फिर से कोशिश करें।",
@@ -199,19 +215,22 @@ GO_AHEAD = {
     "te-IN": "ముందుకు వెళ్ళమంటారా?",
 }
 TOO_MANY_STEPS = {
-    "en-IN": "That was too much for one go. Please ask me the rest separately.",
-    "hi-IN": "यह एक बार में बहुत ज़्यादा था। कृपया बाकी अलग से पूछिए।",
-    "te-IN": "ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి.",
+    "en-IN": "I couldn't finish all of that in one go. What should I do first?",
+    "hi-IN": "यह सब एक साथ पूरा नहीं कर पाया। पहले क्या करूँ?",
+    "te-IN": "అదంతా ఒకేసారి పూర్తి చేయలేకపోయాను. ముందు ఏది చేయమంటారు?",
 }
-WORKING = {  # a laptop request that takes a while: say so at once, finish it in the background
-    "en-IN": "On it{address}. I'll tell you when it's done.",
-    "hi-IN": "ठीक है{address}, कर रहा हूँ। हो जाने पर बताऊँगा।",
-    "te-IN": "సరే{address}, చేస్తున్నాను. అయ్యాక చెబుతాను.",
+# A request that takes a while: one short line at once, varied, then the result when it's done. (18 Dec: "On it,
+# sir. I'll tell you when it's done." was 24% of everything Jarvis said, and the answer often came a second later.)
+WORKING_LINES = {
+    "en-IN": ["One moment.", "Working on it.", "Give me a second.", "Just a moment.", "On it."],
+    "hi-IN": ["एक पल।", "देख रहा हूँ।", "बस एक सेकंड।", "कर रहा हूँ।"],
+    "te-IN": ["ఒక్క నిమిషం.", "చూస్తున్నాను.", "ఒక్క సెకను.", "చేస్తున్నాను."],
 }
+WORKING = {lang: lines[0] for lang, lines in WORKING_LINES.items()}
 ADDED = {  # said while a background request is running: it joins that request (Inbox)
-    "en-IN": "Okay{address}, I'll do that too.",
-    "hi-IN": "ठीक है{address}, वह भी कर दूँगा।",
-    "te-IN": "సరే{address}, అది కూడా చేస్తాను.",
+    "en-IN": "Okay, that too.",
+    "hi-IN": "ठीक है, वह भी।",
+    "te-IN": "సరే, అది కూడా చేస్తాను.",
 }
 STOPPED = {  # "stop" while a background request is running: it was cancelled
     "en-IN": "Okay{address}, I've stopped that.",
@@ -276,17 +295,52 @@ _NO = frozenset({
 _ANSWER_FILLERS = frozenset({"jarvis", "hey", "please", "sir", "ji", "జీ", "సార్", "ప్లీజ్", "प्लीज़", "सर"})
 
 
-def clear_answer(text: str) -> bool | None:
-    """True / False for a plain yes / no ("Go ahead.", "సరే", "नहीं"), None for anything else."""
+def _plain_answer(text: str) -> bool | None:
     words = [w for w in _STOP_PUNCT.sub(" ", (text or "").lower()).split() if w not in _ANSWER_FILLERS]
     if not words or len(words) > 4:
         return None
     said = " ".join(words)
-    if said in _YES:
-        return True
-    if said in _NO:
-        return False
+    return True if said in _YES else False if said in _NO else None
+
+
+_SENTENCES = re.compile(r"(?<=[.!?।,])\s+")
+# The only words that count at the end of a half-heard sentence ("go", "do it" and "ok" are in other sentences too).
+_FIRM = {"yes": True, "yeah": True, "yep": True, "avunu": True, "haan": True, "అవును": True, "हाँ": True, "हां": True,
+         "no": False, "nope": False, "vaddu": False, "nahi": False, "వద్దు": False, "नहीं": False}
+
+
+def clear_answer(text: str) -> bool | None:
+    """True / False for a yes / no, also with noise before it ("thirty seven. Yes."), None for anything else.
+    The noise is never more than noise: it can't change what is being confirmed."""
+    if (whole := _plain_answer(text)) is not None:
+        return whole
+    parts = [p for p in _SENTENCES.split((text or "").strip()) if p.strip()]
+    if len(parts) > 1:
+        last, first = _plain_answer(parts[-1]), _plain_answer(parts[0])
+        if last is not None and not _ASKS_TO_ACT.search(" ".join(parts[:-1])):
+            return last
+        if first is False and not _ASKS_TO_ACT.search(" ".join(parts[1:])) and len(" ".join(parts[1:]).split()) <= 3:
+            return False
+    words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
+    if 2 <= len(words) <= 4 and words[-1] in _FIRM and not _ASKS_TO_ACT.search(text) and "say" not in words:
+        return _FIRM[words[-1]]
     return None
+
+
+def only_noise(text: str) -> bool:
+    """A few words that are no answer, no question and no request: half-heard speech while a yes is awaited."""
+    words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
+    return 0 < len(words) <= 5 and not _ASKS_TO_ACT.search(text) and not _CHANGES_IT.search(text)
+
+
+_CHANGES_IT = re.compile(
+    r"\b(?:instead|change|rather|say|add|make it|not|but|what|who|which|when|where|why|how|tell|actually|wait|"
+    r"first|after|message is|write)\b|\?|బదులు|మార్చ|కాదు|ఏంటి|ఎవరు|అని|बदल|के बजाय|क्या|कौन|लिख", re.IGNORECASE)
+SAY_YES_OR_NO = {
+    "en-IN": "Sorry, I didn't catch that. {question} Yes or no?",
+    "te-IN": "క్షమించండి, సరిగ్గా వినిపించలేదు. {question} అవునా, వద్దా?",
+    "hi-IN": "माफ़ कीजिए, ठीक से सुनाई नहीं दिया। {question} हाँ या नहीं?",
+}
 
 
 ANSWERED_MARK = "It is already applied"
@@ -357,9 +411,15 @@ class InboxLLM:
 _CLAIM = re.compile(
     r"\b(opening|closing|searching|playing|launching|switching to|turning (on|off)|starting|sending|"
     r"calling|setting (the |an? |your )?(volume|alarm|reminder|brightness|timer))\b"
-    r"|\bI'?ve (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
+    r"|\bI(?:'?ve| have) (opened|closed|played|set|turned|started|launched|sent|searched|switched)\b|^\s*done\b"
+    r"|\bI(?:'?ve| have) (reduced|lowered|increased|raised|muted|paused|stopped|changed|saved|added|deleted|"
+    r"removed|moved|renamed|copied|created|made|cleared|cancelled|canceled|forgotten|undone|put)\b"
+    r"|\bturned (it |the volume |the brightness )?(up|down)\b"
     r"|చేస్తున్నాను|చేశాను|చేసాను|పెడుతున్నాను|పెట్టాను|తెరుస్తున్నాను|తెరిచాను"
-    r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी",
+    r"|[\u0C00-\u0C7F]+ించాను"  # Telugu "I did it": తగ్గించాను, పెంచాను, ఆపాను; not ఉన్నాను / బాగున్నాను ("I am")
+    r"|(?<![\u0C00-\u0C7F])(?!ఉన్నాను|బాగున్నాను|బాగానే)[\u0C00-\u0C7F]+ాను(?=[\s.!,]|$)"
+    r"|रहा हूँ|रही हूँ|रहा हूं|रही हूं|कर दिया|कर दी|खोल दिया|खोल दी|घटा दिया|घटा दी|बढ़ा दिया|बढ़ा दी"
+    r"|बंद कर दिया|चला दिया|लगा दिया",
     re.I)
 CLAIM_NUDGE = ("You said {said!r} but called no tool, so nothing happened. If a tool can do it, call it now; "
                "otherwise say plainly that you can't.")
@@ -367,6 +427,21 @@ CLAIM_NUDGE = ("You said {said!r} but called no tool, so nothing happened. If a 
 
 def claims_action(text: str) -> bool:
     return bool(text) and bool(_CLAIM.search(text))
+
+
+# A bare "OK, sir" / "సరే, సర్." to a request is a claim too (18 Dec: 'ప్లేది ఫస్ట్ వీడియో' and 'వీడియో వాల్యూమ్ని
+# ఫిఫ్టీ పర్సెంట్కి తగ్గియండి' got 'సరే, సర్.' and nothing was done).
+_BARE_OK = re.compile(r"^\s*(?:ok(?:ay)?|sure|alright|right|yes|done|సరే|ఓకే|అలాగే|ठीक है|ओके|अच्छा|हाँ|हां)"
+                      r"[,.!\s]*(?:sir|సర్|సార్|सर)?[.!\s]*$", re.IGNORECASE)
+_ASKS_TO_ACT = re.compile(
+    r"\b(?:play|open|close|mute|unmute|volume|pause|resume|start|send|call|type|search|show|set|turn|"
+    r"delete|move|rename|copy|paste|press|click|increase|decrease|reduce|raise|lower|skip|refresh|reload)\b"
+    r"|ప్లే|ఓపెన్|పెంచ|తగ్గి|తగ్గించ|పెట్ట|చేయండి|చెయ్యి|చేయి|నొక్క|మ్యూట్|ఆప|పంప|వెతుకు|తెరువు"
+    r"|करो|कर दो|चलाओ|खोलो|बंद|बढ़ा|घटा|भेजो|दबाओ|लगाओ|म्यूट", re.IGNORECASE)
+
+
+def bare_ok_to_a_request(reply: str, said: str) -> bool:
+    return bool(_BARE_OK.match(reply or "")) and bool(_ASKS_TO_ACT.search(said or ""))
 
 
 class ActLLM:
@@ -384,7 +459,9 @@ class ActLLM:
         first_step = bool(messages) and messages[-1].role == "user"  # no tool has run in this request yet
         if first_step and ANSWERED_MARK in messages[-1].content:  # a yes was applied in code: "Done" is true
             return response
-        if not (first_step and tools and not response.tool_calls and claims_action(response.text)):
+        said = messages[-1].content.split("\n\nContext:")[0] if messages else ""
+        claimed = claims_action(response.text) or bare_ok_to_a_request(response.text, said)
+        if not (first_step and tools and not response.tool_calls and claimed):
             return response
         log.info("coordinator claimed an action without a tool (%r): asking again", response.text[:80])
         # Without the earlier turns: their plain-text "Opening Edge." replies are what it copies.
@@ -515,8 +592,42 @@ def address_rule(owner: str, address: str) -> str:
     """Prompt line for how to address the owner, e.g. 'sir' instead of their name."""
     if not address:
         return ""
-    return (f'\n- When you talk to {owner}, call them "{address}" (e.g. "Done, {address}."), never by their '
-            f"name. Use {owner}'s name only when speaking to someone else.")
+    return (f'\n- Call {owner} "{address}" now and then (a greeting, a question, after something big), not in every '
+            f"reply; never by their name. In Telugu write it సర్, in Hindi सर. Use {owner}'s name only when speaking "
+            "to someone else.")
+
+
+def working_line(language: str) -> str:
+    import random
+
+    lines = WORKING_LINES.get(language) or WORKING_LINES["en-IN"]
+    return random.choice(lines)
+
+
+ADDRESS_IN = {"te-IN": "సర్", "hi-IN": "सर"}
+_ADDRESS_WORDS = r"(?:sir|సర్|సార్|सर)"
+_ADDRESS_LEAD = re.compile(rf"^\s*{_ADDRESS_WORDS}\s*[,!]\s*", re.IGNORECASE)  # "Sir, ..." (not "Sir Isaac")
+_ADDRESS_INNER = re.compile(rf"(?:,\s*|\s+){_ADDRESS_WORDS}(?=[\s.,!?।]|$)", re.IGNORECASE)
+
+
+def tidy_reply(text: str, language: str, address: str, recent: list[str]) -> str:
+    """'sir' now and then, in the reply's own script: once at most, and not when one of the last two replies had it
+    (18 Dec: 'సరే, sir, చేస్తున్నాను.' and a 'sir' in nearly every reply)."""
+    if not text or not address or address.lower() != "sir":
+        return text
+    lead = _ADDRESS_LEAD.match(text)
+    body = text[lead.end():] if lead else text
+    if not lead and not _ADDRESS_INNER.search(body):
+        return text
+    said_lately = any(re.search(rf"(?:^|[\s,]){_ADDRESS_WORDS}(?=[\s.,!?।]|$)", r or "", re.IGNORECASE)
+                      for r in recent[-2:])
+    word = ADDRESS_IN.get(language, "sir")
+    keep = not said_lately
+    out = _ADDRESS_INNER.sub("", body)  # every 'sir' out first...
+    out = re.sub(r"\s+([.,!?।])", r"\1", out).strip()
+    if keep:  # ...then one back, at the end of the first sentence ("It's done, sir. ...")
+        out = re.sub(r"([.!?।])", rf", {word}\1", out, count=1) if re.search(r"[.!?।]", out) else f"{out}, {word}"
+    return out[:1].upper() + out[1:] if out[:1].isascii() else out
 
 
 AgentsFactory = Callable[[], list[Agent]]
@@ -536,11 +647,22 @@ FAST_TOOLS = frozenset({
     "list_emails", "read_email", "open_email",
     # also common, and one call each: asking a specialist costs 2 more Gemini round-trips
     "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text",
+    "list_folder", "recent_files",
+    # the live test (18 Dec): without these the coordinator answered from its head ("I have saved your phone
+    # number", "I have deleted the folder") or used the wrong tool
+    "system_usage", "recent_activity", "suggest_routines", "largest_files", "download_status", "list_watches",
+    "cancel_watch", "save_my_details", "get_my_details", "forget_my_detail", "clear_done_todos",
+    "undo_file_change", "youtube_choices",
     "lock_screen", "set_wifi", "set_bluetooth", "radio_status", "cancel_reminder",
     "add_note", "find_notes", "add_todo", "list_todos", "complete_todo",
     "list_events", "create_event", "get_news", "morning_briefing", "send_to_my_phone",
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
-    "recent_activity", "send_file_to_my_phone", "self_check", "video_control", "browser_control",
+    "send_file_to_my_phone", "self_check", "video_control", "browser_control",
+    "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
+    "quit_jarvis", "what_went_wrong", "check_laptop", "scan_for_viruses", "open_settings",
+    "tab_control", "close_tab", "switch_tab_to", "window_control", "open_folder",
+    # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
+    "send_whatsapp_to", "send_whatsapp", "read_whatsapp", "open_whatsapp_chat",
 })
 
 
@@ -598,10 +720,13 @@ class CoordinatorBrain:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> CoordinatorBrain:
+        from app.agents.backup_llm import BackupLLM, with_backup
         from app.agents.gemini import GeminiLLM
 
         usage = UsageTracker()
-        specialist = GeminiLLM.from_settings(settings)
+        backup = BackupLLM(owner=settings.owner_name, address=settings.owner_address)
+        # one for both: a model found resting is skipped by every agent
+        specialist = with_backup(GeminiLLM.from_settings(settings), backup)
 
         def agents() -> list[Agent]:
             # Built on first use: the voice container itself creates this brain, so asking for
@@ -626,7 +751,8 @@ class CoordinatorBrain:
             log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
             store = FileMemoryStore()
             routines = FileRoutineStore()
-        return cls(llm=GeminiLLM.from_settings(settings, coordinator=True), call_llm=specialist,
+        return cls(llm=with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup),
+                   call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),
                    routines=routines)
@@ -786,7 +912,7 @@ class CoordinatorBrain:
             self._jobs[ctx.call_id] = task
             task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
-            yield _localized(WORKING, ctx.language).format(address=self._address())
+            yield working_line(ctx.language)
         finally:
             if not handed_off and not task.done():
                 task.cancel()  # interrupted before we said "on it": drop it, like before
@@ -861,14 +987,19 @@ class CoordinatorBrain:
                 log.debug("couldn't check the lock screen", exc_info=True)
         token = LOCKED.set(locked)
         try:
-            return await self._reply(ctx, history, user_text, inbox)
+            reply = await self._reply(ctx, history, user_text, inbox)
         finally:
             LOCKED.reset(token)
+        recent = [t.text for t in history if t.role == "assistant"]
+        return tidy_reply(reply, ctx.language or "en-IN", self.owner_address, recent)
 
     async def _reply(self, ctx: CallContext, history: list[Turn], user_text: str,
                      inbox: Inbox | None = None) -> str:
         if inbox is not None:
             _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
+        from app.agents.base import SAID
+
+        SAID.set(user_text)  # tools that need certain words ("remember") check them (base.said_for)
         context: dict = {
             "language": LANGUAGE_NAMES.get(ctx.language, ctx.language),
             "now": self.clock().strftime("%A %d %B %Y, %I:%M %p"),
@@ -893,6 +1024,9 @@ class CoordinatorBrain:
                 confirmation_id=pending["confirmation_id"], approved=answer)
             log.info("confirmation %s answered %s in code", pending["confirmation_id"], answer)
             said = f"{user_text}\n\n{answered_note(pending, answer, applied)}"
+        elif pending and only_noise(user_text) and pending.get("question"):
+            # "Fitness wants that." while "Send this?" waits: asked again, and never taken as the message's words
+            return _localized(SAY_YES_OR_NO, ctx.language).format(question=pending["question"])
         elif pending:
             context["pending_confirmation"] = pending
         messages = _messages(history)
@@ -918,9 +1052,24 @@ class CoordinatorBrain:
         self._update_pending(ctx.call_id, result, request, ran)
         if result.error == "max_steps":
             return _localized(TOO_MANY_STEPS, ctx.language)
+        if result.error and result.error.startswith("llm_error") and applied is not None:
+            # the yes / no was carried out already; only the wording failed ("sent" must not become "I couldn't")
+            done = str(applied.get("summary") or "").strip()
+            if done and applied.get("ok", True):
+                return done
         if result.error and result.error.startswith("llm_error"):
+            if _is_daily_limit(result.error):
+                return _localized(OUT_FOR_TODAY, ctx.language)
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
         reply = result.summary or _localized(UNAVAILABLE, ctx.language)
+        if not _asked_now(result):
+            from app.agents.honesty import honest
+
+            ran = {**result.data, "the answer": applied} if applied is not None else result.data
+            checked = honest(reply, user_text, ran, ctx.language or "en-IN")
+            if checked != reply:
+                log.warning("not said, nothing had run: %r", reply[:100])
+                return checked
         if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
             reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
@@ -1059,6 +1208,10 @@ def _messages(history: list[Turn]) -> list[LLMMessage]:
 
 def _is_rate_limit(error: str) -> bool:
     return "429" in error or "RESOURCE_EXHAUSTED" in error
+
+
+def _is_daily_limit(error: str) -> bool:
+    return "per day" in error.lower() or "PerDay" in error
 
 
 def _localized(texts: dict[str, str], language: str) -> str:

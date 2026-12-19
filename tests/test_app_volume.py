@@ -85,7 +85,7 @@ def test_volume_tools_change_the_playing_app_first(monkeypatch):
 
 def test_no_pycaw_means_no_sessions(monkeypatch):
     monkeypatch.setattr(app_volume, "_com", lambda: None)
-    assert app_volume.other_sessions() == [] and app_volume.playing_apps() == []
+    assert app_volume.other_sessions() == []
     assert time.monotonic()  # nothing to wait for
 
 

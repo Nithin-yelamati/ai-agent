@@ -750,3 +750,121 @@ def test_after_the_pause_half_a_sentence_is_still_answered(monkeypatch):
         await a.close()
 
     asyncio.run(scenario())
+
+
+def test_transcripts_in_a_script_the_owner_doesnt_speak_are_noise():
+    from app.desktop.assistant import _foreign
+
+    for noise in ("ಹ್ಮ್ ಕೈಂದ್ರು ಅಂತಂಗೆ ಕ್ಲಿಕ್", "Привет мир"):  # Kannada / Cyrillic: from room noise in the log
+        assert _foreign(noise)
+    for said in ("వాల్యూమ్ పెంచు", "आवाज़ बढ़ाओ", "open YouTube", "Play Бутта song", "pi r či na", "123"):
+        assert not _foreign(said), said
+
+
+def test_noise_in_another_script_neither_interrupts_nor_becomes_a_command():
+    async def scenario():
+        a, stt, tts, out, store, events = make(followup_seconds=1.0, max_turn_seconds=2.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        await say(stt, "ಹ್ಮ್ ಕೈಂದ್ರು ಅಂತಂಗೆ ಕ್ಲಿಕ್")
+        await asyncio.sleep(0.1)
+        assert tts.spoken == [] and a.state is State.LISTENING  # ignored: still waiting for the owner
+        await say(stt, "what time is it")
+        await a.wait_idle()
+        assert tts.spoken == ["Echo what time is it."]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+def test_an_answer_to_jarvis_question_is_never_room_talk():
+    class AskBrain:
+        def __init__(self):
+            self.heard = []
+
+        def opening(self, ctx):
+            return _nothing()
+
+        async def respond(self, ctx, history, text):
+            self.heard.append(text)
+            yield "Which video should I play, sir?" if len(self.heard) == 1 else "Playing it."
+
+        async def summarize(self, ctx, history):
+            return None
+
+    async def scenario():
+        brain = AskBrain()
+        a, stt, tts, out, store, events = make(brain=brain, followup_seconds=1.0, max_turn_seconds=3.0)
+        await a.on_wake()
+        await asyncio.sleep(a._beep_seconds + 0.05)
+        await say(stt, "play the second video on youtube")
+        await a.wait_idle()
+        await until(lambda: a.state is State.LISTENING)
+        await say(stt, "the second video that's showing on the home page right now")  # 11 words, no "Jarvis"
+        await a.wait_idle()
+        assert brain.heard[-1] == "the second video that's showing on the home page right now"
+        await a.close()
+
+    asyncio.run(scenario())
+
+
+async def _nothing():
+    return
+    yield
+
+
+def test_a_lost_speaker_is_noticed_once_and_restarts_the_audio(monkeypatch, caplog):
+    """18 Dec 22:05: 'There is no driver installed' for every sentence, and every reply silent."""
+    import argparse
+
+    import pytest
+
+    from app.desktop import __main__ as desktop
+    from app.desktop import audio
+
+    class Gone(FakeStream):
+        def write(self, data):
+            raise OSError("There is no driver installed on your system.")
+
+    class Mic:
+        def __init__(self, loop, device):
+            self.queue = asyncio.Queue()
+            self.queue.put_nowait(b"frame")
+
+        def start(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio, "MicInput", Mic)
+
+    async def scenario():
+        spk = SpeakerOutput(24000, stream=Gone())
+        assert not spk.broken
+        spk.play(b"\x00\x00" * 5000)
+        spk.play(b"\x00\x00" * 5000)
+        await asyncio.wait_for(spk.drain(), 2)  # never hangs on a dead speaker
+        assert spk.broken and caplog.text.count("the speaker stopped working") == 1
+        args = argparse.Namespace(input_device=None, mode="push-none")
+        with pytest.raises(desktop.MicStopped):  # the quiet restart that re-reads the devices
+            await desktop._voice_loop(argparse.Namespace(output=spk), args, None, detector=object())
+        spk.close()
+
+    asyncio.run(scenario())
+
+
+def test_the_next_turn_is_heard_by_deepgram_again_after_an_offline_spell():
+    async def scenario():
+        stt = FakeSTT()
+        a, *_ = make(stt=stt, barge_in=True, beeps=False, followup_seconds=5)
+        await a.on_wake()
+        first = a._stt
+        stt.should_reopen = lambda session: session is first
+        a._words.append("hello there")
+        await a._end_user_turn()
+        await until(lambda: a._stt is not None)
+        assert a._stt is not first
+        await a.close()
+
+    asyncio.run(scenario())

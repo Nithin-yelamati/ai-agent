@@ -17,16 +17,19 @@ import re
 from urllib.parse import urlencode
 
 from app.agents.base import Tool, params
-from app.tools._shell import NOT_WINDOWS, foreground_title, is_windows
+from app.tools._shell import NOT_WINDOWS, bring_to_front, foreground_title, is_windows
 from app.tools._shell import foreground_exe as foreground_app
 
 VK_RETURN = 0x0D
+VK_ESCAPE = 0x1B
 KEYEVENTF_KEYUP = 0x2
 LOAD_SECONDS = 4.0  # WhatsApp needs a moment to open the chat
 WAIT_FOR_FRONT = 15.0  # seconds to wait for WhatsApp to start and come to the front
 POLL_SECONDS = 0.5
+NUDGE_EVERY = 1.5  # seconds between attempts to bring an open WhatsApp up from behind
 WHATSAPP_CONFIRM = 'Send this WhatsApp to {name}: "{text}"?'
 COLD_START_EXTRA = 2.0  # after a slow start, the chat itself still needs a moment
+ALREADY_OPEN_SETTLE = 0.5  # switched to a running WhatsApp: its chat list is already there (18 Dec: 4 s every time)
 
 
 def full_number(phone: str) -> str | None:
@@ -63,6 +66,13 @@ def _press_enter() -> None:
     ctypes.windll.user32.keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0)
 
 
+def _press_escape() -> None:
+    import ctypes
+
+    ctypes.windll.user32.keybd_event(VK_ESCAPE, 0, 0, 0)
+    ctypes.windll.user32.keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0)
+
+
 async def _open_chat(phone: str, text: str) -> dict | None:
     if not is_windows():
         return NOT_WINDOWS
@@ -80,17 +90,22 @@ async def _in_front() -> bool:
     return "whatsapp" in (await asyncio.to_thread(foreground_app)).lower()
 
 
-async def _wait_until_in_front() -> bool:
+async def _wait_until_in_front(load: float | None = None) -> bool:
     """Wait for WhatsApp to come to the front (a cold start can take 10 seconds), then for the chat to
-    load: at least LOAD_SECONDS after opening, or COLD_START_EXTRA more if it came up late."""
+    load: at least `load` seconds after opening, or COLD_START_EXTRA more if it came up late."""
+    load = LOAD_SECONDS if load is None else load
     loop = asyncio.get_running_loop()
     start = loop.time()
+    nudged = start
     while not await _in_front():
         if loop.time() - start >= WAIT_FOR_FRONT:
             return False
+        if loop.time() - nudged >= NUDGE_EVERY:  # open but stuck behind (Windows only flashed it): bring it up
+            nudged = loop.time()
+            await asyncio.to_thread(bring_to_front, "whatsapp")
         await asyncio.sleep(POLL_SECONDS)
     waited = loop.time() - start
-    await asyncio.sleep(LOAD_SECONDS - waited if waited < LOAD_SECONDS else COLD_START_EXTRA)
+    await asyncio.sleep(load - waited if waited < load else COLD_START_EXTRA)
     return True
 
 
@@ -117,6 +132,8 @@ async def open_whatsapp_chat(phone: str) -> dict:
 WEB_READY_SECONDS = 30.0  # WhatsApp Web can take a while to load the chats
 SEARCH_SETTLE = 1.5  # the results list updates as the name is typed
 OPEN_SETTLE = 1.2
+SEARCH_BOX_WAIT = 5.0  # seconds to look for the app's search box (still drawing, or an old search in it)
+SEARCH_BOX_POLL = 0.4
 LOGGED_OUT = ("scan the qr", "scan to log in", "steps to log in", "log in with phone", "link with phone",
               "use whatsapp on your computer", "log into whatsapp")
 SEARCH_LABELS = ("search or start a new chat", "search or start new chat", "search input textbox", "search")
@@ -219,22 +236,64 @@ def screen_lines(words: list[dict]) -> str:
 
 
 async def _app_search_box() -> int | dict:
-    """WhatsApp Desktop: click the search box above the chat list (read off the screen). Returns its y."""
+    """WhatsApp Desktop: click the search box above the chat list. Returns its y (the results are below it).
+
+    It's found by its grey "Search..." words, which are gone while an earlier search is still typed in it (19 Dec:
+    "Nithin" was left there, and every chat after that got "I can't see WhatsApp's search box"). So: ask Windows
+    for the box by name too, clear the old search with Esc, and keep looking for a few seconds."""
     from app.tools import screen
 
-    words = await _whatsapp_words("")
-    if isinstance(words, dict):
-        return words
-    if _logged_out(" ".join(w["text"] for w in words)):
-        return {"error": "WhatsApp isn't logged in on this laptop. Link it to your phone once "
-                         "(WhatsApp > Linked devices), then ask again."}
-    for label in SEARCH_LABELS:
-        found = sorted(screen.find_text(words, label), key=lambda m: (m["y"], m["x"]))
-        if found:
-            if problem := await _click_in_whatsapp(found[0]["x"], found[0]["y"], ""):
+    loop = asyncio.get_running_loop()
+    start, cleared = loop.time(), False
+    while True:
+        words = await _whatsapp_words("")
+        if isinstance(words, dict):
+            return words
+        if _logged_out(" ".join(w["text"] for w in words)):
+            return {"error": "WhatsApp isn't logged in on this laptop. Link it to your phone once "
+                             "(WhatsApp > Linked devices), then ask again."}
+        for label in SEARCH_LABELS:
+            found = sorted(screen.find_text(words, label), key=lambda m: (m["y"], m["x"]))
+            if found:
+                if problem := await _click_in_whatsapp(found[0]["x"], found[0]["y"], ""):
+                    return problem
+                return found[0]["y"]
+        below = await _named_search_box()
+        if below is not None:
+            return below
+        if loop.time() - start >= SEARCH_BOX_WAIT:
+            return {"error": "I can't see WhatsApp's search box. Is WhatsApp open and showing the chats?"}
+        if not cleared:
+            cleared = True
+            if problem := await _clear_search():
                 return problem
-            return found[0]["y"]
-    return {"error": "I can't see WhatsApp's search box. Is WhatsApp open and showing the chats?"}
+        await asyncio.sleep(SEARCH_BOX_POLL)
+
+
+async def _named_search_box() -> int | dict | None:
+    """The search box as Windows knows it (also when it has text in it), clicked: its lower edge, or None."""
+    from app.tools import uia
+
+    got = await uia.window_elements()
+    if isinstance(got, dict):
+        return None
+    boxes = [e for e in got[1] if e.type in ("Edit", "ComboBox") and e.on_screen
+             and any(label in e.name.lower() for label in SEARCH_LABELS)]
+    if not boxes:
+        return None
+    if not await _still_whatsapp(""):
+        return {"error": AWAY}
+    box = min(boxes, key=lambda e: e.y)
+    await uia.click(box)
+    return box.y + box.h
+
+
+async def _clear_search() -> dict | None:
+    """Esc, only while WhatsApp is in front: no old search is left for the next request."""
+    if not await _still_whatsapp(""):
+        return {"error": AWAY}
+    await asyncio.to_thread(_press_escape)
+    return None
 
 
 async def _open_whatsapp(browser: str) -> dict | None:
@@ -245,12 +304,13 @@ async def _open_whatsapp(browser: str) -> dict | None:
     if browser:
         out = await browsers.open_website("whatsapp web", browser=browser)
         return out if "error" in out else None
-    if "switched_to" not in await apps.switch_to_app("WhatsApp"):
+    running = "switched_to" in await apps.switch_to_app("WhatsApp")
+    if not running:
         out = await apps.open_app("WhatsApp")
         if "error" in out:
             return {"error": "WhatsApp Desktop isn't installed. Say which browser has WhatsApp Web, "
                              "e.g. 'on WhatsApp in Chrome'."}
-    if not await _wait_until_in_front():
+    if not await _wait_until_in_front(ALREADY_OPEN_SETTLE if running else None):
         return {"error": "WhatsApp didn't come to the front. Open it once, then ask again."}
     return None
 
@@ -300,10 +360,12 @@ async def whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
     if isinstance(words, dict):
         return words
     chat = pick_chat(words, name, below)
+    if not isinstance(chat, dict) and not browser:
+        await _clear_search()
     if chat is None:
         return {"error": f"There's no WhatsApp chat called {name!r}. Say the name as it is saved, or the number."}
-    if isinstance(chat, list):
-        return {"error": f"Several chats match {name!r}. Which one?", "chats": chat}
+    if isinstance(chat, list):  # the names are in the sentence: the AI once asked only "Which Nithin chat?"
+        return {"error": f"Several chats match {name!r}: {', '.join(chat)}. Which one?", "chats": chat}
     if problem := await _click_in_whatsapp(chat["x"], chat["y"], browser):
         return problem
     await asyncio.sleep(OPEN_SETTLE)
@@ -339,22 +401,27 @@ async def read_whatsapp(name: str, browser: str = "") -> dict:
 
 def get_tools() -> list[Tool]:
     phone = {"type": "string", "description": "number with country code, e.g. +919876543210"}
-    chat_name = {"type": "string", "description": "the name as saved in WhatsApp"}
+    chat_name = {"type": "string", "description": "the whole name exactly as the owner said it, every word: "
+                                                  "'Nithin home' is 'Nithin home', never just 'Nithin'"}
     in_browser = {"type": "string", "description": "only if the owner named a browser (chrome, edge, brave, "
                                                    "firefox); leave out for the WhatsApp app"}
     return [
-        Tool("send_whatsapp", "Send a WhatsApp message from the laptop's WhatsApp Desktop app.",
+        Tool("send_whatsapp", "Send a WhatsApp message to a phone NUMBER from the laptop's WhatsApp app. For a "
+             "name use send_whatsapp_to. Never make the words up: if the owner didn't say what to send, ask.",
              params(["phone", "text"], phone=phone, text={"type": "string"}), send_whatsapp,
              confirm='Send this WhatsApp to {phone}: "{text}"?', timeout=30),
-        Tool("open_whatsapp_chat", "Open someone's WhatsApp chat on the laptop (to read or call them).",
+        Tool("open_whatsapp_chat", "Open someone's WhatsApp chat by phone NUMBER. For a name ('open Daddy's chat') "
+             "use read_whatsapp, which finds the chat by name in WhatsApp itself.",
              params(["phone"], phone=phone), open_whatsapp_chat),
         Tool("send_whatsapp_to",
-             "Send a WhatsApp message to a contact by name (no number needed), in the WhatsApp app or in "
-             "WhatsApp Web in the browser the owner names ('on WhatsApp in Chrome').",
+             "Send a WhatsApp message to a contact or group by name, as said (no number needed: WhatsApp's own "
+             "search finds it), in the WhatsApp app or in WhatsApp Web in the browser the owner names ('on "
+             "WhatsApp in Chrome'). Never make the words up: if the owner didn't say what to send, ask.",
              params(["name", "text"], name=chat_name, text={"type": "string"}, browser=in_browser),
              send_whatsapp_to, confirm=WHATSAPP_CONFIRM, timeout=90),
         Tool("read_whatsapp",
-             "Open a contact's or group's WhatsApp chat by name and return the messages on screen, to read "
-             "out or summarise. In the app, or WhatsApp Web in the browser the owner names.",
+             "Open a contact's or group's WhatsApp chat by name ('open Daddy's chat', 'what did Ravi say on "
+             "WhatsApp') and return the messages on screen, to read out or summarise. In the app, or WhatsApp "
+             "Web in the browser the owner names.",
              params(["name"], name=chat_name, browser=in_browser), read_whatsapp, timeout=90),
     ]

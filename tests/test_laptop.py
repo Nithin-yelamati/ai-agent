@@ -222,14 +222,12 @@ def test_brightness_on_a_screen_without_support(monkeypatch, windows):
     assert ps.calls[0][1] == {"level": "70"}
 
 
-def test_change_brightness_from_the_current_level(monkeypatch, windows):
-    ps = Recorder(done(" 60 "), done("ok"))
+def test_change_brightness_in_one_step(monkeypatch, windows):
+    ps = Recorder(done(" 80 "))
     monkeypatch.setattr(system, "powershell", ps)
     assert run(system.change_brightness(20)) == {"brightness": 80}
-    assert ps.calls[1][1] == {"level": "80"}
-    monkeypatch.setattr(system, "powershell", Recorder(done("90"), done("ok")))
-    assert run(system.change_brightness(30)) == {"brightness": 100}  # never above 100
-    monkeypatch.setattr(system, "powershell", Recorder(done("")))
+    assert len(ps.calls) == 1 and ps.calls[0][1] == {"by": "20"}  # PowerShell started once, not twice
+    monkeypatch.setattr(system, "powershell", Recorder(done("unsupported")))
     assert "can't be changed" in run(system.change_brightness(-20))["error"]
 
 
@@ -737,7 +735,8 @@ def test_laptop_tools_follow_the_contract():
     tools = laptop_tools()
     assert check_tools(tools) == []
     risky = {t.name for t in tools if t.confirm}
-    assert risky == {"close_app", "sleep_computer", "shutdown_computer", "restart_computer", "move_file",
+    assert risky == {"close_tab", "close_app",
+                     "sleep_computer", "shutdown_computer", "restart_computer", "move_file", "quit_jarvis",
                      "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
                      "press_on_page", "run_and_call_me",  # running a command asks first
                      "empty_recycle_bin"}  # files gone for good: asks first

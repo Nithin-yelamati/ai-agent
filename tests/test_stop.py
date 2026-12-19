@@ -3,7 +3,7 @@
 import asyncio
 
 from app.agents.base import AgentResult, Task
-from app.agents.coordinator import is_stop
+from app.agents.coordinator import WORKING_LINES, is_stop
 from app.contracts import CallContext
 from tests.test_coordinator import ScriptedLLM, call, local, say
 from tests.test_inbox import SlowLLM, ask, slow_brain
@@ -54,7 +54,7 @@ def test_stop_cancels_the_running_request():
                       say("Booked the 8 am train."))
         b, announced = slow_brain(llm, [web])
         b.quick_seconds = 0.02
-        assert await ask(b, "book the cheapest train to Delhi") == ["On it, sir. I'll tell you when it's done."]
+        assert await ask(b, "book the cheapest train to Delhi") in [[w] for w in WORKING_LINES["en-IN"]]
         await asyncio.sleep(0.15)  # the web agent is working
         assert web.started and not web.finished
         assert await ask(b, "Jarvis, stop") == ["Okay, sir, I've stopped that."]

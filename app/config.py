@@ -62,6 +62,9 @@ class Settings:
 
     # Gemini (app/agents/gemini.py). Each developer uses their own free key while coding.
     gemini_api_key: str = ""
+    # More free keys, comma-separated, each from a DIFFERENT Google project (the free limit is per project):
+    # used in turn when the key before has used today's free requests.
+    gemini_backup_keys: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"  # specialists: cheapest
     gemini_coordinator_model: str = ""  # empty = gemini_model; stronger only if routing is poor
     # comma-separated, tried in order when the main model answers 503 "high demand"; empty = none
@@ -128,6 +131,8 @@ class Settings:
             firebase_project_id=e("FIREBASE_PROJECT_ID", ""),
             brain_impl=e("BRAIN_IMPL", cls.brain_impl),
             gemini_api_key=e("GEMINI_API_KEY", ""),
+            gemini_backup_keys=",".join(k for k in (e("GEMINI_BACKUP_KEYS", ""), e("GEMINI_API_KEY_2", ""),
+                                                    e("GEMINI_API_KEY_3", "")) if k.strip()),
             gemini_model=e("GEMINI_MODEL", cls.gemini_model),
             gemini_coordinator_model=e("GEMINI_COORDINATOR_MODEL", ""),
             gemini_fallback_models=e("GEMINI_FALLBACK_MODELS", cls.gemini_fallback_models),

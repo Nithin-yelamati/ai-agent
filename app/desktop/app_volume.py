@@ -62,10 +62,6 @@ def other_sessions(only_playing: bool = True) -> list:
     return out
 
 
-def playing_apps() -> list[str]:
-    return sorted({_name(s) for s in other_sessions()} - {""})
-
-
 current_ducker = None  # the running assistant's Ducker: while it listens, "the video" is what it ducked
 
 
@@ -75,9 +71,10 @@ def _ducked_change(level_of) -> dict | None:
     if d is None or not d.ducked:
         return None
     with d._lock:
-        names, levels = set(), []
+        names, levels, at_max = set(), [], True
         for pid, (s, before, _low) in list(d._saved.items()):
             new = min(max(level_of(before), 0.0), 1.0)
+            at_max = at_max and before >= FULL and level_of(before) > before
             new_low = new * DUCK_TO
             try:
                 s.SimpleAudioVolume.SetMasterVolume(new_low, None)
@@ -88,7 +85,56 @@ def _ducked_change(level_of) -> dict | None:
             levels.append(round(new * 100))
     if not levels:
         return None
-    return {"apps": sorted(names - {""}), "volume": max(levels), "at_max": False}
+    return {"apps": sorted(names - {""}), "volume": max(levels), "at_max": at_max}
+
+
+FULL = 0.99  # an app at this level or more is at full volume: "louder" can't come from it
+
+
+# "The video's volume": these apps' own volume, playing or not (Windows doesn't always call a YouTube tab
+# "playing", and then "video volume up" turned the laptop up instead, 18 Dec log).
+MEDIA_APPS = {"brave", "chrome", "msedge", "firefox", "opera", "vlc", "video.ui", "microsoft.media.player",
+              "wmplayer", "spotify", "mpc-hc64", "mpc-hc", "potplayermini64", "mpv"}
+
+
+def media_sessions() -> list:
+    return [s for s in other_sessions(only_playing=False) if _name(s).lower() in MEDIA_APPS]
+
+
+def _media(level_of) -> dict | None:
+    ducked = _ducked_change(level_of)  # paused / ducked for listening: the level it goes back to
+    if ducked is not None:
+        return ducked
+    sessions = media_sessions()
+    if not sessions:
+        return None
+    levels, at_max = [], True
+    for s in sessions:
+        vol = s.SimpleAudioVolume
+        before = vol.GetMasterVolume()
+        new = min(max(level_of(before), 0.0), 1.0)
+        at_max = at_max and before >= FULL and level_of(before) > before  # louder asked, already at 100%
+        vol.SetMasterVolume(new, None)
+        levels.append(round(new * 100))
+    return {"apps": sorted({_name(s) for s in sessions} - {""}), "volume": max(levels), "at_max": at_max}
+
+
+def mute_media(mute: bool) -> list[str] | None:
+    """Mute or unmute the video / music apps' own sound (the browser, VLC...), not the laptop. None if none is open."""
+    sessions = media_sessions()
+    if not sessions:
+        return None
+    for s in sessions:
+        s.SimpleAudioVolume.SetMute(1 if mute else 0, None)
+    return sorted({_name(s) for s in sessions} - {""})
+
+
+def change_media(by: int) -> dict | None:
+    return _media(lambda now: now + by / 100)
+
+
+def set_media(level: int) -> dict | None:
+    return _media(lambda now: min(max(level, 0), 100) / 100)
 
 
 def change_playing(by: int) -> dict | None:

@@ -38,11 +38,79 @@ def _short(exc: Exception) -> str:
 
 
 def _retry_after(exc: Exception, default: float = 60.0) -> float:
-    """Seconds Google asks to wait after a 429 ("Please retry in 37.39s"), else a minute."""
+    """Seconds Google asks to wait after a 429 ("Please retry in 37.39s"), else a minute. A per-minute limit is
+    rested at most 5 minutes; today's limit until Google says it resets (up to two days)."""
     import re
 
-    m = re.search(r"retry in (\d+(?:\.\d+)?)s", str(exc)) or re.search(r"'retryDelay': '(\d+)s'", str(exc))
-    return min(max(float(m.group(1)), 1.0), 300.0) if m else default
+    text = str(exc)
+    m = re.search(r"'retryDelay': '(\d+)s'", text) or re.search(r"retry in (\d+(?:\.\d+)?)s", text)
+    cap = 2 * 86400.0 if per_day(exc) else 300.0
+    return min(max(float(m.group(1)), 1.0), cap) if m else default
+
+
+def per_day(exc: Exception) -> bool:
+    """A 429 for the free tier's requests per DAY (18 Dec: 500 a day, used up; it resets in ~22 h)."""
+    text = str(exc)
+    return "PerDay" in text or "per day" in text.lower()
+
+
+class OutForToday(Exception):
+    """Every Gemini model has used today's free requests: nothing is sent until one may answer again."""
+
+    def __str__(self) -> str:
+        return "429 RESOURCE_EXHAUSTED: today's free requests per day are used up"
+
+
+_OUT = {"until": 0.0}  # every key out (shared by all GeminiLLM instances)
+RECHECK_SECONDS = 600.0  # then ask once more: a fallback model's own limit may have reset
+_KEY_OUT: dict[int, float] = {}  # key number -> when it may answer again (it used today's free requests)
+
+
+def out_for_now() -> float:
+    """Seconds until Gemini is asked again (0: ask it)."""
+    return max(0.0, _OUT["until"] - time.monotonic())
+
+
+def _key_free(number: int) -> bool:
+    return time.monotonic() >= _KEY_OUT.get(number, 0.0)
+
+
+# "Every model is out for today" survives a restart (18 Dec: after one, the first request asked all five models
+# again, 11 s of 429s, before the backup answered). Kept per key: a new key in .env isn't blocked by the old one's day.
+def _out_file():
+    from app.tools._shell import data_dir
+
+    return data_dir() / "gemini_out.json"
+
+
+def _fingerprint(key: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(key.encode()).hexdigest()[:12] if key else ""
+
+
+def _save_out(fingerprint: str, seconds: float) -> None:
+    if not fingerprint:
+        return
+    try:
+        _out_file().write_text(json.dumps({"key": fingerprint, "until": time.time() + seconds}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_out(fingerprint: str) -> None:
+    """At start: still out for today with this key? Then don't ask Gemini until it resets."""
+    if not fingerprint:
+        return
+    try:
+        saved = json.loads(_out_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    left = float(saved.get("until", 0)) - time.time() if saved.get("key") == fingerprint else 0
+    if left > 0:
+        _OUT["until"] = max(_OUT["until"], time.monotonic() + left)
+        log.warning("Gemini: today's free requests were used up before the restart; not asking for %.0f min",
+                    left / 60)
 
 
 class GeminiLLM:
@@ -54,7 +122,7 @@ class GeminiLLM:
     retry_delay = 1.0  # then 2s: waits grow, so a short spike doesn't fail the request
     # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then,
     # the same request is sent again alongside it and whichever answers first is used.
-    hedge_after = 8.0
+    hedge_after = 4.0  # answers normally take 1-1.5 s (measured); 8 s of silence first made slow turns feel stuck
     # Free tier, per model: the flash-lite models allow 15 requests a minute, the flash ones 5 (Google's 429s
     # say so). A 429 on the main model goes to the fallbacks, so together they allow about 35 a minute.
     # After the main model keeps answering 503 "high demand", use the fallback models first for this long
@@ -70,16 +138,27 @@ class GeminiLLM:
         temperature: float | None = None,
         timeout: float = 30.0,
         fallback_models: list[str] | tuple[str, ...] = (),
+        backup_keys: list[str] | tuple[str, ...] = (),
+        backup_clients: list[Any] | tuple[Any, ...] = (),
     ) -> None:
+        def make(key: str) -> Any:
+            return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+
         if client is None:
             if not api_key:
                 raise ValueError("GEMINI_API_KEY is not set (get a free key at aistudio.google.com)")
-            client = genai.Client(api_key=api_key,
-                                  http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+            client = make(api_key)
+        backups = [*backup_clients, *(make(k) for k in dict.fromkeys(backup_keys) if k and k != api_key)]
+        self.clients = [client, *backups]  # key 1, then the backup keys in order
         self.client = client
+        self._key = 0
+        # every key's fingerprint: "out for today" is remembered across restarts only for this same set of keys
+        self._fingerprint = _fingerprint(",".join([api_key, *backup_keys])) if api_key else ""
+        _load_out(self._fingerprint)
         self.model = model
         self.fallback_models = [m for m in dict.fromkeys(fallback_models) if m and m != model]
         self._main_down_until = 0.0
+        self._main_out_for_day = False
         self.temperature = temperature
         # Newer Gemini models sign each function call; the signature must be sent back
         # with that call on the next turn. ToolCall has no field for it, so keep it here.
@@ -89,7 +168,17 @@ class GeminiLLM:
     def from_settings(cls, settings: Settings, *, coordinator: bool = False) -> GeminiLLM:
         model = (settings.gemini_coordinator_model if coordinator else "") or settings.gemini_model
         fallbacks = [m.strip() for m in settings.gemini_fallback_models.split(",")]
-        return cls(model=model, api_key=settings.gemini_api_key, fallback_models=fallbacks)
+        backups = [k.strip() for k in settings.gemini_backup_keys.split(",") if k.strip()]
+        return cls(model=model, api_key=settings.gemini_api_key, fallback_models=fallbacks, backup_keys=backups)
+
+    def _use_key(self) -> None:
+        """The first key that hasn't used today's free requests. A newly chosen key starts with a clean slate:
+        its models' limits are its own."""
+        number = next((n for n in range(len(self.clients)) if _key_free(n)), self._key)
+        if number != self._key:
+            log.warning("Gemini: using key %d of %d", number + 1, len(self.clients))
+            self._key, self.client = number, self.clients[number]
+            self._main_down_until, self._main_out_for_day = 0.0, False
 
     # ---- LLM protocol --------------------------------------------------------
 
@@ -103,6 +192,9 @@ class GeminiLLM:
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=self.temperature,
         )
+        if out_for_now():
+            raise OutForToday()  # nothing to gain from asking: every model said no for today
+        self._use_key()
         contents = self._contents(messages)
         plan = self._plan()
         error: Exception | None = None
@@ -131,7 +223,9 @@ class GeminiLLM:
                     # Rest the main model for as long as Google asks, and use the others meanwhile. Never the
                     # same model again now: that only burns quota.
                     self._main_down_until = time.monotonic() + _retry_after(exc)
-                    log.warning("Gemini %s is at its per-minute limit; using %s for %.0f s", model,
+                    self._main_out_for_day = per_day(exc)
+                    log.warning("Gemini %s is at its %s limit; using %s for %.0f s", model,
+                                "daily" if self._main_out_for_day else "per-minute",
                                 ", ".join(self.fallback_models), _retry_after(exc))
                     plan = [m for m in plan[:attempt + 1] if m] + [m for m in self.fallback_models
                                                                    if m not in plan[:attempt + 1]]
@@ -143,6 +237,26 @@ class GeminiLLM:
             if model != self.model:
                 log.info("answered by the fallback model %s", model)
             return self._parse(response)
+        if self._main_out_for_day and time.monotonic() < self._main_down_until and getattr(error, "code", None) == 429:
+            if len(self.clients) > 1:
+                # This key is out for today: rest it until Google says it resets, then try the next key.
+                _KEY_OUT[self._key] = time.monotonic() + min(_retry_after(error), 2 * 86400.0)
+                if any(_key_free(n) for n in range(len(self.clients))):
+                    log.warning("Gemini key %d has used today's free requests; trying the next key", self._key + 1)
+                    return await self.generate(system=system, messages=messages, tools=tools)
+                rest = max(RECHECK_SECONDS, _retry_after(error))  # daily limits all reset together
+                _OUT["until"] = time.monotonic() + rest
+                _save_out(self._fingerprint, rest)
+                log.warning("Gemini: every key has used today's free requests")
+                raise OutForToday() from error
+            # Every model said "per day": the free daily limits all reset at the same time (midnight Pacific),
+            # so wait for that (Google's retryDelay), not just 10 minutes; remembered across a restart.
+            rest = max(RECHECK_SECONDS, _retry_after(error)) if per_day(error) else RECHECK_SECONDS
+            _OUT["until"] = time.monotonic() + rest
+            _save_out(self._fingerprint, rest)
+            log.warning("Gemini: today's free requests are used up on every model; not asking again for %.0f min",
+                        rest / 60)
+            raise OutForToday() from error
         raise error
 
     def _plan(self) -> list[str]:
@@ -152,6 +266,8 @@ class GeminiLLM:
         if not self.fallback_models:
             return [self.model] * tries
         if time.monotonic() < self._main_down_until:
+            if self._main_out_for_day:  # out until tomorrow: asking it again only gets another 429
+                return list(self.fallback_models)
             return [*self.fallback_models, self.model]
         return [self.model] * (tries - 1) + self.fallback_models
 

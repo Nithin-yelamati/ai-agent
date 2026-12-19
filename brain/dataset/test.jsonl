@@ -1,0 +1,200 @@
+{"text": "jarvis please కెమెరా ఓపెన్ చెయ్యి మరియు కొత్త తెలుగు సినిమాలు వెతుకు", "tool": "none"}
+{"text": "jarvis please how is the weather today", "tool": "get_weather"}
+{"text": "BRO LOCK THE LAPTOP", "tool": "lock_screen"}
+{"text": "RA MAILS CHECK KARO PLEASE", "tool": "list_emails"}
+{"text": "click on the first result jaldi", "tool": "none"}
+{"text": "volume up", "tool": "change_volume", "args": {"by": 20}}
+{"text": "could you please కిరణ్ నంబర్ సేవ్ చెయ్యి quickly", "tool": "none"}
+{"text": "BHAI BRAVE KHOLO PHIR HOW TO MAKE BIRYANI SEARCH KARO", "tool": "none"}
+{"text": "hey jarvis routines chupinchu yaar.", "tool": "list_routines"}
+{"text": "Empty the recycle bin yaar", "tool": "none"}
+{"text": "Ok jarvis what's my schedule on monday please", "tool": "list_events", "args": {"day": "monday"}}
+{"text": "hey read my Ravi notes", "tool": "find_notes", "args": {"query": "Ravi"}}
+{"text": "jarvis paint open cheyyi", "tool": "open_app", "args": {"name": "Paint"}}
+{"text": "Jarvis please లాప్‌టాప్ షట్‌డౌన్ చెయ్యి", "tool": "shutdown_computer"}
+{"text": "ok jarvis read this error yaar", "tool": "read_screen"}
+{"text": "CAN YOU NOTE PAD BAND KARO", "tool": "close_app", "args": {"name": "Notepad"}}
+{"text": "please kill spotify now?", "tool": "close_app", "args": {"name": "Spotify"}}
+{"text": "Bro సౌండ్ ఎక్కువ చెయ్యి", "tool": "change_volume", "args": {"by": 20}}
+{"text": "jarvis any mail from college now", "tool": "list_emails", "args": {"query": "college"}}
+{"text": "COULD YOU PLEASE TEAMS OPEN CHEYYI RA", "tool": "open_app", "args": {"name": "Teams"}}
+{"text": "are you fine ra", "tool": "none"}
+{"text": "RA VOLUME KONCHAM PENCHU QUICKLY", "tool": "change_volume", "args": {"by": 10}}
+{"text": "Jarvis ye laptop lo em apps open lo unnayi please", "tool": "list_open_apps"}
+{"text": "bro Akka ko call karo ra", "tool": "none"}
+{"text": "Hey jarvis naa mails chudu quickly", "tool": "list_emails"}
+{"text": "Jarvis please tell suresh on whatsapp that i'm coming for me", "tool": "none"}
+{"text": "ok jarvis what's the weather like in Mumbai", "tool": "get_weather", "args": {"city": "Mumbai"}}
+{"text": "could you please time cheppu", "tool": "get_time"}
+{"text": "what do you remember about my sister's birthday for me", "tool": "recall", "args": {"query": "my sister's birthday"}}
+{"text": "BHAI చాలా గట్టిగా ఉంది, వాల్యూమ్ తగ్గించు FOR ME", "tool": "change_volume", "args": {"by": -20}}
+{"text": "Could you please Chennai mein mausam kaisa hai", "tool": "get_weather", "args": {"city": "Chennai"}}
+{"text": "could you please do i have new mail", "tool": "list_emails"}
+{"text": "bro play cricket highlights and make it louder", "tool": "none"}
+{"text": "jarvis please note down Divya's number for me.", "tool": "none"}
+{"text": "please gurthu pettuko my bike number is AP 39 1234", "tool": "remember", "args": {"fact": "my bike number is AP 39 1234"}}
+{"text": "can you find my electricity bill", "tool": "find_file", "args": {"query": "electricity bill"}}
+{"text": "Is the wifi connected jaldi?", "tool": "radio_status"}
+{"text": "hey what's the date today quickly", "tool": "get_time"}
+{"text": "please spotify open karo aur Believer by Imagine Dragons bajao for me", "tool": "none"}
+{"text": "Please search train from Vijayawada to Hyderabad in chrome ra", "tool": "web_search", "args": {"query": "train from Vijayawada to Hyderabad", "browser": "Chrome"}}
+{"text": "ra quarter to seven in the evening ki alarm pettu quickly.", "tool": "set_alarm", "args": {"time": "18:45"}}
+{"text": "Bro mute karo ra", "tool": "toggle_mute"}
+{"text": "bhai what's today's date yaar", "tool": "get_time"}
+{"text": "please రేపు రాత్రి 10 గంటలకు అలారం పెట్టు for me", "tool": "set_alarm", "args": {"time": "22:00", "day": "tomorrow"}}
+{"text": "hey రవికి ఫోన్ చెయ్యి", "tool": "none"}
+{"text": "could you please any reminders set? yaar", "tool": "list_reminders"}
+{"text": "Jarvis book a train ticket on irctc now!", "tool": "none"}
+{"text": "bhai show my routines please", "tool": "list_routines"}
+{"text": "5 baje alarm lagao quickly", "tool": "set_alarm", "args": {"time": "05:00"}}
+{"text": "can you i need ms word, open it", "tool": "open_app", "args": {"name": "Word"}}
+{"text": "hey power off the computer quickly", "tool": "shutdown_computer"}
+{"text": "Jarvis call the plumber todo list mein daalo", "tool": "add_todo", "args": {"text": "call the plumber"}}
+{"text": "ra check my email ra", "tool": "list_emails"}
+{"text": "bhai thanks bro ra", "tool": "none"}
+{"text": "Bhai delete my 7 am alarm please", "tool": "none"}
+{"text": "please do i have new mail ra?", "tool": "list_emails"}
+{"text": "jarvis open powershell and play Butta Bomma now!", "tool": "none"}
+{"text": "వాల్యూమ్ పెంచు for me", "tool": "change_volume", "args": {"by": 20}}
+{"text": "ok jarvis volume inka takkuva now", "tool": "change_volume", "args": {"by": -20}}
+{"text": "can you ఈ ఎర్రర్ చదువు for me", "tool": "read_screen"}
+{"text": "File explorer band karo phir laptop lock karo ra", "tool": "none"}
+{"text": "What's today's date please?", "tool": "get_time"}
+{"text": "can you copy my offer letter to the desktop for me", "tool": "none"}
+{"text": "ra save Amma's number yaar.", "tool": "none"}
+{"text": "hey jarvis whatsapp akka call me back now", "tool": "none"}
+{"text": "Hey jarvis remember Kiran's number yaar", "tool": "none"}
+{"text": "please firefox open karo jaldi?", "tool": "open_app", "args": {"name": "Firefox"}}
+{"text": "Bhai fb open cheyyi chrome lo", "tool": "open_website", "args": {"site": "Facebook", "browser": "Chrome"}}
+{"text": "Hey volume full karo ra", "tool": "set_volume", "args": {"level": 100}}
+{"text": "the other one jaldi?", "tool": "none"}
+{"text": "ra on saturday half past three in the afternoon ko team meeting calendar mein daalo for 30 minutes jaldi", "tool": "create_event", "args": {"title": "team meeting", "time": "15:30", "day": "saturday", "duration_minutes": 30}}
+{"text": "Command prompt open cheyyi jaldi", "tool": "open_app", "args": {"name": "Command Prompt"}}
+{"text": "jarvis what are my reminders for me", "tool": "list_reminders"}
+{"text": "screenshot le lo now", "tool": "take_screenshot"}
+{"text": "could you please type out Dear sir, please find the attached report", "tool": "type_text", "args": {"text": "Dear sir, please find the attached report"}}
+{"text": "jarvis decrease the volume ra!", "tool": "change_volume", "args": {"by": -20}}
+{"text": "please train from Vijayawada to Hyderabad gurinchi search cheyyi for me!", "tool": "web_search", "args": {"query": "train from Vijayawada to Hyderabad"}}
+{"text": "bro task manager open karo aur Pushpa trailer bajao", "tool": "none"}
+{"text": "BRO TUM HI HO VINIPINCHU FOR ME.", "tool": "play_youtube", "args": {"query": "Tum Hi Ho"}}
+{"text": "bhai take me back to outlook now", "tool": "switch_to_app", "args": {"name": "Outlook"}}
+{"text": "explorer open karo now", "tool": "open_app", "args": {"name": "File Explorer"}}
+{"text": "hey on friday mere meetings kya hai ra", "tool": "list_events", "args": {"day": "friday"}}
+{"text": "bro morning briefing for Delhi ra", "tool": "morning_briefing", "args": {"city": "Delhi"}}
+{"text": "Jarvis chatgpt kholo ra", "tool": "open_website", "args": {"site": "ChatGPT"}}
+{"text": "ra put the laptop to sleep for me", "tool": "sleep_computer"}
+{"text": "20 minutes baad mujhe yaad dilana go to the gym ra", "tool": "set_reminder", "args": {"text": "go to the gym", "in_minutes": 20}}
+{"text": "hey Pushpa trailer play karo now", "tool": "play_youtube", "args": {"query": "Pushpa trailer"}}
+{"text": "Can you స్క్రీన్‌షాట్ తీయి", "tool": "take_screenshot"}
+{"text": "calc ko band kar do", "tool": "close_app", "args": {"name": "Calculator"}}
+{"text": "could you please play Jai Ho in firefox yaar", "tool": "play_youtube", "args": {"query": "Jai Ho", "browser": "Firefox"}}
+{"text": "bhai థాంక్స్!", "tool": "none"}
+{"text": "Which day is it today jaldi!", "tool": "get_time"}
+{"text": "bhai brief me ra?", "tool": "morning_briefing"}
+{"text": "brave browser close cheyyi ra", "tool": "close_app", "args": {"name": "Brave"}}
+{"text": "jarvis move my invoice march to pictures quickly", "tool": "none"}
+{"text": "please schedule a project review today at 6.30 in the morning for 90 minutes jaldi", "tool": "create_event", "args": {"title": "project review", "time": "06:30", "day": "today", "duration_minutes": 90}}
+{"text": "ok jarvis turn off the alarm for tomorrow please!", "tool": "none"}
+{"text": "Hey time kya hua ra", "tool": "get_time"}
+{"text": "Are you fine", "tool": "none"}
+{"text": "ok jarvis one note ki vellu", "tool": "switch_to_app", "args": {"name": "OneNote"}}
+{"text": "Hey jarvis వైఫై ఆఫ్ చెయ్యి now", "tool": "set_wifi", "args": {"on": false}}
+{"text": "set the brightness to half jaldi", "tool": "set_brightness", "args": {"level": 50}}
+{"text": "Bhai on friday at 9:30 pm mujhe yaad dilana drink water now.", "tool": "set_reminder", "args": {"text": "drink water", "time": "21:30", "day": "friday"}}
+{"text": "Bhai who won the ipl in 2020", "tool": "none"}
+{"text": "bro firefox band karo phir laptop lock karo now", "tool": "none"}
+{"text": "please turn the bluetooth off", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "Screen meeda emundi", "tool": "read_screen"}
+{"text": "bro ye laptop lo em apps open lo unnayi.", "tool": "list_open_apps"}
+{"text": "bro today half past three in the afternoon alarm set karo please", "tool": "set_alarm", "args": {"time": "15:30", "day": "today"}}
+{"text": "Jarvis please go to the gym yaad dilana at 9:15 am daily now", "tool": "set_reminder", "args": {"text": "go to the gym", "time": "09:15", "repeat": "daily"}}
+{"text": "Jarvis ఈ ఎర్రర్ చదువు please", "tool": "read_screen"}
+{"text": "ra what windows are open right now jaldi", "tool": "list_open_apps"}
+{"text": "hey jarvis మ్యూట్ చెయ్యి", "tool": "toggle_mute"}
+{"text": "వాతావరణం ఎలా ఉంది ra", "tool": "get_weather"}
+{"text": "hey టెలిగ్రామ్ ఓపెన్ చేయి jaldi", "tool": "open_app", "args": {"name": "Telegram"}}
+{"text": "please go to drive for me", "tool": "open_website", "args": {"site": "Google Drive"}}
+{"text": "Dentist appointment on monday 7 o'clock in the morning ki calendar lo pettu yaar", "tool": "create_event", "args": {"title": "dentist appointment", "time": "07:00", "day": "monday"}}
+{"text": "hey type this: Dear sir, please find the attached report", "tool": "type_text", "args": {"text": "Dear sir, please find the attached report"}}
+{"text": "hello jaldi", "tool": "none"}
+{"text": "bro what's the weather like in Tirupati ra", "tool": "get_weather", "args": {"city": "Tirupati"}}
+{"text": "Search for python list comprehension please", "tool": "web_search", "args": {"query": "python list comprehension"}}
+{"text": "cancel the shutdown for me", "tool": "cancel_shutdown"}
+{"text": "hey రేపు 4 గంటలకి అలారం పెట్టు for me", "tool": "set_alarm", "args": {"time": "04:00", "day": "tomorrow"}}
+{"text": "bro aaj ki khabrein batao jaldi.", "tool": "get_news", "args": {"language": "hi-IN"}}
+{"text": "bhai sound band karo for me", "tool": "toggle_mute"}
+{"text": "Jarvis please zoom open karo quickly", "tool": "open_app", "args": {"name": "Zoom"}}
+{"text": "స్క్రీన్ లాక్ చెయ్యి", "tool": "lock_screen"}
+{"text": "how hot is the sun", "tool": "none"}
+{"text": "jarvis ఏం చేస్తున్నావ్ yaar", "tool": "none"}
+{"text": "firefox kholo aur cheap flights to Delhi dhundo quickly!", "tool": "none"}
+{"text": "Bro raise the volume for me", "tool": "change_volume", "args": {"by": 20}}
+{"text": "can you స్క్రీన్ మీద ఏముంది yaar", "tool": "read_screen"}
+{"text": "jarvis please what's today's date for me", "tool": "get_time"}
+{"text": "jarvis please ఇన్‌స్టాగ్రామ్ తెరువు", "tool": "open_website", "args": {"site": "Instagram"}}
+{"text": "jarvis తిరుపతిలో వాతావరణం ఎలా ఉంది yaar", "tool": "get_weather", "args": {"city": "Tirupati"}}
+{"text": "Hey jarvis is the wifi connected", "tool": "radio_status"}
+{"text": "please show me the zoom window", "tool": "switch_to_app", "args": {"name": "Zoom"}}
+{"text": "jarvis లాప్‌టాప్ షట్‌డౌన్ చెయ్యి", "tool": "shutdown_computer"}
+{"text": "Aaj 9 30 at night ko lunch with Ravi calendar mein daalo!", "tool": "create_event", "args": {"title": "lunch with Ravi", "time": "21:30", "day": "today"}}
+{"text": "Hey morning briefing telugu lo jaldi?", "tool": "morning_briefing", "args": {"language": "te-IN"}}
+{"text": "Chrome kholo phir Telugu movies this week search karo ra.", "tool": "none"}
+{"text": "What's happening in the world ra", "tool": "get_news"}
+{"text": "can you screenshot teesko yaar!", "tool": "take_screenshot"}
+{"text": "bro idea wala note dikhao yaar", "tool": "find_notes", "args": {"query": "idea"}}
+{"text": "Open brave ra", "tool": "open_app", "args": {"name": "Brave"}}
+{"text": "bhai aaj ki taaza khabar batao please", "tool": "get_news", "args": {"language": "hi-IN"}}
+{"text": "Hey open amazon in edge jaldi?", "tool": "open_website", "args": {"site": "Amazon", "browser": "Edge"}}
+{"text": "ok jarvis brightness 60 percent karo for me", "tool": "set_brightness", "args": {"level": 60}}
+{"text": "hey jarvis order a pizza yaar", "tool": "none"}
+{"text": "ఈరోజు తేదీ ఎంత now", "tool": "get_time"}
+{"text": "Hey jarvis is bluetooth on? please", "tool": "radio_status"}
+{"text": "can you యూట్యూబ్‌లో ఊ అంటావా పెట్టు for me", "tool": "play_youtube", "args": {"query": "ఊ అంటావా"}}
+{"text": "Hey enable bluetooth", "tool": "set_bluetooth", "args": {"on": true}}
+{"text": "invoice march downloads lo vetuku", "tool": "find_file", "args": {"query": "invoice march", "folder": "downloads"}}
+{"text": "What are my reminders quickly", "tool": "list_reminders"}
+{"text": "jarvis ఎడ్జ్ మూసెయ్యి", "tool": "close_app", "args": {"name": "Edge"}}
+{"text": "hey jarvis quit task manager.", "tool": "close_app", "args": {"name": "Task Manager"}}
+{"text": "shut outlook!", "tool": "close_app", "args": {"name": "Outlook"}}
+{"text": "bro priya ka number yaad rakhna", "tool": "none"}
+{"text": "ok jarvis జార్విస్ vs code ఓపెన్ చెయ్ now", "tool": "open_app", "args": {"name": "VS Code"}}
+{"text": "can you one note ki vellu for me?", "tool": "switch_to_app", "args": {"name": "OneNote"}}
+{"text": "CAN YOU TRANSLATE GOOD MORNING TO HINDI JALDI.", "tool": "none"}
+{"text": "which routines are set up ra?", "tool": "list_routines"}
+{"text": "bhai switch on blue tooth", "tool": "set_bluetooth", "args": {"on": true}}
+{"text": "please Samajavaragamana play karo now", "tool": "play_youtube", "args": {"query": "Samajavaragamana"}}
+{"text": "bhai find how to make biryani on the internet", "tool": "web_search", "args": {"query": "how to make biryani"}}
+{"text": "priya ko bolo dinner is ready quickly.", "tool": "none"}
+{"text": "Bhai volume full pettu yaar", "tool": "set_volume", "args": {"level": 100}}
+{"text": "could you please put dentist appointment on my calendar at 3:30 pm on monday for 90 minutes yaar", "tool": "create_event", "args": {"title": "dentist appointment", "time": "15:30", "day": "monday", "duration_minutes": 90}}
+{"text": "bhai bluetooth off karo please", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "could you please what do you remember about my sister's birthday?", "tool": "recall", "args": {"query": "my sister's birthday"}}
+{"text": "ok jarvis i finished call the plumber", "tool": "complete_todo", "args": {"item": "call the plumber"}}
+{"text": "Could you please open vs code and play Jai Ho yaar", "tool": "none"}
+{"text": "jarvis show me the firefox window", "tool": "switch_to_app", "args": {"name": "Firefox"}}
+{"text": "open paint and search for train from Vijayawada to Hyderabad now!", "tool": "none"}
+{"text": "jarvis turn the bluetooth on", "tool": "set_bluetooth", "args": {"on": true}}
+{"text": "Please amma number gurthu pettuko quickly", "tool": "none"}
+{"text": "stop the alarm quickly!", "tool": "none"}
+{"text": "outlook moseyi for me", "tool": "close_app", "args": {"name": "Outlook"}}
+{"text": "ra ఏ అలారాలు పెట్టాను", "tool": "list_reminders"}
+{"text": "hey what is 15 percent of 2400 ra", "tool": "none"}
+{"text": "Could you please time kya hua ra", "tool": "get_time"}
+{"text": "jarvis please search for IPL points table ra", "tool": "web_search", "args": {"query": "IPL points table"}}
+{"text": "Could you please charge my laptop yaad dilana at 3:30 pm", "tool": "set_reminder", "args": {"text": "charge my laptop", "time": "15:30"}}
+{"text": "ok jarvis brightness full pettu jaldi", "tool": "set_brightness", "args": {"level": 100}}
+{"text": "Telugu lo varthalu cheppu", "tool": "get_news", "args": {"language": "te-IN"}}
+{"text": "can you ok done likho!", "tool": "type_text", "args": {"text": "ok done"}}
+{"text": "please fill this form ra!", "tool": "none"}
+{"text": "please kya haal hai ra", "tool": "none"}
+{"text": "turn off the wifi", "tool": "set_wifi", "args": {"on": false}}
+{"text": "can you who made you", "tool": "none"}
+{"text": "Put on Tum Hi Ho quickly", "tool": "play_youtube", "args": {"query": "Tum Hi Ho"}}
+{"text": "Bro go back to the previous page ra", "tool": "none"}
+{"text": "hey jarvis ఈరోజు బంగారం ధర గురించి సెర్చ్ చెయ్యి", "tool": "web_search", "args": {"query": "ఈరోజు బంగారం ధర"}}
+{"text": "hey explain AI in telugu quickly", "tool": "none"}
+{"text": "hey check wifi and bluetooth jaldi", "tool": "radio_status"}
+{"text": "Ra క్రికెట్ వార్తలు చెప్పు", "tool": "get_news", "args": {"topic": "cricket", "language": "te-IN"}}
+{"text": "వాల్యూమ్ 30 పెట్టి సామజవరగమన ప్లే చెయ్యి", "tool": "none"}
+{"text": "HEY SET AN ALARM FOR SUBAH 5 BAJE DAILY PLEASE", "tool": "set_alarm", "args": {"time": "05:00", "repeat": "daily"}}
+{"text": "open fb quickly!", "tool": "open_website", "args": {"site": "Facebook"}}

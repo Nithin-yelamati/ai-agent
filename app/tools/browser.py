@@ -448,7 +448,32 @@ async def _scroll_loop(vk: int, browser: str) -> None:
 PLAYERS = {"vlc", "video.ui", "microsoft.media.player", "wmplayer", "mpc-hc64", "mpc-hc", "potplayermini64",
            "potplayermini", "mpv"}
 SEEK_STEP = 5  # seconds per arrow press on YouTube (and most web players)
-VIDEO_ACTIONS = ["rewind", "forward", "restart", "previous_video", "next_video", "play_pause"]
+VIDEO_ACTIONS = ["rewind", "forward", "restart", "previous_video", "next_video", "play_pause", "mute", "unmute"]
+# YouTube's own mute button: "Mute (m)" while it plays with sound, "Unmute (m)" while it's muted.
+_MUTE_BUTTON = {True: re.compile(r"^mute\b", re.I), False: re.compile(r"^unmute\b", re.I)}
+
+
+async def _video_mute(mute: bool) -> dict:
+    """'Unmute the video' (18 Dec: it restarted the video, then muted the laptop): the browser's / player's own
+    sound in Windows, and YouTube's mute button when the page shows it."""
+    from app.desktop import app_volume
+    from app.tools import uia
+
+    try:
+        apps = await asyncio.to_thread(app_volume.mute_media, mute)
+    except Exception:
+        apps = None
+    pressed = False
+    if await asyncio.to_thread(_foreground_browser):
+        got = await uia.window_elements()
+        if not isinstance(got, dict):
+            button = next((e for e in got[1] if e.type == "Button" and _MUTE_BUTTON[mute].match(e.name.strip())),
+                          None)
+            if button is not None:
+                pressed = (await uia.press(button)).did != "gone"
+    if not apps and not pressed:
+        return {"error": "No video or music app is open."}
+    return {"done": "mute" if mute else "unmute"}
 
 
 def _paused_for_listening() -> bool:
@@ -476,6 +501,8 @@ async def video_control(action: str, seconds: int = 10) -> dict:
     if not is_windows():
         return NOT_WINDOWS
     action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if action in ("mute", "unmute"):
+        return await _video_mute(action == "mute")
     if action == "previous_video" and await asyncio.to_thread(_foreground_browser):
         # YouTube without a playlist: the previous video is the page before (the media key only restarts it)
         await asyncio.to_thread(_send, chord(BROWSER_KEYS["go_back"]))
@@ -498,6 +525,63 @@ async def video_control(action: str, seconds: int = 10) -> dict:
     key = VK_LEFT if action == "rewind" else VK_RIGHT
     await asyncio.to_thread(_send, [event for _ in range(presses) for event in chord((key,))])
     return {"done": action, "seconds": presses * SEEK_STEP}
+
+
+# "Play the second video on the page": the video links the page shows, as screen readers see them. A video
+# link is wide and carries its title; menu links (Home, Shorts, Subscriptions...) are narrow or one word.
+NOT_VIDEOS = {"home", "shorts", "subscriptions", "you", "history", "library", "explore", "trending", "music",
+              "gaming", "news", "sports", "settings", "help", "send feedback", "youtube home", "all"}
+ROW = 80  # px: links whose tops are this close are on the same row
+VIDEO_HINT = re.compile(r"\d+\s*(?:views?|minutes?|seconds?|hours?|mins?)\b|\bago\b", re.IGNORECASE)
+
+
+def shown_videos(elements) -> list:
+    """The page's video links in reading order (row by row, left to right), each title once."""
+    seen, out = set(), []
+    for e in elements:
+        name = " ".join(e.name.split())
+        if e.type != "Hyperlink" or not e.on_screen or e.w < 150:
+            continue
+        if len(name) < 25 and not VIDEO_HINT.search(name):  # a channel name ("Battleworld Central"), not a video
+            continue
+        if name.lower() in NOT_VIDEOS or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        out.append(e)
+    return sorted(out, key=lambda e: (e.y // ROW, e.x))
+
+
+async def play_shown_video(number: int = 1) -> dict:
+    """Click the `number`-th video shown on the page in the browser (YouTube home, results, up next...)."""
+    from app.tools import uia
+    from app.tools._shell import NOT_WINDOWS, is_windows
+
+    if not is_windows():
+        return NOT_WINDOWS
+    if not await asyncio.to_thread(_foreground_browser) and await _bring_browser_to_front(None) is None:
+        return {"error": "No browser is open."}
+    got = await uia.window_elements()
+    if isinstance(got, dict):
+        return got
+    _title, elements = got
+    videos = shown_videos(elements)
+    number = max(int(number or 1), 1)
+    if not videos:
+        return {"error": "I can't see any videos on the page."}
+    if number > len(videos):
+        return {"error": f"I can only see {len(videos)} videos on the screen.",
+                "shown": [v.name[:80] for v in videos]}
+    pick = videos[number - 1]
+    result = await uia.press(pick)
+    if result.did == "gone":  # YouTube redraws its list while a video plays: look again, once
+        again = await uia.window_elements()
+        if not isinstance(again, dict):
+            fresh = shown_videos(again[1])
+            same = next((v for v in fresh if v.name == pick.name), None)
+            if same is not None and (await uia.press(same)).did != "gone":
+                return {"playing": same.name[:120], "number": number}
+        return {"error": "The page changed before I could click it. Say it again and I'll look again."}
+    return {"playing": pick.name[:120], "number": number}
 
 
 async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
@@ -593,10 +677,17 @@ def get_tools() -> list[Tool]:
              params(["action"], action={"type": "string", "enum": BROWSER_ACTIONS}, browser=BROWSER_PARAM,
                     number={"type": "integer", "description": "tab number, only for go_to_tab"}),
              browser_control),
+        Tool("play_shown_video",
+             "Play a video that is shown on the page in the browser, by its place: 'play the second video', "
+             "'open the first result', 'the third one on the home page' (YouTube home, search results, up next). "
+             "number counts row by row, left to right. Not for a named song: that's play_youtube.",
+             params(["number"], number={"type": "integer", "description": "1 = the first video on screen"}),
+             play_shown_video, timeout=40),
         Tool("video_control",
              "The video playing in front (YouTube, any site, VLC, Media Player): rewind or forward some seconds "
              "('go back 10 seconds', 'rewind', 'skip ahead 30 seconds'), restart ('play it again', 'from the "
-             "beginning', 'replay'), previous_video / next_video, play_pause.",
+             "beginning', 'replay'), previous_video / next_video, play_pause, mute / unmute (the video's own sound, "
+             "never the laptop's: 'unmute the video').",
              params(["action"], action={"type": "string", "enum": VIDEO_ACTIONS},
                     seconds={"type": "integer", "description": "for rewind / forward, default 10"}),
              video_control),

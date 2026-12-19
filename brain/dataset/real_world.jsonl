@@ -1,0 +1,60 @@
+{"text": "jarvis open spotify for me", "tool": "open_app", "args": {"name": "Spotify"}}
+{"text": "notepad open karo bhai", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "can you launch zoom", "tool": "open_app", "args": {"name": "Zoom"}}
+{"text": "close chrome please", "tool": "close_app", "args": {"name": "Chrome"}}
+{"text": "whatsapp band kar do", "tool": "close_app", "args": {"name": "WhatsApp"}}
+{"text": "go back to vs code", "tool": "switch_to_app", "args": {"name": "VS Code"}}
+{"text": "instagram open cheyyi", "tool": "open_website", "args": {"site": "Instagram"}}
+{"text": "search python decorators", "tool": "web_search", "args": {"query": "python decorators"}}
+{"text": "play arijit singh songs on youtube", "tool": "play_youtube", "args": {"query": "Arijit Singh songs"}}
+{"text": "volume ekkuva cheyyi", "tool": "change_volume", "args": {"by": 20}}
+{"text": "it's too loud", "tool": "change_volume", "args": {"by": -20}}
+{"text": "volume 35 pe set karo", "tool": "set_volume", "args": {"level": 35}}
+{"text": "mute the laptop", "tool": "toggle_mute"}
+{"text": "brightness 40 cheyyi", "tool": "set_brightness", "args": {"level": 40}}
+{"text": "switch the wifi off", "tool": "set_wifi", "args": {"on": false}}
+{"text": "bluetooth band karo", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "is my wifi on right now", "tool": "radio_status"}
+{"text": "lock my laptop now", "tool": "lock_screen"}
+{"text": "put my pc to sleep", "tool": "sleep_computer"}
+{"text": "shut down my pc", "tool": "shutdown_computer"}
+{"text": "restart my computer please", "tool": "restart_computer"}
+{"text": "abort the shutdown", "tool": "cancel_shutdown"}
+{"text": "take a screen shot", "tool": "take_screenshot"}
+{"text": "what is written on my screen", "tool": "read_screen"}
+{"text": "type good morning team", "tool": "type_text", "args": {"text": "good morning team"}}
+{"text": "where did i save my resume", "tool": "find_file", "args": {"query": "resume"}}
+{"text": "remind me to call the doctor at 4 pm", "tool": "set_reminder", "args": {"text": "call the doctor", "time": "16:00"}}
+{"text": "remind me in 20 minutes to take out the clothes", "tool": "set_reminder", "args": {"text": "take out the clothes", "in_minutes": 20}}
+{"text": "set alarm for 6 am tomorrow", "tool": "set_alarm", "args": {"time": "06:00", "day": "tomorrow"}}
+{"text": "what reminders do i have", "tool": "list_reminders"}
+{"text": "how's the weather in pune", "tool": "get_weather", "args": {"city": "Pune"}}
+{"text": "will it rain", "tool": "get_weather"}
+{"text": "tell me today's headlines", "tool": "get_news"}
+{"text": "cricket news please", "tool": "get_news", "args": {"topic": "cricket"}}
+{"text": "what's the time now", "tool": "get_time"}
+{"text": "start my morning briefing", "tool": "morning_briefing"}
+{"text": "any new mails for me", "tool": "list_emails"}
+{"text": "what meetings do i have tomorrow", "tool": "list_events", "args": {"day": "tomorrow"}}
+{"text": "add buy groceries to my todo list", "tool": "add_todo", "args": {"text": "buy groceries"}}
+{"text": "show my to do list", "tool": "list_todos"}
+{"text": "note down that the meeting moved to friday", "tool": "add_note", "args": {"text": "the meeting moved to friday"}}
+{"text": "show my notes about wifi", "tool": "find_notes", "args": {"query": "wifi"}}
+{"text": "remember that my car is parked in B2", "tool": "remember", "args": {"fact": "my car is parked in B2"}}
+{"text": "what is priya's phone number", "tool": "find_contact", "args": {"name": "Priya"}}
+{"text": "send this link to my phone: https://example.com", "tool": "send_to_my_phone", "args": {"text": "https://example.com"}}
+{"text": "show me my routines", "tool": "list_routines"}
+{"text": "open chrome and play some music", "tool": "none"}
+{"text": "call mom", "tool": "none"}
+{"text": "whatsapp ravi that i'm coming", "tool": "none"}
+{"text": "send an email to my boss", "tool": "none"}
+{"text": "who won the last world cup", "tool": "none"}
+{"text": "tell me a story", "tool": "none"}
+{"text": "hi jarvis", "tool": "none"}
+{"text": "thanks a lot", "tool": "none"}
+{"text": "nuvvu ela unnav", "tool": "none"}
+{"text": "delete my 6 am alarm", "tool": "none"}
+{"text": "move the pdf to downloads", "tool": "none"}
+{"text": "book an uber", "tool": "none"}
+{"text": "set volume to 50 and open spotify", "tool": "none"}
+{"text": "cancel all my reminders", "tool": "none"}

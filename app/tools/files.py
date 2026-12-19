@@ -1,8 +1,9 @@
 """File tools (Jai Surya): find, open, list, move, copy, rename, delete (to the Recycle Bin) and
-cut/copy-then-paste the owner's files, and make folders.
+cut/copy-then-paste the owner's files and folders, on any of the laptop's drives, and make folders.
 
-Searches stay inside the user's own folders (Desktop, Documents, Downloads, ...), skip
-hidden and build folders, and stop after a time budget so a voice reply never hangs.
+Searches start in the user's own folders (Desktop, Documents, Downloads, ...), or a drive or 'everywhere'
+when asked, skip hidden and build folders, and stop after a time budget so a voice reply never hangs.
+Windows, the programs, AppData and Jarvis's own code, data and keys are never changed (see `protected`).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from app.agents.base import Tool, params
 from app.tools import _pick
-from app.tools._shell import KNOWN_FOLDERS, home, known_folder, powershell
+from app.tools._shell import KNOWN_FOLDERS, drive, fixed_drives, home, known_folder, powershell
 
 log = logging.getLogger(__name__)
 
@@ -49,13 +50,77 @@ RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse
             ".iso", ".img", ".vhd", ".vhdx"}
 
 
+EVERYWHERE = re.compile(r"^(?:everywhere|anywhere|all( the)? drives|(the )?whole (pc|computer|laptop)|my (pc|computer)|"
+                        r"this pc|అన్నిచోట్ల|ఎక్కడైనా|सब जगह|कहीं भी)$", re.IGNORECASE)
+
+
+# ---- what Jarvis never changes --------------------------------------------------------------------------------
+
+_JARVIS_CODE = Path(__file__).resolve().parents[2]
+SYSTEM_FOLDERS = {"$recycle.bin", "system volume information", "windowsapps", "recovery"}
+
+
+def _under(path: Path, roots: list[Path]) -> bool:
+    return any(path == r or r in path.parents for r in roots)
+
+
+def _in_temp(path: Path) -> bool:
+    """Windows' temp folder (inside AppData) holds throwaway files: those the owner may clear."""
+    import tempfile
+
+    temp = _real(Path(tempfile.gettempdir()))
+    return temp in path.parents
+
+
+def _off_limits_roots() -> list[Path]:
+    """Windows, the installed programs, AppData, and Jarvis's own code and data."""
+    roots = [Path(v) for k in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
+             if (v := os.environ.get(k))]
+    roots += [home() / "AppData", _JARVIS_CODE, Path(os.environ.get("AGENT_DATA_DIR") or home() / ".ai-agent")]
+    return [_real(r) for r in roots]
+
+
+def _real(path: Path) -> Path:
+    try:
+        return path.expanduser().resolve()
+    except OSError:
+        return path
+
+
+def protected(path: Path) -> str:
+    """Why Jarvis won't move, rename, delete or copy `path`, or '' if it may. The owner's whole Documents,
+    Desktop... folders, the home folder and drives stay put too; the files and folders inside are theirs."""
+    real = _real(path)
+    names = [part.lower() for part in real.parts]
+    if real.name.lower().startswith(".env") or any(n.startswith(".env") for n in names):
+        return f"{real.name} holds keys and passwords; I don't touch it."
+    if (_under(real, _off_limits_roots()) and not _in_temp(real)) or SYSTEM_FOLDERS & set(names):
+        return f"{real.name or real} is part of Windows, a program or Jarvis itself; changing it could break things."
+    if real.parent == real:
+        return f"I won't delete, move or rename the whole {real.drive or real} drive."
+    if real in {home(), home().parent} or real in {
+            _real(f) for n in KNOWN_FOLDERS if (f := known_folder(n))}:
+        return f"I won't delete, move or rename your whole {real.name} folder."
+    if home() in real.parents and any(p.startswith(".") for p in real.relative_to(home()).parts):
+        return f"{real.name} is a hidden settings folder; I leave those alone."
+    return ""
+
+
+def _no_entry(folder: Path) -> str:
+    """Why nothing may be put in `folder`: Windows, the programs, AppData, Jarvis's own folders."""
+    real = _real(folder)
+    if (_under(real, _off_limits_roots()) and not _in_temp(real)) or SYSTEM_FOLDERS & {
+            p.lower() for p in real.parts}:
+        return f"{real.name} is part of Windows, a program or Jarvis itself; I won't put files there."
+    return ""
+
+
 def search_roots(folder: str = "") -> list[Path]:
+    if folder and EVERYWHERE.match(folder.strip()):
+        return [home(), *(d for d in fixed_drives() if d not in home().parents)]
     if folder:
-        named = known_folder(folder)
-        if named:
-            return [named]
-        path = Path(folder).expanduser()
-        return [path] if path.is_dir() else []
+        named = _folder(folder)
+        return [named] if named else []
     roots = [known_folder(name) for name in KNOWN_FOLDERS]
     onedrive = home() / "OneDrive"
     if onedrive.is_dir():
@@ -68,7 +133,7 @@ def search_roots(folder: str = "") -> list[Path]:
 
 
 # Words people say around a file name ("find my resume", "the file called budget"), never part of it.
-FILLER = {"my", "the", "a", "an", "called", "named", "file", "files"}
+FILLER = {"my", "the", "a", "an", "called", "named", "file", "files", "folder", "folders", "directory"}
 
 
 def _words(text: str) -> list[str]:
@@ -192,6 +257,8 @@ async def find_file(query: str, folder: str = "") -> dict:
         deadline = time.monotonic() + SEARCH_SECONDS
         hits, finished = await asyncio.to_thread(search, query, roots, deadline=deadline)
     hits.sort(key=_modified, reverse=True)  # newest first: usually the one they mean
+    if FOLDER_WORD.search(" " + query):  # "the screenshot folder": the folders first, not the files named so
+        hits.sort(key=lambda p: not p.is_dir())
     _recent["found"] = hits[:MAX_RESULTS]  # "open the second one" next
     out: dict = {"files": _listing(hits[:MAX_RESULTS]), "total_found": len(hits)}
     if not finished:
@@ -207,9 +274,9 @@ def _listing(paths: list[Path]) -> list[dict]:
 
 async def recent_files(folder: str = "downloads", count: int = 5) -> dict:
     """The newest files in one folder ("my latest download", "what did I save to the desktop today")."""
-    root = known_folder(folder or "downloads") or Path(folder).expanduser()
-    if not root.is_dir():
-        return {"error": f"I couldn't find a folder called {folder!r}."}
+    root = await _folder_or_error(folder, "downloads")  # a drive, 'this folder', a folder's name too
+    if isinstance(root, dict):
+        return root
 
     def newest() -> list[Path]:
         files = [p for p in root.iterdir() if p.is_file() and not p.name.startswith(("~$", "."))
@@ -240,8 +307,98 @@ def _from_recent(said: str) -> Path | None:
     return found[n - 1] if n else None
 
 
+_SCREENSHOT = re.compile(r"screen ?shot(?!s)|స్క్రీన్‌?షాట్(?!లు|ల )|स्क्रीनशॉट(?!्स)", re.IGNORECASE)
+
+
+def _latest_screenshot(said: str) -> Path | None:
+    """'the screenshot' / 'that screenshot' / 'my last screenshot': the newest one (18 Dec: 'open the
+    screenshot' searched files and gave up)."""
+    if not _SCREENSHOT.search(said or "") or FOLDER_WORD.search(said or "") or len((said or "").split()) > 5:
+        return None
+    last = _recent["last"]
+    if last is not None and _SCREENSHOT.search(last.name.replace("assistant-", "screenshot ")) and last.exists():
+        return last
+    from app.tools.screen import screenshot_folder
+
+    folder = screenshot_folder()
+    shots = [p for p in folder.glob("*.png")] if folder.is_dir() else []
+    return max(shots, key=lambda p: p.stat().st_mtime) if shots else None
+
+
+_SCREENSHOT_FOLDER = re.compile(r"(?:screen ?shots?|స్క్రీన్‌?షాట్(?:లు|ల|స్)?|स्क्रीनशॉट(?:्स)?)\s*"
+                                r"(?:folder|directory|ఫోల్డర్|फ़ोल्डर|फोल्डर)|^(?:my |the |all (?:my |the )?)?screen ?shots$",
+                                re.IGNORECASE)
+
+
+def _in_known_folder(said: str) -> Path | None:
+    """'Pictures/Screenshots' -> D:\\Pictures\\Screenshots: a known folder, then the rest of the path."""
+    parts = [p for p in re.split(r"[\\/]+", said) if p]
+    if len(parts) < 2 or (base := known_folder(parts[0])) is None:
+        return None
+    path = base.joinpath(*parts[1:])
+    return path if path.exists() else None
+
+
+THIS_FOLDER = re.compile(r"^(?:(?:in |inside )?(?:this|that|the|current|open|opened|same)(?: open| opened| current)? "
+                         r"(?:folder|directory|one)|it|here|there|ఈ ఫోల్డర్|ఆ ఫోల్డర్|ఫోల్డర్|इस फ़ोल्डर|इस फोल्डर|"
+                         r"यह फ़ोल्डर|यह फोल्डर|फ़ोल्डर|फोल्डर)(?: (?:in|on) (?:front|the screen))?$", re.IGNORECASE)
+# The folder showing in File Explorer: the window in front if it's Explorer, else the last one used.
+EXPLORER_FOLDER = ("$front = $env:ARG_FRONT; $sh = New-Object -ComObject Shell.Application; $best = $null;"
+                   "foreach ($w in @($sh.Windows())) { try { if ($w.FullName -notlike '*explorer.exe') { continue };"
+                   "$p = $w.Document.Folder.Self.Path; if (-not $p) { continue };"
+                   "if ([string]$w.HWND -eq $front) { $best = $p; break }; if (-not $best) { $best = $p } } catch {} };"
+                   "if ($best) { $best }")
+
+
+def explorer_folder() -> Path | None:
+    """The folder open in File Explorer (the one in front first)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    front = str(ctypes.windll.user32.GetForegroundWindow() or "")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", EXPLORER_FOLDER],
+                             capture_output=True, text=True, timeout=8, env={**os.environ, "ARG_FRONT": front},
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    line = out.stdout.strip().splitlines()[-1:] if out.stdout else []
+    path = Path(line[0]) if line else None
+    return path if path is not None and path.is_dir() else None
+
+
+def this_folder(said: str) -> Path | None:
+    """'this folder', 'the folder', 'it' (18 Dec: 'how many files are there in the folder?' got 7 searches
+    and no answer): the folder Jarvis just opened or listed, else the one open in File Explorer."""
+    if not THIS_FOLDER.match((said or "").strip().rstrip("?.!")):
+        return None
+    last = _recent["last"]
+    if last is not None and last.is_dir():
+        return last
+    return explorer_folder()
+
+
 def _target(path: str) -> Path:
-    return known_folder(path) or _from_recent(path) or Path(path).expanduser()
+    """What the owner means: a folder's name, a real path (always as it is: 18 Dec, the path of the Screenshots
+    folder opened the newest screenshot), 'the screenshot folder', 'the screenshot', 'the second one'."""
+    said = (path or "").strip()
+    bare = FOLDER_WORD.sub("", said).strip()  # 'the downloads folder' -> 'the downloads'
+    bare = re.sub(r"^(?:the|my) ", "", bare, flags=re.IGNORECASE)
+    if (named := known_folder(said) or known_folder(bare) or drive(said) or drive(bare)) is not None:
+        return named
+    as_path = Path(said).expanduser()
+    if said and (as_path.is_absolute() or os.sep in said or "/" in said) and as_path.exists():
+        return as_path
+    if (inside := _in_known_folder(said)) is not None:  # 'Pictures/Screenshots', 'documents\\bills'
+        return inside
+    if (this := this_folder(said)) is not None:  # 'this folder', 'the folder' (the one open)
+        return this
+    if _SCREENSHOT_FOLDER.search(said):
+        from app.tools.screen import screenshot_folder
+
+        return screenshot_folder()
+    return _latest_screenshot(said) or _from_recent(said) or as_path
 
 
 NO_APP_FOR_FILE = 1155  # WinError: no app is set to open this kind of file
@@ -277,9 +434,13 @@ async def move_file(path: str, to_folder: str) -> dict:
     source = Path(path).expanduser()  # a real path: the owner was asked about exactly this one
     if not source.exists():
         return {"error": f"There's no file at {path}."}
-    dest_dir = known_folder(to_folder) or Path(to_folder).expanduser()
-    if not dest_dir.is_dir():
-        return {"error": f"There's no folder called {to_folder}."}
+    if why := protected(source):
+        return {"error": why}
+    dest_dir = await _folder_or_error(to_folder)
+    if isinstance(dest_dir, dict):
+        return dest_dir
+    if dest_dir == source or source in dest_dir.parents:
+        return {"error": f"I can't move {source.name} into itself."}
     dest = dest_dir / source.name
     if dest.exists():
         return {"error": f"{dest_dir.name} already has a {source.name}; I didn't overwrite it."}
@@ -299,6 +460,8 @@ def _existing(path: str) -> Path | dict:
     """The file the owner means ('it', 'the second one', a path), or an error to say."""
     target = _target(path)
     if target.exists():
+        if why := protected(target):
+            return {"error": why}
         return target
     if _recent["found"] and (_pick.is_this_one(path) or _pick.position(path) is not None):
         return {"error": "Which one? Ask the owner.",
@@ -307,8 +470,88 @@ def _existing(path: str) -> Path | dict:
 
 
 def _folder(name: str) -> Path | None:
-    folder = known_folder(name) or Path(name).expanduser()
-    return folder if folder.is_dir() else None
+    """'documents', 'D drive', a path, 'the second one' (a folder just listed) -> that folder."""
+    name = (name or "").strip()
+    folder = known_folder(name) or drive(name) or Path(name).expanduser()
+    if folder.is_dir() and (folder.is_absolute() or os.sep in name or "/" in name):
+        return folder
+    folder = _in_known_folder(name) or this_folder(name)
+    if folder is None and _SCREENSHOT_FOLDER.search(name):
+        from app.tools.screen import screenshot_folder
+
+        folder = screenshot_folder()
+    if folder is not None and folder.is_dir():
+        return folder
+    recent = _from_recent(name) if name else None
+    return recent if recent is not None and recent.is_dir() else None
+
+
+FOLDER_WORD = re.compile(r"\s*(?:folder|directory|ఫోల్డర్|फ़ोल्डर|फोल्डर)\s*$", re.IGNORECASE)
+FOLDER_SEARCH_SECONDS = 4.0
+FOLDER_SEARCH_DEPTH = 4
+
+
+def _is_dir(entry: os.DirEntry) -> bool:
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def folders_named(name: str, *, deadline: float) -> list[Path]:
+    """Folders called `name` ('projects', 'college notes') in the owner's folders, then on every drive, at most
+    FOLDER_SEARCH_DEPTH down: the exact name if any has it, else names with every word."""
+    words = _query_words(name)
+    if not words:
+        return []
+    exact: list[Path] = []
+    close: list[Path] = []
+    roots = [*search_roots(), *fixed_drives()]
+    stack = [(r, 0) for r in reversed(roots)]
+    seen: set[Path] = set()
+    while stack and time.monotonic() < deadline:
+        folder, depth = stack.pop()
+        if folder in seen or _no_entry(folder):
+            continue
+        seen.add(folder)
+        try:
+            entries = [e for e in os.scandir(folder) if _is_dir(e)]
+        except OSError:
+            continue
+        for entry in entries:
+            if time.monotonic() > deadline:
+                break
+            if entry.name.startswith((".", "$")) or entry.name in SKIP_DIRS:
+                continue
+            path = Path(entry.path)
+            if entry.name.lower() == name.lower():
+                exact.append(path)
+            elif _matches(entry.name, words):
+                close.append(path)
+            if depth + 1 < FOLDER_SEARCH_DEPTH:
+                stack.append((path, depth + 1))
+    hits = exact or close
+    return list(dict.fromkeys(hits))
+
+
+async def _folder_or_error(name: str, default: str = "") -> Path | dict:
+    """The folder the owner named, found by name anywhere if needed ('move it to Projects'), or what to say."""
+    name = (name or default).strip()
+    folder = _folder(name) or _folder(FOLDER_WORD.sub("", name))
+    if folder is None:
+        bare = FOLDER_WORD.sub("", name).strip()
+        hits = await asyncio.to_thread(folders_named, bare, deadline=time.monotonic() + FOLDER_SEARCH_SECONDS)
+        if len(hits) == 1:
+            folder = hits[0]
+        elif hits:
+            _recent["found"] = hits[:MAX_RESULTS]
+            return {"error": f"There are {len(hits)} folders called {bare}. Which one? Ask the owner.",
+                    "found": [f"{n}. {p}" for n, p in enumerate(hits[:MAX_RESULTS], 1)]}
+        else:
+            return {"error": f"I couldn't find a folder called {name!r}: there's no folder by that name on the laptop."}
+    if why := _no_entry(folder):
+        return {"error": why}
+    return folder
 
 
 BIG_SCAN_FILES = 50_000  # stop after this many files: a whole drive would take too long
@@ -425,7 +668,9 @@ def _couldnt(verb: str, path: Path, exc: OSError) -> dict:
 
 async def list_folder(folder: str = "downloads", count: int = LIST_LIMIT) -> dict:
     """What's in a folder ("what's in my documents"), folders first, then the newest files."""
-    root = _folder(folder or "downloads") or _target(folder)
+    root = await _folder_or_error(folder, "downloads")
+    if isinstance(root, dict):
+        return root
     if not root.is_dir():
         return {"error": f"I couldn't find a folder called {folder!r}."}
 
@@ -441,16 +686,20 @@ async def list_folder(folder: str = "downloads", count: int = LIST_LIMIT) -> dic
         return _couldnt("open", root, exc)
     shown = items[:max(1, min(int(count or LIST_LIMIT), LIST_LIMIT))]
     _recent["found"] = shown  # "open the third one" next
-    return {"folder": str(root), "total": len(items), "items": _listing(shown)}
+    folders = sum(1 for p in items if p.is_dir())
+    return {"folder": str(root), "total": len(items), "files": len(items) - folders, "folders": folders,
+            "items": _listing(shown)}
 
 
 async def copy_file(path: str, to_folder: str) -> dict:
     source = _existing(path)
     if isinstance(source, dict):
         return source
-    dest_dir = _folder(to_folder)
-    if dest_dir is None:
-        return {"error": f"There's no folder called {to_folder}."}
+    dest_dir = await _folder_or_error(to_folder)
+    if isinstance(dest_dir, dict):
+        return dest_dir
+    if source.is_dir() and (dest_dir == source or source in dest_dir.parents):
+        return {"error": f"I can't copy {source.name} into itself."}
     dest = free_name(dest_dir, source.name)
     try:
         if source.is_dir():
@@ -499,6 +748,13 @@ async def undo_file_change() -> dict:
     if not _last_change or time.monotonic() - _last_change["at"] > UNDO_SECONDS:
         return {"error": "There's no recent move or rename of mine to undo (I can undo one for 10 minutes)."}
     source, dest = _last_change["from"], _last_change["to"]
+    if _last_change["kind"] == "made":  # a folder just made: take it away again, if nothing was put in it
+        try:
+            await asyncio.to_thread(dest.rmdir)
+        except OSError:
+            return {"error": f"{dest.name} isn't empty any more (or is gone), so I left it."}
+        _last_change.clear()
+        return {"undone": "made", "name": dest.name, "back_in": dest.parent.name}
     if not dest.exists():
         return {"error": f"{dest.name} isn't where I put it any more, so I left things as they are."}
     if source.exists():
@@ -514,13 +770,28 @@ async def undo_file_change() -> dict:
     return {"undone": kind, "name": source.name, "back_in": source.parent.name}
 
 
+async def open_folder(name: str) -> dict:
+    """One of the owner's folders (Downloads, Documents...) or a folder by name, in File Explorer."""
+    folder = await _folder_or_error(name, "downloads")
+    if isinstance(folder, dict):
+        return folder
+    if not folder.is_dir():
+        return {"error": f"There's no {folder.name} folder ({folder})."}
+    try:
+        await asyncio.to_thread(_open, folder)
+    except OSError as exc:
+        return {"error": f"I couldn't open {folder.name}: {_why_not_opened(folder, exc)}"}
+    _recent["last"] = folder
+    return {"opened": folder.name}
+
+
 async def new_folder(name: str, in_folder: str = "desktop") -> dict:
     name = (name or "").strip().rstrip(". ")
     if not name or BAD_NAME.search(name):
         return {"error": f"{name!r} can't be a folder name."}
-    parent = _folder(in_folder or "desktop")
-    if parent is None:
-        return {"error": f"There's no folder called {in_folder}."}
+    parent = await _folder_or_error(in_folder, "desktop")
+    if isinstance(parent, dict):
+        return parent
     dest = parent / name
     if dest.exists():
         return {"error": f"{parent.name} already has a {name}."}
@@ -529,6 +800,7 @@ async def new_folder(name: str, in_folder: str = "desktop") -> dict:
     except OSError as exc:
         return _couldnt("make", dest, exc)
     _recent["last"] = dest
+    _remember_change("made", dest, dest)
     return {"made_folder": name, "in": str(parent)}
 
 
@@ -536,8 +808,8 @@ async def delete_file(path: str) -> dict:
     source = Path(path).expanduser()  # a real path: the owner was asked about exactly this one
     if not source.exists():
         return {"error": f"There's no file at {path}."}
-    if source in {known_folder(n) for n in KNOWN_FOLDERS} or source == home():
-        return {"error": f"I won't delete your whole {source.name} folder."}
+    if why := protected(source):
+        return {"error": why}
     out = await powershell(RECYCLE, timeout=60, path=str(source))
     if out.returncode != 0 or source.exists():
         return {"error": f"I couldn't delete {source.name}: it may be open in an app."}
@@ -564,9 +836,11 @@ async def paste_file(to_folder: str) -> dict:
         return {"error": f"{Path(source).name} isn't there any more."}
     if not cut:
         return await copy_file(str(source), to_folder)
-    dest_dir = _folder(to_folder)
-    if dest_dir is None:
-        return {"error": f"There's no folder called {to_folder}."}
+    if why := protected(Path(source)):
+        return {"error": why}
+    dest_dir = await _folder_or_error(to_folder)
+    if isinstance(dest_dir, dict):
+        return dest_dir
     if dest_dir == Path(source).parent:
         return {"error": f"{Path(source).name} is already in {dest_dir.name}."}
     dest = free_name(dest_dir, Path(source).name)
@@ -580,14 +854,15 @@ async def paste_file(to_folder: str) -> dict:
 
 
 def get_tools() -> list[Tool]:
-    folder_hint = "optional: 'downloads', 'documents', 'desktop', 'pictures', 'music', 'videos', or a path"
+    folder_hint = ("optional: 'downloads', 'documents', 'desktop', 'pictures', 'music', 'videos', a drive "
+                   "('D drive'), a folder's name ('Projects': found anywhere on the laptop), or a path")
     return [
         Tool("find_file",
              "Search the owner's folders for files or folders by name, e.g. query 'resume pdf' or "
              "'project report'. Returns up to 10 matches, newest first, with their full paths.",
              params(["query"],
                     query={"type": "string", "description": "a few words from the file name"},
-                    folder={"type": "string", "description": folder_hint}),
+                    folder={"type": "string", "description": folder_hint + "; 'everywhere' searches every drive"}),
              find_file, timeout=20),
         Tool("recent_files",
              "The newest files in a folder, newest first: 'my latest download', 'what did I just save on "
@@ -597,7 +872,8 @@ def get_tools() -> list[Tool]:
              recent_files),
         Tool("open_file",
              "Open a file or folder with its usual app, e.g. a PDF, photo, document, or 'downloads'. "
-             "Use a full path from find_file.",
+             "Use a full path from find_file. 'the screenshot' = the newest screenshot; 'screenshot folder' = the "
+             "folder screenshots are saved in.",
              params(["path"], path={"type": "string"}), open_file),
         Tool("move_file",
              "Move a file or folder into another folder, e.g. into 'documents'. Use a full path from find_file.",
@@ -616,9 +892,13 @@ def get_tools() -> list[Tool]:
              params([], folder={"type": "string", "description": folder_hint},
                     count={"type": "integer", "description": "how many, at most 25 (10)"}),
              largest_files, timeout=40),
+        Tool("open_folder", "Open a folder in File Explorer: Downloads, Documents, Desktop, Pictures, or any folder by "
+             "name ('open downloads', 'open the invoices folder'). Not an app.",
+             params(["name"], name={"type": "string", "description": "the folder's name as said"}), open_folder),
         Tool("list_folder",
-             "List what's in a folder (sub-folders first, then the newest files): 'what's in my documents', "
-             "'show my downloads'. Then open_file, copy_file... take 'the third one'.",
+             "List what's in a folder (sub-folders first, then the newest files) and how many files and folders "
+             "it has: 'what's in my documents', 'how many files are in this folder'. folder 'this folder' = the "
+             "one just opened or open in File Explorer. Then open_file, copy_file... take 'the third one'.",
              params([], folder={"type": "string", "description": folder_hint},
                     count={"type": "integer", "description": f"how many, at most {LIST_LIMIT}"}),
              list_folder),
@@ -628,8 +908,9 @@ def get_tools() -> list[Tool]:
              params(["path", "to_folder"], path={"type": "string"},
                     to_folder={"type": "string", "description": folder_hint}),
              copy_file, timeout=120),
-        Tool("undo_file_change", "Undo the last move or rename the assistant did ('undo that', 'put it back'), "
-             "within 10 minutes. Never deletes or overwrites anything.", params(), undo_file_change),
+        Tool("undo_file_change", "Undo the last move, rename or new folder the assistant did ('undo that', 'put it "
+             "back'), within 10 minutes. Never deletes a file or overwrites anything (a new folder goes only if still "
+             "empty).", params(), undo_file_change),
         Tool("rename_file",
              "Rename a file or folder. Without an extension in new_name the old one is kept "
              "('rename it to budget 2025' keeps .xlsx).",

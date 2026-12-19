@@ -887,15 +887,15 @@ def test_plain_commands_skip_the_ai(offline_tools, monkeypatch):
     ai = CountingBrain("From the AI.")
     brain = offline.OfflineFallbackBrain(ai, is_online=online)
     for said, reply in [("Jarvis, volume up.", "Turned it up."), ("Go back, Jarvis.", "Gone back."),
-                        ("refresh the page", "Reloaded."), ("open a new tab", "New tab open."),
+                        ("refresh the page", "Reloaded."),
                         ("next song", "Next one."), ("go forward", "Gone forward.")]:
         assert run(collect(brain.respond(CTX, [], said))) == [reply], said
     assert ai.asked == []
-    assert pressed == ["go_back", "reload", "new_tab", "next_track", "go_forward"]
-    for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop", "close this tab",
+    assert pressed == ["go_back", "reload", "next_track", "go_forward"]
+    for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop",
                   "యూట్యూబ్ ఓపెన్ చేయి", "save", "like this video", "go back and open Gmail"):
         assert run(collect(brain.respond(CTX, [], to_ai))) == ["From the AI."], to_ai
-    assert len(ai.asked) == 9
+    assert len(ai.asked) == 8
 
 
 @pytest.mark.parametrize("said,english", [
@@ -917,7 +917,7 @@ def test_telugu_volume_up_skips_the_ai_and_answers_in_telugu(offline_tools):
     ai = CountingBrain("From the AI.")
     brain = offline.OfflineFallbackBrain(ai, is_online=online)
     te = CallContext(call_id="c", direction="local", language="te-IN", from_number="local", to_number="local")
-    assert run(collect(brain.respond(te, [], "వాల్యూమ్ పెంచు"))) == ["సరే, అయిపోయింది."]
+    assert run(collect(brain.respond(te, [], "వాల్యూమ్ పెంచు"))) == ["పెంచాను."]  # says what it did
     assert offline_tools[-1][0] == "change_volume" and ai.asked == []
     assert run(collect(brain.respond(te, [], "యూట్యూబ్ ఓపెన్ చేయి"))) == ["From the AI."]
 
@@ -1144,7 +1144,7 @@ def test_offline_louder_and_quieter_phrases(offline_tools):
     for said, step in (("raise the sound", 20), ("turn my volume up", 20), ("reduce my volume", -20),
                        ("turn the sound down", -20), ("lower the volume", -20)):
         run(offline.handle(said))
-        assert offline_tools[-1] == ("change_volume", (step,), {}), said
+        assert offline_tools[-1] == ("change_volume", (step,), {"target": ""}), said  # not "the video's"
 
 
 def test_offline_clean_strips_polite_starts():
@@ -1371,3 +1371,37 @@ def test_write_email_says_so_when_no_browser_could_start(monkeypatch):
     out = run(google.write_email("ravi@example.com", "Hi", "Running late"))
     assert "couldn't start a web browser" in out["error"]
     assert google._draft == {}  # nothing was written, so nothing can be sent
+
+
+def test_widget_shows_only_while_jarvis_is_busy(monkeypatch):
+    """A real tkinter window, kept off the screen: hidden while idle, shown on 'listening', hidden after."""
+    import time
+
+    from app.desktop import widget as w
+
+    pytest.importorskip("tkinter")
+    monkeypatch.setattr(w, "POSITION", (-3000, -3000))
+    monkeypatch.setattr(w, "HIDE_AFTER_MS", 200)
+    monkeypatch.setattr(w, "watch_tool_logs", lambda widget: None)
+    win = w.Widget(auto_hide=True).start()
+    if not win.available:
+        pytest.skip("no display")
+
+    def shown() -> str:
+        box = {}
+        win._root.after(0, lambda: box.update(state=win._root.state()))
+        deadline = time.monotonic() + 2
+        while "state" not in box and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return box.get("state", "?")
+
+    time.sleep(0.3)
+    assert shown() == "withdrawn"  # idle: nothing on screen
+    win.status("state", "listening")
+    time.sleep(0.4)
+    assert shown() == "normal"  # "hey Jarvis": it appears
+    win.status("state", "responding")
+    win.status("state", "idle")
+    time.sleep(0.8)
+    assert shown() == "withdrawn"  # gone again a moment after
+    win._root.after(0, win._root.quit)

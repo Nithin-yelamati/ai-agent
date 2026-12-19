@@ -12,7 +12,7 @@ from pathlib import Path
 
 from app.agents.base import Tool, params
 from app.tools import _pick
-from app.tools._shell import NOT_WINDOWS, is_windows, powershell, run
+from app.tools._shell import NOT_WINDOWS, bring_to_front, is_windows, powershell, run
 
 
 @dataclass(frozen=True)
@@ -274,6 +274,11 @@ async def switch_to_app(name: str) -> dict:
     key = normalize(name)
     known = KNOWN_APPS.get(key)
     process = (known.process if known else key.replace(" ", "")).lower().removesuffix(".exe")
+    # from this program first: Windows often refuses a hidden PowerShell's AppActivate (the taskbar just flashes)
+    title = await asyncio.to_thread(bring_to_front, process, key)
+    if title:
+        _last_app["name"] = name
+        return {"switched_to": title[:80]}
     script = (
         "$q = $env:ARG_QUERY.ToLower(); $p = $env:ARG_PROCESS;"
         "$w = Get-Process | Where-Object { $_.MainWindowTitle -and "

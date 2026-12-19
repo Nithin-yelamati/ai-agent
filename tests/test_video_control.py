@@ -93,3 +93,33 @@ def test_telugu_and_hindi_video_commands(said, english):
 def test_plain_go_back_is_still_the_page_back():
     c = offline.clean("go back")
     assert next(h for p, h in offline.COMMANDS if p.match(c)).__name__ == "_browser_key"
+
+
+@pytest.mark.parametrize("said, handler", [
+    ("brightness thoda kam karo", "_dimmer"),  # Gemini once turned the VOLUME down for this
+    ("brightness konchem penchu", "_brighter"),
+    ("brightness zyada karo", "_brighter"),
+])
+def test_brightness_in_hinglish_and_tenglish_is_a_fast_command(said, handler):
+    c = offline.clean(said)
+    assert next(h for p, h in offline.COMMANDS if p.match(c)).__name__ == handler
+
+
+@pytest.mark.parametrize("said, english", [
+    ("వీడియో మొదటి నుంచి ప్లే చెయ్యి", "play it again"),  # Gemini searched YouTube for this
+    ("బ్రైట్‌నెస్ తగ్గించు", "dimmer"), ("బ్రైట్‌నెస్ కొంచెం పెంచు", "brighter"),
+    ("ब्राइटनेस थोड़ा कम करो", "dimmer"), ("वीडियो फिर से चलाओ", "play it again"),
+])
+def test_telugu_and_hindi_fast_phrases(said, english):
+    assert offline.spoken_fast(said) == english
+
+
+def test_dont_save_in_telugu_and_hindi_letters():
+    from app.tools.dialogs import button_said
+
+    assert button_said("డోంట్ సేవ్ నొక్కు") == "dont_save" and button_said("डोंट सेव दबाओ") == "dont_save"
+
+
+def test_read_the_comments_is_reading_not_just_opening():
+    assert not offline.understands("read the comments on this video")  # goes to read_aloud through the AI
+    assert offline.understands("show the comments")

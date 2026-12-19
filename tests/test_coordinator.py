@@ -6,7 +6,7 @@ import json
 from dataclasses import replace
 
 from app.agents.base import AgentResult, Confirmation, LLMResponse, Task, Tool, ToolCall, params
-from app.agents.coordinator import MAX_TASK_TURNS, RATE_LIMITED, CoordinatorBrain
+from app.agents.coordinator import MAX_TASK_TURNS, RATE_LIMITED, WORKING_LINES, CoordinatorBrain
 from app.contracts import HANGUP, CallContext, Turn
 from app.db.call_store import MemoryCallStore
 from app.voice.container import build_container
@@ -346,9 +346,9 @@ def test_phone_call_does_not_get_remembered_facts():
     memory = Memory(InMemoryStore())
     asyncio.run(memory.save_contact("owner", "Amma", "+919812345678", "mother"))
     asyncio.run(memory.remember("owner", "Amma takes her tablets at 7 pm."))
-    llm = ScriptedLLM(say("ok"))
+    llm = ScriptedLLM(say("ok"), say("ok"))  # a bare "ok" to a request is asked again once
     collect(brain(llm, memory=memory).respond(inbound_owner(), [], "Call Amma about her tablets"))
-    ctx = context_of(llm)
+    ctx = context_of(llm, 0)
     assert ctx["channel"] == "phone call"
     assert "remembered_facts" not in ctx
     assert ctx["known_contacts"][0]["name"] == "Amma"  # needed to place calls
@@ -431,7 +431,7 @@ def test_new_confirmation_after_yes_keeps_the_original_request():
     b = brain(llm, [comm])
     collect(b.respond(local(), [], "Call A, then call B"))
     collect(b.respond(local(), [], "yes"))
-    collect(b.respond(local(), [], "hmm"))
+    collect(b.respond(local(), [], "what was that about then"))
     assert context_of(llm)["pending_confirmation"]["original_request"] == "Call A, then call B"
 
 
@@ -445,7 +445,7 @@ def test_unrelated_question_does_not_inherit_the_old_request():
     b = brain(llm, [comm])
     collect(b.respond(local(), [], "Call A"))
     collect(b.respond(local(), [], "Actually, call B"))  # no confirm_action: a new request
-    collect(b.respond(local(), [], "hmm"))
+    collect(b.respond(local(), [], "what was that about then"))
     assert context_of(llm)["pending_confirmation"]["original_request"] == "Actually, call B"
 
 
@@ -453,7 +453,7 @@ def test_too_many_steps_gets_a_clear_spoken_message():
     daily = PlainAgent("daily", "ok")
     llm = ScriptedLLM(*[call("ask_daily_agent", instruction=f"step {i}") for i in range(6)])
     out = collect(brain(llm, [daily]).respond(local("te-IN"), [], "do everything"))
-    assert out == ["ఇది ఒకేసారి చాలా ఎక్కువ. మిగతాది విడిగా అడగండి."]
+    assert out == ["అదంతా ఒకేసారి పూర్తి చేయలేకపోయాను. ముందు ఏది చేయమంటారు?"]
     assert len(daily.tasks) == 6
 
 
@@ -634,7 +634,8 @@ def test_more_instant_replies():
         return ToolCall(id="x", name=tool, args=args)
 
     assert instant_reply([(c("open_file", path="it"), {"opened": "plan.pdf"})]) == "Opening plan.pdf."
-    assert instant_reply([(c("take_screenshot"), {"saved": "a.png", "copied": True})]) == "Screenshot saved and copied."
+    assert instant_reply([(c("take_screenshot"), {"saved": "a.png", "copied": True})]) == (
+        "Screenshot saved in your Screenshots folder and copied.")  # where it went: the owner looked in vain
     assert instant_reply([(c("battery_status"), {"battery": True, "percent": 64, "charging": True})]) == \
         "Battery is at 64%, charging."
     on_battery = {"battery": True, "percent": 80, "charging": False, "time_left": "2 h 30 min"}
@@ -659,10 +660,10 @@ def test_owner_is_addressed_as_sir():
     b = brain(llm, owner_address="sir")
     collect(b.respond(local(), [], "hi"))
     system = llm.requests[0]["system"]
-    assert 'call them "sir"' in system and "never by their" in system
+    assert 'Call Hemanth "sir" now and then' in system and "never by their" in system
     plain = ScriptedLLM(say("Hi."))
     collect(brain(plain).respond(local(), [], "hi"))
-    assert 'call them "sir"' not in plain.requests[0]["system"]
+    assert '"sir" now and then' not in plain.requests[0]["system"]
 
 
 # ---- talker / doer: slow requests finish in the background (GAIA plan #1) -------------------------
@@ -693,7 +694,7 @@ def test_slow_request_says_on_it_then_announces_the_result():
         b.quick_seconds = 0.05
         b.announce = lambda text, lang: announced.append((text, lang))
         out = [x async for x in b.respond(local(), [], "find the cheapest train to Delhi on Friday")]
-        assert out == ["On it, sir. I'll tell you when it's done."]
+        assert out in [[w] for w in WORKING_LINES["en-IN"]]
         assert b.background_tasks() == 1 and announced == []
         await asyncio.sleep(0.3)
         assert announced == [("The cheapest train is the Telangana Express at 8 am.", "en-IN")]
@@ -704,11 +705,11 @@ def test_slow_request_says_on_it_then_announces_the_result():
 
 def test_background_reply_in_telugu_and_phone_calls_never_background():
     async def scenario():
-        b = brain(SlowLLM(0.1, say("సరే"), say("ok")))
+        b = brain(SlowLLM(0.1, say("మూడు రైళ్లు ఉన్నాయి."), say("ok")))  # not a bare "సరే": that is asked again
         b.quick_seconds = 0.01
         b.announce = lambda text, lang: None
         out = [x async for x in b.respond(local(language="te-IN"), [], "ట్రైన్ వెతుకు")]
-        assert out == ["సరే, చేస్తున్నాను. అయ్యాక చెబుతాను."]
+        assert out in [[w] for w in WORKING_LINES["te-IN"]]
         await asyncio.sleep(0.15)
         phone = CallContext(call_id="in_1", direction="inbound", language="en-IN", from_number="+91",
                             to_number="+1")

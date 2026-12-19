@@ -14,17 +14,21 @@ from app.tools import (
     ai_sites,
     apps,
     browser,
+    diagnostics,
+    dialogs,
     documents,
     downloads,
     files,
     forms,
     health,
+    jarvis_self,
     jobs,
     keyboard,
     screen,
     social,
     system,
     when_done,
+    windows,
 )
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
@@ -143,7 +147,17 @@ Rules:
   When a drive is nearly full, offer largest_files (Downloads first) and recycle_bin, and delete only
   what the owner names (delete_file / empty_recycle_bin ask first). Never close apps to free memory
   unless the owner says which.
+- "Check my laptop", "any virus?", "is my mic / sound / Command Prompt ok?", "any problem with my apps or
+  folders?": check_laptop (the part, or all). Say the problems first, plainly, with what to do; it fixes
+  nothing itself. "Scan for viruses" is scan_for_viruses. A settings page: open_settings.
 - "Check yourself", "are you working?", "why can't you hear me?": self_check.
+- "Read the reviews / comments / messages / this page": read_aloud (what, pages), then read the text out
+  faithfully: the person, the rating, their words, one after another. Summarise only when asked. If they
+  aren't on screen, open them first (click_on_screen "See all reviews", "Comments") and read again.
+- "Save this file / the file on the screen": press_shortcut save in the window in front, never find_file.
+- "Play the second video / the first result on the page": play_shown_video with that number.
+- "Click yes / press continue / don't save": press_dialog_button. The Windows administrator prompt (UAC)
+  can't be pressed by any program: tell the owner to press it.
 - "Undo that" / "put it back" right after a move or rename is undo_file_change.
 - "What did you do today?" / "did you send it?" is recent_activity: answer from it, never from memory.
 - If a tool says the laptop is locked, say so in one sentence: unlock it, or ask from the phone.
@@ -159,7 +173,9 @@ def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
-            + when_done.get_tools() + activity.get_tools() + health.get_tools())
+            + when_done.get_tools() + activity.get_tools() + health.get_tools() + diagnostics.get_tools()
+            + windows.get_tools()
+            + dialogs.get_tools() + jarvis_self.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

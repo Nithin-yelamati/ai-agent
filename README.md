@@ -85,6 +85,9 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
 - [x] Offline fallback for basic commands (when the AI service is unreachable), incl. pause / next song
       and copy / paste / undo / save
+- [x] Tabs, windows, folders and "do this and that" by voice with no AI, each checked before saying it's done
+- [x] Never says something was done when no tool ran; half-heard words never become a message or a memory
+- [x] Offline commands said any way you like, in English, Telugu and Hindi, with no model (see below)
 
 ## Next: GAIA-inspired upgrades (5-day plan)
 
@@ -178,6 +181,11 @@ python -m app.desktop                       # 4. hands-free: say "hey jarvis", t
 - Telugu: `python -m app.desktop --language te-IN` (or `LOCAL_LANGUAGE=te-IN`). Deepgram Nova-3 hears
   Telugu; the voice uses `ELEVENLABS_TELUGU_MODEL` (`eleven_v3`), because the fast Flash model doesn't
   speak Telugu. Expect Telugu replies to start a little slower than English or Hindi.
+- **Offline commands**: with no internet, or when Gemini's free limit is used up, simple commands (volume, brightness,
+  apps, websites, alarms, reminders, notes, to-dos, screenshots...) still work in English, Telugu, Hindi and mixed.
+  It's on by default, needs no download and no extra memory; `OFFLINE_BRAIN=off` in `.env` switches it off. Sending,
+  deleting, closing and shutting down are never done offline. Ordinary talk gets a short answer from a small model on
+  the laptop (0.8 GB, downloaded once; `OFFLINE_CHAT=off` switches it off). Details: [docs/TOOLS.md](docs/TOOLS.md).
 - Saved routines ("every night at 10 ...") run while the laptop app is open, as well as on the server.
 
 ## Use Jarvis from your phone (Telegram)

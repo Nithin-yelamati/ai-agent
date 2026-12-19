@@ -92,6 +92,32 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("DUCK", "off")  # and don't lower the laptop's real apps while Jarvis "listens"
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
+    monkeypatch.setenv("WIDGET", "off")  # no real window from tests
+    monkeypatch.setattr("app.tools._shell._windows_folder", lambda key: None)  # never the laptop's real folders
+    monkeypatch.setattr("app.tools.files.fixed_drives", lambda: [])  # a folder by name: never walk the real drives
+    for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front
+        monkeypatch.setattr(f"{where}.bring_to_front", lambda process="", title="": "")
+    from app.tools import keyboard, windows
+
+    monkeypatch.setattr(keyboard, "_send", lambda events: None)  # (tests of the keys put their own recorder here)
+    monkeypatch.setattr(windows, "_front", lambda: windows.Front(1, "A window", "Window"))
+    monkeypatch.setattr(windows, "_show", lambda hwnd, how: None)
+    monkeypatch.setattr(windows, "_others", lambda front: [])
+    monkeypatch.setattr(windows, "CHANGE_WITHIN", 0.0)
+
+    async def nothing(direction="down"):
+        return {"error": "There's nothing to scroll in this window."}
+
+    monkeypatch.setattr(windows, "scroll_window", nothing)
+    monkeypatch.setattr("app.tools.diagnostics._scanner", lambda: None)  # never a real virus scan
+    monkeypatch.setenv("OFFLINE_CHAT", "off")  # never the laptop's chat model, nor its 800 MB download
+    monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test
+    monkeypatch.setenv("BACKUP_LLM", "off")  # never a real online provider (test_backup_llm uses a fake one)
+
+    async def no_page_text(limit=60000):
+        return {"error": "No browser is open."}
+
+    monkeypatch.setattr("app.tools.uia.page_text", no_page_text)  # never the real browser's page
     monkeypatch.setattr("app.desktop.app_volume.other_sessions", lambda only_playing=True: [])
     monkeypatch.setattr("app.desktop.app_volume.current_ducker", None)
     monkeypatch.setattr("app.desktop.media_pause.current", None)

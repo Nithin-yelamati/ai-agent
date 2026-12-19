@@ -14,9 +14,11 @@ plugged in through the small `LLM` protocol below.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -212,7 +214,7 @@ class ToolLoopAgent:
             return AgentResult(ok=True, summary="Okay, I won't do that.", data={"cancelled": True})
         messages = pending.messages
         done = await self._run_tools(pending.calls, messages)
-        return await self._loop(messages, pending.steps_left, {c.name: r for c, r in done})
+        return await self._loop(messages, pending.steps_left, {c.name: r for c, r in done}, ran=done)
 
     # loop -------------------------------------------------------------------
 
@@ -220,20 +222,42 @@ class ToolLoopAgent:
         """A finished reply for these tool results without another LLM call, or None (the default)."""
         return None
 
+    def _what_was_done(self, ran: list[tuple[ToolCall, Any]]) -> str | None:
+        """A reply from the tools' own results: the fixed one for them, else the last specialist's answer."""
+        try:
+            if said := self.instant_reply(ran):
+                return said
+        except Exception:
+            log.debug("instant reply failed", exc_info=True)
+        for _, result in reversed(ran):
+            if isinstance(result, dict) and result.get("ok") and isinstance(result.get("summary"), str) \
+                    and result["summary"].strip() and not result.get("needs_confirmation"):
+                return result["summary"].strip()
+        return None
+
     async def _loop(
         self, messages: list[LLMMessage], steps_left: int, data: dict[str, Any] | None = None,
-        *, instant: bool = False,
+        *, instant: bool = False, ran: list[tuple[ToolCall, Any]] | None = None,
     ) -> AgentResult:
         declarations = [t.declaration() for t in self.tools.values()]
         data = dict(data or {})
         first = True
+        ran = list(ran or [])  # this turn's tools, for a reply if the AI fails after them
         while steps_left > 0:
             steps_left -= 1
             try:
                 response = await self.llm.generate(system=self.instructions, messages=messages,
                                                    tools=declarations)
             except Exception as exc:
-                log.exception("%s: LLM call failed", self.name)
+                if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):  # a limit, not a bug: no traceback
+                    log.warning("%s: LLM call refused: %s", self.name, str(exc).splitlines()[0][:160])
+                else:
+                    log.exception("%s: LLM call failed", self.name)
+                if ran and (said := self._what_was_done(ran)):
+                    # 18 Dec: the chat was opened, then the AI hit its limit before saying so, and the owner
+                    # heard "used up today's free limit" for something that worked
+                    log.info("%s: the AI couldn't word the reply; saying what was done", self.name)
+                    return AgentResult(ok=True, summary=said, data=data)
                 return AgentResult(ok=False, summary="Sorry, I couldn't reach the AI service.",
                                    error=f"llm_error: {exc}")
             self.usage.record(self.name, response)
@@ -246,6 +270,7 @@ class ToolLoopAgent:
             if risky:
                 return self._ask_first(messages, response.tool_calls, risky, steps_left)
             done = await self._run_tools(response.tool_calls, messages)
+            ran.extend(done)
             for call, result in done:
                 data[call.name] = result
             if instant and first and (reply := self.instant_reply(done)):
@@ -300,6 +325,8 @@ class ToolLoopAgent:
         args, problem = _check_args(tool, call.args or {})
         if problem:
             return {"error": problem}
+        if (unasked := said_for(call.name)) is not None:
+            return {"error": unasked}
         from app.agents import limits
 
         if (capped := limits.check(call.name)) is not None:  # too many sends this hour: stop a runaway
@@ -329,6 +356,22 @@ class ToolLoopAgent:
         now = time.monotonic()
         for cid in [k for k, p in self._pending.items() if now - p.created > self.confirm_ttl]:
             del self._pending[cid]
+
+
+# What the owner said for the request being handled (the coordinator sets it). Some tools only make sense when
+# the words ask for them: a mis-heard "Hajar20." was once saved with remember (18 Dec log).
+SAID: contextvars.ContextVar[str] = contextvars.ContextVar("owner_said", default="")
+MUST_SAY = {
+    "remember": r"remember|save|note|keep in mind|don'?t forget|గుర్తు|సేవ్|నోట్|याद|सेव|नोट|yaad|gurthu",
+}
+
+
+def said_for(tool: str) -> str | None:
+    """None if the owner's words fit `tool` (or aren't known); else why it shouldn't run."""
+    need, said = MUST_SAY.get(tool), SAID.get()
+    if need and said and not re.search(need, said, re.IGNORECASE):
+        return f"The owner didn't ask for {tool} (they said {said[:80]!r}): don't do it; answer what they said."
+    return None
 
 
 # Search text in a script the owner doesn't use is a model slip, not a request: asked in Telugu for

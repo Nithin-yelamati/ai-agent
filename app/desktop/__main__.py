@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 import threading
 
@@ -220,9 +221,21 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     chosen = (args.language or settings.local_language or "auto").strip()
     auto = chosen.lower() == "auto"  # understand English, Telugu and Hindi; answer in the one spoken
     lang = get_language(settings.default_language if auto else chosen)
+    # LANGUAGE_SWITCH=word (the default): one language until the owner says "switch to Telugu" (remembered);
+    # =auto: each sentence is answered in the language it was heard in.
+    by_word = auto and os.environ.get("LANGUAGE_SWITCH", "word").strip().lower() != "auto"
+    language_store = None
+    if by_word:
+        from app.tools._shell import JsonStore
+
+        language_store = JsonStore("voice_language.json", {"language": ""})
+        saved = (language_store.load() or {}).get("language", "")
+        if saved in AUTO_LANGUAGES:
+            lang = get_language(saved)
     voice_in = args.mode != "text"
     voice_out = not args.silent
-    stt_language = settings.local_stt_language or ("multi" if auto else lang.stt_code)
+    stt_language = settings.local_stt_language or (
+        ("en-IN" if by_word and lang.code == "en-IN" else "multi") if auto else lang.stt_code)
 
     missing = _missing_keys(settings, need_stt=voice_in, need_tts=voice_out)
     if missing:
@@ -246,6 +259,11 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     from app.desktop.audio import NullOutput, NullTTS
 
     brain = load_brain(settings)
+    from app.desktop import offline_brain
+
+    if offline_brain.enabled():  # simple commands on the laptop: offline, and when Gemini struggles
+        brain = offline_brain.LocalFirst(brain)
+        offline_brain.offline_chat.download_in_background()  # once: the model that chats when no AI can be reached
     start_routines(brain)
     start_call_server(settings)
     if not args.no_offline:
@@ -282,6 +300,8 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         stt_language=stt_language or "en",
         stt_model=settings.local_stt_model or ("nova-3" if auto else lang.stt_model) or "nova-3",
         auto_languages=AUTO_LANGUAGES if auto else [],
+        switch_by_word=by_word,
+        on_language_chosen=(lambda code: language_store.save({"language": code})) if language_store else None,
         followup_seconds=0 if text_mode else settings.local_followup_seconds,
         barge_in=settings.local_barge_in,
         continuous=args.mode == "always",
@@ -296,10 +316,14 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         from app.desktop.widget import tee
 
         on_status = tee(printer, extra_status)
-    if args.widget:
+    from app.desktop.widget import widget_setting
+
+    show_widget = args.widget or (args.background and voice_in and widget_setting() != "off")
+    if show_widget:
         from app.desktop.widget import Widget, tee
 
-        widget = Widget().start()
+        # Jarvis mode: shown only while it listens / answers (the tray icon is often hidden), unless WIDGET=on
+        widget = Widget(auto_hide=args.background and not args.widget and widget_setting() == "auto").start()
         if widget.available:
             on_status = tee(on_status, widget)
         else:
@@ -324,6 +348,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         if hasattr(brain, "offline_announce"):  # "the AI is down" for a background request: do it offline if we can
             announce = brain.offline_announce(announce)
         real_brain.announce = announce
+        from app.tools import diagnostics
+
+        diagnostics.ANNOUNCE["say"] = announce  # "the virus scan is done: nothing found"
     watching = None
     from app.desktop import watchers
 
@@ -418,6 +445,9 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
     try:
         while True:
             frame = await next_frame(mic)
+            if getattr(getattr(assistant, "output", None), "broken", False):
+                log.warning("restarting the audio with the speaker that's there now")
+                raise SpeakerStopped("the speaker stopped working")
             await _handle_frame(frame, assistant, args, controls, detector)
     finally:
         if talk is not None:
@@ -427,6 +457,11 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
 
 class MicStopped(RuntimeError):
     """The microphone sent nothing for MIC_SILENT_LIMIT seconds (sleep, a headset gone): start again."""
+
+
+class SpeakerStopped(MicStopped):
+    """The speaker's device is gone (18 Dec: every reply was silent until Jarvis was restarted by hand): start the
+    audio again with the speaker that's there now, like a lost microphone."""
 
 
 # A working mic sends a frame every 80 ms, even in a silent room. Nothing for this long means the audio device
@@ -547,6 +582,9 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
         loop.call_soon_threadsafe(cancel)
 
     controls.on_quit = request_quit
+    from app.tools import jarvis_self
+
+    jarvis_self.QUIT_HOOK["quit"] = controls.quit  # "quit Jarvis" by voice (asked first)
     greeted = False
 
     def status(kind: str, text: str) -> None:

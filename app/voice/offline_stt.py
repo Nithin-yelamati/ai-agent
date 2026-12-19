@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 
 RETRY_AFTER = 60.0  # seconds to go straight to Vosk after Deepgram failed
 CONNECT_TIMEOUT = 5.0
+# In a conversation already heard offline, try Deepgram again this soon (in the background, while Jarvis replies).
+BACK_ONLINE_AFTER = 10.0
 
 # The small models mishear numbers ("volume to forty" -> "volume three forty four day"). A second
 # recognizer limited to the offline commands' words hears those right, but it also forces other speech into
@@ -266,6 +268,17 @@ class FallbackSTT:
     def __init__(self, primary, offline, clock=time.monotonic) -> None:
         self.primary, self.offline, self.clock = primary, offline, clock
         self._skip_until = 0.0
+        self._offline_session, self._offline_since = None, 0.0
+
+    def should_reopen(self, session) -> bool:
+        """Is this the offline session, and time to try Deepgram again? One session lasts a whole conversation
+        (18 Dec: one timeout, and 'open WhatsApp' was heard as 'trap', 'oh pedro'... until the end of it).
+        Yes means the next open() tries Deepgram first."""
+        if self.primary is None or session is None or session is not self._offline_session \
+                or self.clock() - self._offline_since < BACK_ONLINE_AFTER:
+            return False
+        self._skip_until = 0.0
+        return True
 
     async def open(self, language: str, model: str, on_event: OnEvent, **kwargs):
         if self.primary is not None and self.clock() >= self._skip_until:
@@ -276,7 +289,9 @@ class FallbackSTT:
                 self._skip_until = self.clock() + RETRY_AFTER
                 log.warning("speech-to-text: Deepgram unreachable (%s); listening offline for %d s",
                             (str(exc).splitlines() or [type(exc).__name__])[0][:120], RETRY_AFTER)
-        return await self.offline.open(language, model, on_event, **kwargs)
+        session = await self.offline.open(language, model, on_event, **kwargs)
+        self._offline_session, self._offline_since = session, self.clock()
+        return session
 
 
 def with_offline_stt(stt):

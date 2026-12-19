@@ -170,8 +170,11 @@ TOOL_SEARCH_RULE = """
 def search_tools(index: ToolIndex, execute: Callable[[ToolCall], Any]) -> list[Tool]:
     """find_tool + run_tool. `execute` runs a ToolCall like the agent loop does (checks arguments)."""
 
-    async def find_tool(query: str) -> dict:
-        found = index.search(query, FOUND)
+    async def find_tool(query: str = "") -> dict:
+        from app.agents.base import SAID
+
+        # some models call it with no query (qwen, 19 Dec log: the provider refused the whole answer for that)
+        found = index.search(query or SAID.get(), FOUND)
         if not found:
             return {"tools": [], "note": "Nothing matched. Try other words, or ask one of the agents."}
         return {"tools": [{"name": n, "description": index.tools[n].description,
@@ -194,8 +197,7 @@ def search_tools(index: ToolIndex, execute: Callable[[ToolCall], Any]) -> list[T
     return [
         Tool("find_tool", "Look up more tools by what they do, when none of the tools you see fits. "
              "Returns their names, descriptions and parameters; call the one you need next.",
-             params(["query"], query={"type": "string",
-                                      "description": "what's needed, in English, e.g. 'turn on bluetooth'"}),
+             params(query={"type": "string", "description": "what's needed, in English, e.g. 'turn on bluetooth'"}),
              find_tool),
         Tool("run_tool", "Run a tool found with find_tool by its name, if you can't call it directly.",
              params(["name"], name={"type": "string"},

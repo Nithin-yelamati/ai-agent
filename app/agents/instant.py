@@ -20,6 +20,14 @@ def _clean(result: dict) -> bool:
     return isinstance(result, dict) and not result.get("error") and not result.get("note")
 
 
+def _where(folder: str) -> str:
+    """'D:\\Pictures\\Screenshots' -> 'Pictures, Screenshots' (said, not spelled out)."""
+    from pathlib import PureWindowsPath
+
+    parts = PureWindowsPath(folder).parts[-2:] if folder else ()
+    return ", ".join(p for p in parts if not p.endswith(("\\", ":"))) or "your Screenshots folder"
+
+
 def _browser(result: dict) -> str:
     b = result.get("browser")
     return f" in {b.title()}" if isinstance(b, str) and b and b != "default" else ""
@@ -33,7 +41,9 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "web_search": lambda a, r: f"Searching for {a['query']}{_browser(r)}." if a.get("query") else None,
     "play_youtube": lambda a, r: f"Playing {a['query']} on YouTube{_browser(r)}." if a.get("query") else None,
     "set_volume": lambda a, r: f"Volume set to {r['volume']}." if "volume" in r else None,
-    "change_volume": lambda a, r: ("Turned it up." if r.get("changed_by", 0) > 0 else "Turned it down.")
+    "change_volume": lambda a, r: ("The video was already at full volume, so I turned the laptop up."
+                                   if r.get("laptop_up") else
+                                   "Turned it up." if r.get("changed_by", 0) > 0 else "Turned it down.")
     if "changed_by" in r else None,
     "toggle_mute": lambda a, r: "Done." if r.get("toggled_mute") else None,
     "set_brightness": lambda a, r: f"Brightness set to {r['brightness']}." if "brightness" in r else None,
@@ -46,7 +56,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
     if r.get("opened") and r.get("profile") else None,
     "open_file": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
     "lock_screen": lambda a, r: "Locked." if r.get("locked") else None,
-    "take_screenshot": lambda a, r: "Screenshot saved" + (" and copied." if r.get("copied") else ".")
+    "take_screenshot": lambda a, r: f"Screenshot saved in {_where(r.get('folder', ''))}"
+    + (" and copied." if r.get("copied") else ".")
     if r.get("saved") else None,
     "battery_status": lambda a, r: (f"Battery is at {r['percent']}%" + (", charging." if r.get("charging") else
                                     f", about {r['time_left']} left." if r.get("time_left") else "."))
@@ -54,10 +65,22 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "self_check": lambda a, r: r.get("summary"),
+    "check_laptop": lambda a, r: r.get("summary"),
+    "scan_for_viruses": lambda a, r: r.get("summary"),
+    "open_settings": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
+    "open_jarvis_log": lambda a, r: "Opening my log." if r.get("opened") else None,
+    "what_went_wrong": lambda a, r: r.get("summary"),
+    "stop_listening": lambda a, r: (f"Okay, I won't listen for {r['not_listening_for_minutes']} minutes. "
+                                    "Unmute me from the tray icon to start sooner.")
+    if r.get("not_listening_for_minutes") else None,
+    "quit_jarvis": lambda a, r: "Goodbye, sir." if r.get("quitting") else None,
+    "play_shown_video": lambda a, r: f"Playing {r['playing']}." if r.get("playing") else None,
+    "press_dialog_button": lambda a, r: f"Pressed {r['pressed']}." if r.get("pressed") else None,
     "video_control": lambda a, r: {"rewind": f"Back {r.get('seconds', 10)} seconds.",
                                    "forward": f"Forward {r.get('seconds', 10)} seconds.",
                                    "restart": "From the start.", "previous_video": "Previous one.",
-                                   "next_video": "Next one.", "play_pause": "Done."}.get(r.get("done")),
+                                   "next_video": "Next one.", "play_pause": "Done.", "mute": "Muted the video.",
+                                   "unmute": "Unmuted the video."}.get(r.get("done")),
     "add_todo": lambda a, r: f"Added {r['added_todo']} to your to-do list." if r.get("added_todo")
     else f"{r['already_on_list']} is already on your to-do list." if r.get("already_on_list") else None,
     "add_note": lambda a, r: "Noted." if r.get("saved_note") else None,
@@ -66,7 +89,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "disk_space": lambda a, r: _drives(r.get("drives")),
 }
 # Results said in English only: in Telugu / Hindi the LLM words them (a fixed "done" would hide them).
-ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space"}
+ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space", "what_went_wrong", "check_laptop",
+                "scan_for_viruses"}
 SAY_AT_MOST = 3  # more reminders than this: the LLM groups them instead of a long list
 
 

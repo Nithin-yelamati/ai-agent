@@ -312,6 +312,7 @@ def whatsapp_app(monkeypatch):
     monkeypatch.setattr(screen, "_window_box", lambda: (0, 0, 1000, 800))
     monkeypatch.setattr(keyboard, "_send", lambda events: log.append(("keys", len(events))))
     monkeypatch.setattr(whatsapp, "_press_enter", lambda: log.append(("enter",)))
+    monkeypatch.setattr(whatsapp, "_press_escape", lambda: log.append(("esc",)))
     return log
 
 
@@ -321,6 +322,49 @@ def test_send_whatsapp_by_name(whatsapp_app):
     clicks = [entry for entry in whatsapp_app if entry[0] == "click"]
     assert clicks == [("click", 160, 120), ("click", 150, 270)]  # the search box, then the chat
     assert whatsapp_app[-1] == ("enter",)
+
+
+def test_an_old_search_left_in_the_box_doesnt_hide_it(whatsapp_app, monkeypatch):
+    """19 Dec: 'Nithin' was still typed in WhatsApp's search box, so its 'Search' words weren't on the screen."""
+    from app.tools import uia
+
+    old = words([(0, 60, 110, 80, 20, "Nithin")])
+    keys, clicked, named = [], [], []
+    monkeypatch.setattr(whatsapp, "SEARCH_BOX_POLL", 0)
+    monkeypatch.setattr(whatsapp, "_press_escape", lambda: keys.append("esc"))
+    monkeypatch.setattr(uia, "window_elements", lambda hwnd=None: asyncio.sleep(0, ("WhatsApp", named)))
+
+    async def click(element):
+        clicked.append(element.name)
+
+    monkeypatch.setattr(uia, "click", click)
+
+    def show(*screens):
+        left = list(screens)
+        monkeypatch.setattr(screen, "_words", lambda: asyncio.sleep(0, left.pop(0) if len(left) > 1 else left[0]))
+
+    # Esc clears the old search, and the box is seen again
+    show(old, words([(0, 60, 110, 200, 20, "Search or start a new chat")]), words(CHATS))
+    assert run(whatsapp.read_whatsapp("Amma"))["opened_chat"] == "Amma" and keys == ["esc"]
+    # or Windows names the box although it has text in it: no Esc needed
+    named.append(el("s", "Edit", "Search or start a new chat", y=100, x=40, w=240, h=20))
+    show(old, words(CHATS))
+    assert run(whatsapp.read_whatsapp("Amma"))["opened_chat"] == "Amma"
+    assert clicked == ["Search or start a new chat"] and keys == ["esc"]
+    # nothing at all: said plainly after a few seconds of looking
+    named.clear()
+    monkeypatch.setattr(whatsapp, "SEARCH_BOX_WAIT", 0)
+    show(old)
+    assert "search box" in run(whatsapp.read_whatsapp("Amma"))["error"]
+
+
+def test_several_chats_are_named_and_no_search_is_left_behind(whatsapp_app, monkeypatch):
+    keys = []
+    monkeypatch.setattr(whatsapp, "_press_escape", lambda: keys.append("esc"))
+    monkeypatch.setattr(whatsapp, "pick_chat", lambda words, name, below: ["Nithin Home", "Nithin Office"])
+    out = run(whatsapp.send_whatsapp_to("Nithin", "hi"))
+    assert out["error"] == "Several chats match 'Nithin': Nithin Home, Nithin Office. Which one?" and keys == ["esc"]
+    assert ("enter",) not in whatsapp_app
 
 
 def test_read_whatsapp_by_name(whatsapp_app):
@@ -390,7 +434,7 @@ def test_whatsapp_web_in_the_named_browser(page, monkeypatch, whatsapp_app):
     ("follow him", "follow", "The site wants you to sign in."),
     ("save this video", "save", "Saved."),
     ("show me the comments", "show_comments", "Here are the comments."),
-    ("read the comments below", "show_comments", "Here are the comments."),
+    ("see the comments below", "show_comments", "Here are the comments."),
 ])
 def test_offline_social(monkeypatch, said, action, reply):
     from app.desktop import offline
@@ -431,3 +475,9 @@ def test_agents_know_the_rules():
     assert "social_action" in laptop and "What should I comment?" in laptop and "show_comments" in laptop
     daily = DailyAgent(ScriptedLLM()).instructions
     assert "send_whatsapp_to" in daily and "read_whatsapp" in daily and "pass it as browser" in daily
+
+
+def test_read_the_comments_is_not_the_fast_show_comments():
+    from app.desktop import offline
+
+    assert run(offline.handle("read the comments below")) is None  # read out (read_aloud), not just opened

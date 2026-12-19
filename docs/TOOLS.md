@@ -182,6 +182,12 @@ small or unusual font may not be read; then say a nearby label, or scroll and tr
 | "how much battery?" | `battery_status` | Answered at once, without the AI (also "బ్యాటరీ ఎంత ఉంది", "बैटरी कितनी है"). |
 | "how much space is left?" | `disk_space` | Every fixed drive; warns when one is under 10% free. |
 | "check yourself", "are you working?" | `self_check` | Answered at once, without the AI, online or offline: microphone (sending sound? muted?), internet, whether the Gemini and Deepgram keys work (a free request each; keys are never said), offline listening, the Gmail/Calendar sign-in and the hourly send limits. A slow service is mentioned, not called broken. Also `python -m app.tools.health`. |
+| "switch tab", "previous tab", "new tab", "tab 3", "reopen tab", "close tab" (asks first), "switch tab to Gmail" | `tab_control`, `close_tab`, `switch_tab_to` | With no AI, in English, Telugu and Hindi ("టాబ్ మార్చు", "अगला टैब"). Looks at the window before and after: if the tab didn't change, it says so. A name is looked for among the browser's tabs, then the open apps. |
+| "switch window", "minimise", "maximise", "snap left", "show desktop", "task view", "new virtual desktop" | `window_control` | The same: no AI, three languages, and only "done" when Windows shows it happened. |
+| "open downloads", "open my documents" | `open_folder` | Always the folder, never an app. "Open downloads. Scroll." is two commands: one after the other, and the scroll is for that window (`scroll_window`). |
+| "check my laptop", "run diagnostics", "any virus?", "check my audio", "any problem in my apps / folders / command prompt" | `check_laptop` | Asks Windows (about 7 s for everything, 1-3 s for one part), with no AI: virus protection and firewall, apps that keep crashing and blue screens, memory, speaker and microphone (there, muted, too low, driver), disks, free space and your folders, devices, Command Prompt and PowerShell, updates, internet. Says the problems first and what to do. It only looks: it never fixes, deletes or runs anything. Also `python -m app.tools.diagnostics [audio]`. |
+| "scan for viruses", "scan my downloads" | `scan_for_viruses` | Windows Defender's quick scan (or of one folder) in the background; the result is said when it's done. Defender handles what it finds in its usual way. |
+| "open bluetooth settings", "open windows update", "open device manager" | `open_settings` | About 70 pages of Windows Settings and Windows' own tools, so you can change it there. |
 | "why is it slow?" | `system_usage` | Processor and memory use, and the apps using the most memory. |
 | "what's taking space in Downloads?" | `largest_files` | Biggest files and the folder's total. Read-only: it never deletes. Say "delete the second one" after, and that asks first. |
 | "how full is the Recycle Bin?" / "empty it" | `recycle_bin`, `empty_recycle_bin` | Emptying always asks first: it can't be undone. |
@@ -241,7 +247,25 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   battery, the time...) also run at once when online, without waiting for the AI, in English, Telugu or Hindi. A command has to be the whole sentence, so "what's the time in London"
   waits for the AI instead of getting the local time.
   Risky commands never run offline.
-  **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),
+- **Said any other way** (`app/desktop/offline_brain.py`, `OFFLINE_BRAIN=off` switches it off): simple commands are
+  understood by rules on the laptop, in English, Telugu, Hindi and mixed. The plainest (apps, websites, volume,
+  brightness, alarms, reminders, notes...) always run at once, without waiting for Gemini: about 0.4 s instead of 4. The
+  rest do offline, and for two minutes after Gemini failed or was slow: "remind me in half an hour to call amma", "सुबह छह बजे का alarm set कर दो", "YouTube open చెయ్యి".
+  Nothing to download, about 1 ms. Anything unsure is left to Gemini. Never done from here: sending, closing apps,
+  deleting, Wi-Fi off, sleep, restart, shut down, or several things at once. With no internet no message is sent, not
+  even after a "yes". The test sentences and scores: [brain/README.md](../brain/README.md).
+- **A chat with no online AI** (`app/desktop/offline_chat.py`, `OFFLINE_CHAT=off` switches it off): "how are you",
+  "బాగున్నావా", "कैसे हो" get a short answer from Gemma 3 1B on the laptop, in about 2-3 s. Downloaded once (0.8 GB into
+  `~/.ai-agent/models`); about 1 GB of memory while used, given back after 5 quiet minutes. It only talks: it never
+  gets a request to do something, and a reply that claims or offers to do something isn't said. It can be wrong about facts.
+- **When Gemini can't answer but there is internet** (today's free limit, an outage): the request goes to the free
+  providers with a key in `.env` (`GROQ_API_KEY`, ...; `app/agents/backup_llm.py`). Groq refuses most VPNs. It is made
+  small first (`app/agents/compact.py`: short prompt, only the tools the words point to, the last 6 messages): about 500
+  tokens instead of 5,000. A model it wouldn't fit this minute is skipped without a call.
+- **Nothing is claimed that didn't happen** (`app/agents/honesty.py`): a reply like "Switched tabs" or "Running
+  diagnostics" with no tool behind it is replaced by "I didn't do that, sir". A request no AI could do gets "I couldn't
+  do that right now". While a "Send this?" waits, half-heard words are never taken as the message.
+- **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),
   and it can still hear you once offline listening is set up (`app/voice/offline_stt.py`, Vosk on the laptop,
   40-60 MB a language): `pip install vosk`, then unzip a small model from alphacephei.com/vosk/models into
   `~/.ai-agent/vosk/en` (Indian English: `vosk-model-small-en-in-0.4`; Telugu `vosk-model-small-te-0.42` into

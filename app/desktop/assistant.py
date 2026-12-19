@@ -37,8 +37,8 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
-from app.voice.languages import Language, detect_language, get_language
-from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
+from app.voice.languages import SWITCHED, Language, detect_language, get_language, language_switch
+from app.voice.stt import HEARD, STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
 from app.voice.text import SentenceChunker
 from app.voice.tts import TTSProvider
 
@@ -77,6 +77,10 @@ class AssistantOptions:
     # Auto language: STT runs in Deepgram "multi" mode and each request is answered in the language
     # it was spoken in (one of these). Empty = always self.lang.
     auto_languages: list[str] = field(default_factory=list)
+    # With auto_languages: keep one language until the owner says "switch to Telugu" (True), or follow the script
+    # of each sentence (False). In English the speech-to-text then listens for English only.
+    switch_by_word: bool = False
+    on_language_chosen: Callable[[str], None] | None = None  # remembers the choice for the next start
     no_speech_seconds: float = 7.0  # after the wake word, give up if nothing is said
     followup_seconds: float = 8.0  # after a reply, listen this long without a wake word (0 = off)
     max_turn_seconds: float = 30.0  # safety cap on one spoken request
@@ -192,8 +196,25 @@ def is_echo(heard: str, speaking: set[str]) -> bool:
     return same / len(words) >= ECHO_SHARE
 
 
+def _foreign(text: str) -> bool:
+    """Mostly letters of a script the owner doesn't speak (not Latin, Telugu or Devanagari)."""
+    import unicodedata
+
+    from app.agents.base import OWNER_SCRIPTS
+
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return False
+    other = sum(1 for c in letters if unicodedata.name(c, "").split(" ")[0] not in OWNER_SCRIPTS)
+    return other / len(letters) > 0.5
+
+
 def mentions_jarvis(text: str) -> bool:
     return any(w.startswith(("jarvi", "జార్వి", "जार्वि")) for w in _words(text))
+
+
+async def _just(text: str):
+    yield text
 
 
 def is_command(text: str) -> bool:
@@ -216,9 +237,23 @@ def is_barge_in(heard: str, recent: set[str], speaking_language: str = "en-IN") 
     return is_command(heard)  # (our own voice is already ruled out above)
 
 
+# Words that only make sense said to Jarvis: with one of them, a long follow-up is still meant for it
+# ("ఇప్పుడు వాల్యూమ్ set టు ... 50%" was dropped as room talk, 18 Dec log).
+ACTION_WORDS = re.compile(
+    r"\b(?:volume|brightness|mute|unmute|youtube|alarm|remind|reminder|screenshot|bluetooth|wifi|wi-fi|pause|"
+    r"rewind|skip|next song|play|open|close|search|google|call|whatsapp|message|email|jarvis|"
+    # files and the window in front (18 Dec: 'How many files are there in the screen folder?' was dropped)
+    r"files?|folders?|documents?|downloads?|delete|rename|move|copy|paste|enter|post|comment|send|type)\b"
+    r"|వాల్యూమ్|సౌండ్|బ్రైట్|యూట్యూబ్|అలార్మ్|అలారం|గుర్తు|స్క్రీన్‌?షాట్|ఓపెన్|ప్లే|వెతుకు|కాల్|మెసేజ్"
+    r"|ఫైల్|ఫోల్డర్|డిలీట్|రీనేమ్|ఎంటర్|పోస్ట్|కామెంట్|సెండ్|టైప్"
+    r"|वॉल्यूम|आवाज|ब्राइटनेस|यूट्यूब|अलार्म|याद|स्क्रीनशॉट|खोल|चला|सर्च|कॉल|मैसेज"
+    r"|फ़ाइल|फाइल|फ़ोल्डर|फोल्डर|डिलीट|एंटर|पोस्ट|कमेंट|भेज|टाइप", re.IGNORECASE)
+
+
 def addressed_to_jarvis(text: str) -> bool:
     """Heard without the wake word: for Jarvis (a short reply, "Jarvis ...", a command), or people talking?"""
-    return len(_words(text)) <= FOLLOWUP_MAX_WORDS or mentions_jarvis(text) or is_command(text)
+    return (len(_words(text)) <= FOLLOWUP_MAX_WORDS or mentions_jarvis(text) or is_command(text)
+            or bool(ACTION_WORDS.search(text)))
 
 
 def is_goodbye(text: str) -> bool:
@@ -316,11 +351,13 @@ class LocalAssistant:
         self._pending_audio: deque[bytes] = deque(maxlen=MAX_BUFFERED_FRAMES)
         self._accept_audio_at = 0.0  # loop time; mic audio before this is dropped (beep / echo tail)
         self._words: list[str] = []
+        self._sure: float | None = None  # how sure the speech-to-text was of them
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
         self._hold: asyncio.Task | None = None  # waiting for the rest of a sentence (sounds_unfinished)
         self._woken = True  # False in the follow-up window / after a barge-in: no wake word this turn
+        self._asked = False  # Jarvis's last reply was a question: the next words are its answer, not room talk
         self._responding: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._closed = False
@@ -466,6 +503,11 @@ class LocalAssistant:
             return
         if isinstance(event, Transcript):
             text = event.text.strip()
+            if text and _foreign(text):
+                # Deepgram's auto-language sometimes writes room noise in a script the owner doesn't speak
+                # ("ಹ್ಮ್ ಕೈಂದ್ರು ..." in Kannada): that's noise, not a command or an interruption
+                log.info("ignored (not English, Telugu or Hindi): %s", text)
+                return
             if text and self.state is State.RESPONDING and self.opts.barge_in:
                 if not is_barge_in(text, self._recent_words(), self.lang.code):
                     return  # our own voice through the speakers (or a stray word), not the owner
@@ -484,6 +526,8 @@ class LocalAssistant:
             if event.is_final and text:
                 self._cancel_hold()  # more words came: the sentence goes on
                 self._words.append(text)
+                if event.confidence is not None:
+                    self._sure = min(self._sure, event.confidence) if self._sure is not None else event.confidence
                 self._status("hearing", " ".join(self._words))
             if event.speech_final:
                 await self._maybe_end_user_turn()
@@ -519,20 +563,46 @@ class LocalAssistant:
             return
         text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)
         self._words.clear()
+        HEARD["confidence"], self._sure = self._sure, None
         if not text:  # they only said the wake word again: keep listening
             self._woken = True
             self._restart_timer(self.opts.no_speech_seconds)
             return
-        if not self._woken and not addressed_to_jarvis(text):
+        if not self._woken and not self._asked and not addressed_to_jarvis(text):
             log.info("ignored (people talking nearby?): %s", text)
             await self._go_idle(beep=False)
             return
         self._cancel_timer()
         if not self.opts.barge_in:
             self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
+        elif self._stt is not None and getattr(self.stt, "should_reopen", lambda session: False)(self._stt):
+            self._close_stt()  # heard offline so far: back to Deepgram while we answer, if it can be reached
+            self._spawn(self._open_stt())
         if self.opts.auto_languages:
-            self._use_language(detect_language(text, self.opts.auto_languages))
+            chosen = language_switch(text) if self.opts.switch_by_word else None
+            if chosen in self.opts.auto_languages:  # "switch to Telugu": answered here, no AI call
+                self.choose_language(chosen)
+                await self._begin_reply(text, fixed=SWITCHED[chosen])
+                return
+            if not self.opts.switch_by_word:
+                self._use_language(detect_language(text, self.opts.auto_languages))
         await self._begin_reply(text)
+
+    def choose_language(self, code: str) -> None:
+        """The owner's language from now on (and the next start): replies in it, and in English the speech-to-text
+        listens for English only (multi-language mode wrote English in Telugu letters). Telugu and Hindi keep the
+        mixed mode: the owner mixes English words into them."""
+        self._use_language(code)
+        if self.opts.stt_language in ("multi", "en-IN", "en"):
+            stt = "en-IN" if code == "en-IN" else "multi"
+            if stt != self.opts.stt_language:
+                self.opts.stt_language = stt
+                self._close_stt()  # opened again in the new language when it next listens
+        if self.opts.on_language_chosen is not None:
+            try:
+                self.opts.on_language_chosen(code)
+            except Exception:
+                log.exception("couldn't remember the language")
 
     def _use_language(self, code: str) -> None:
         """Answer (and speak) in `code` from now on: the brain reads ctx.language, TTS lang.code."""
@@ -543,13 +613,14 @@ class LocalAssistant:
 
     # ---- responding --------------------------------------------------------
 
-    async def _begin_reply(self, text: str) -> None:
+    async def _begin_reply(self, text: str, fixed: str | None = None) -> None:
         earlier = self.history[-self.opts.history_turns :] if self.opts.history_turns else []
         self._status("user", text)
         self._record(Turn(role="user", text=text))
         self._ending = not self.opts.continuous and is_goodbye(text)
         self._set_state(State.RESPONDING)
-        self._responding = asyncio.create_task(self._reply(self.brain.respond(self.ctx, earlier, text)))
+        chunks = _just(fixed) if fixed is not None else self.brain.respond(self.ctx, earlier, text)
+        self._responding = asyncio.create_task(self._reply(chunks))
 
     async def _reply(self, chunks: AsyncIterator[BrainOutput]) -> None:
         chunker = SentenceChunker()
@@ -610,6 +681,7 @@ class LocalAssistant:
             await self._go_idle(beep=False)
 
     async def _say(self, sentence: str) -> None:
+        self._asked = sentence.rstrip().endswith(("?", "？"))  # the last sentence said decides
         self._status("assistant", sentence)
         self._said.append((time.monotonic(), sorted(_spoken_words(sentence))))
         async for pcm in self.tts.stream(sentence, self.lang.code):
@@ -679,7 +751,7 @@ class LocalAssistant:
                     spoken.append(sentence)
 
     def _announce_language(self, language: str | None) -> None:
-        if language and language in self.opts.auto_languages:
+        if language and language in self.opts.auto_languages and not self.opts.switch_by_word:
             self._use_language(language)
 
     async def _speak_announcements(self) -> None:

@@ -18,15 +18,18 @@ yet, so with no internet at all this works in text mode (python -m app.desktop -
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re
 import socket
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from pathlib import Path
 from typing import AsyncIterator
 
 from app.contracts import BrainOutput, CallContext, CallResult, Turn
+from app.desktop import laptop_words
 from app.tools import apps, files, notes, reminders, screen, social, system
 from app.tools._shell import known_folder
 
@@ -36,6 +39,10 @@ AI_HOST = ("generativelanguage.googleapis.com", 443)
 OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app or a website, change "
                 "the volume or brightness, pause or skip a song, like or subscribe, show the comments, lock the "
                 "laptop, take a screenshot, set a quick reminder, or add a note or to-do.")
+OFFLINE_HELP_IN = {
+    "te-IN": "ఇంటర్నెట్ లేదు. ఇప్పుడు యాప్స్ ఓపెన్ చేయడం, వాల్యూమ్, అలారం, రిమైండర్ లాంటి చిన్న పనులు మాత్రమే చేయగలను.",
+    "hi-IN": "इंटरनेट नहीं है। अभी मैं ऐप खोलना, वॉल्यूम, अलार्म और रिमाइंडर जैसे छोटे काम ही कर सकता हूँ।",
+}
 
 Handler = Callable[[re.Match], Awaitable[str]]
 
@@ -55,11 +62,20 @@ async def _open(m: re.Match) -> str:
     return _done(await apps.open_app(name), f"Opening {name}.")
 
 
-async def _switch(m: re.Match) -> str:
-    out = await apps.switch_to_app(m["name"])
+async def _whatsapp(m: re.Match) -> str:
+    """'open WhatsApp', also as it gets misheard ('open what's up', 'open water': 18 Dec, it became WhatsApp Web,
+    or a question): the app, at once, no AI."""
+    return _done(await apps.open_app("WhatsApp"), "Opening WhatsApp.")
+
+
+async def _switch(m: re.Match) -> str | None:
+    name = m["name"] or m["name2"]
+    out = await apps.switch_to_app(name)
     if out == apps.WHICH_APP:  # spoken straight to the owner offline, so ask them
         return "Which app? Say its name."
-    return _done(out, f"Switched to {apps._last_app['name'] or m['name']}.")  # "switch to it": say which
+    if "error" in out and m["soft"]:  # 'show me the reviews', 'go to settings': maybe not an app at all
+        return None
+    return _done(out, f"Switched to {apps._last_app['name'] or name}.")  # "switch to it": say which
 
 
 _NUMBER_WORDS = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
@@ -118,11 +134,91 @@ async def _replay(m: re.Match) -> str:
     return _done(await browser.video_control("restart"), "From the start.")
 
 
+async def _open_log(m: re.Match) -> str:
+    """'Open the Jarvis log': it lives in %LOCALAPPDATA%/ai-agent, where a file search doesn't look."""
+    from app.desktop.background import _open_file, log_path
+
+    path = log_path()
+    if not path.exists():
+        return "There's no log yet."
+    await asyncio.to_thread(_open_file, path)
+    return "Opening the Jarvis log."
+
+
 async def _shortcut(m: re.Match) -> str:
     from app.tools import keyboard
 
     name = m["key"].lower().replace(" ", "_")
     return _done(await keyboard.press_shortcut(name), "Done.")
+
+
+_ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
+             "fifth": 5, "5th": 5, "sixth": 6, "6th": 6}
+
+
+async def _play_nth(m: re.Match) -> str:
+    """'play the first video' / 'ప్లేది ఫస్ట్ వీడియో': the video shown on the page (18 Dec: 'OK sir' and nothing)."""
+    from app.tools import browser
+
+    said = (m["nth"] or m["nth2"] or "1").lower()
+    out = await browser.play_shown_video(_ORDINALS.get(said) or int(said))
+    return out["error"] if "error" in out else f"Playing {out['playing']}."
+
+
+async def _video_mute(m: re.Match) -> str:
+    """'unmute the video': the video's own sound, never the laptop's (18 Dec: it muted the laptop)."""
+    from app.tools import browser
+
+    mute = not (m["un"] or m["un2"])
+    out = await browser.video_control("mute" if mute else "unmute")
+    return _done(out, "Muted the video." if mute else "Unmuted the video.")
+
+
+async def _screenshots(m: re.Match) -> str:
+    """'open the screenshot folder' / 'open my last screenshot': always the right one (18 Dec: the AI opened a
+    screenshot for the folder, and took a new screenshot for 'open the screenshot')."""
+    from app.tools import files
+
+    folder = bool(m["folder"] or m["f2"] or re.search(r"folder|directory", m.group(0), re.I))
+    out = await files.open_file("screenshot folder" if folder else "the screenshot")
+    if "error" in out:
+        return out["error"] if folder else "There are no screenshots yet."
+    return "Opening the Screenshots folder." if folder else f"Opening {out['opened']}."
+
+
+async def _count_files(m: re.Match) -> str:
+    """'how many files are in this folder': the folder just opened, or the one open in File Explorer."""
+    from app.tools import files
+
+    where = (m["where"] or "this").strip().lower()
+    if where in {"this", "that", "the", "it"}:
+        where = "this folder"
+    elif "screen" in where:  # 'the screen folder': 'screenshot' half heard
+        where = "screenshot folder"
+    else:
+        where = re.sub(r"^(?:the|my) ", "", where)
+    out = await files.list_folder(where)
+    if "error" in out:
+        return "Which folder? Open it, or say its name."
+    name = Path(out["folder"]).name or out["folder"]
+    return (f"{name} has {out['files']} file{'s' * (out['files'] != 1)}"
+            + (f" and {out['folders']} folder{'s' * (out['folders'] != 1)}." if out["folders"] else "."))
+
+
+async def _submit(m: re.Match) -> str:
+    """'press Enter', 'click Post', 'post the comment': the owner says it, so it's pressed now (send_now asks
+    first only when the AI decides to send by itself). 18 Dec: 'ఎంటర్ ప్రెస్ చేయండి' went to the WhatsApp agent."""
+    from app.tools import screen
+    from app.tools._shell import session_locked
+
+    if session_locked():
+        return "The laptop is locked, so I didn't press anything."
+    groups = m.groupdict()
+    button = (groups.get("button") or groups.get("b2") or groups.get("b3") or "enter").lower()
+    out = await screen.send_now("Enter" if button in {"enter", "return"} else button.capitalize())
+    if "error" in out:
+        return out["error"]
+    return "Pressed Enter." if button in {"enter", "return"} else f"Clicked {button.capitalize()}."
 
 
 async def _scroll(m: re.Match) -> str:
@@ -132,6 +228,12 @@ async def _scroll(m: re.Match) -> str:
     if "stop" in said:
         return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
     action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
+    if await asyncio.to_thread(browser._foreground_browser) is None:  # "open downloads. scroll": that window
+        from app.tools import windows
+
+        out = await windows.scroll_window("up" if " up" in said else "down")
+        if "nothing to scroll" not in out.get("error", ""):
+            return out.get("error") or "Scrolled."
     return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
 
 
@@ -182,6 +284,59 @@ async def _self_check(m: re.Match) -> str:
     return (await self_check())["summary"]
 
 
+_PARTS = [  # what's said -> the part of diagnostics.check_laptop
+    (r"virus|malware|security|antivirus|firewall|hack", "security"),
+    (r"audio|sound|speaker|headphone|headset|mic|input|output", "audio"),
+    (r"app|program|software", "apps"), (r"command prompt|cmd|powershell|terminal", "command prompt"),
+    (r"file|folder|disk|drive|storage", "files"), (r"device|driver|hardware", "devices"),
+    (r"update", "updates"), (r"internet|network|wi-?fi", "internet")]
+
+
+async def _check_laptop(m: re.Match) -> str:
+    """'check my laptop', 'any problem with my audio': Windows is asked, no AI needed."""
+    from app.tools import diagnostics
+
+    part = next((p for words, p in _PARTS if m["part"] and re.search(words, m["part"], re.I)), "all")
+    out = await diagnostics.check_laptop(part)
+    return out.get("summary") or out["error"]
+
+
+async def _virus_scan(m: re.Match) -> str:
+    from app.tools import diagnostics
+
+    out = await diagnostics.scan_for_viruses((m["folder"] or "").lower())
+    return out.get("summary") or out["error"]
+
+
+async def _settings(m: re.Match) -> str | None:
+    """'open bluetooth settings'. Not one of Windows' pages ('open whatsapp settings'): the AI's."""
+    from app.tools import _shell, diagnostics
+
+    if diagnostics.settings_page(m["page"] or m["tool"] or "") is None:
+        return None
+    if await asyncio.to_thread(_shell.session_locked):
+        return "The laptop is locked. Unlock it first."
+    return _done(out := await diagnostics.open_settings(m["page"] or m["tool"] or ""), f"Opening {out.get('opened')}.")
+
+
+# Takes some seconds: this is said first, so it doesn't seem deaf.
+_TAKES_TIME = {_check_laptop: "Checking. This takes a few seconds."}
+
+
+def said_first(text: str) -> str | None:
+    t = clean(text)
+    return next((_TAKES_TIME.get(handler) for pattern, handler in COMMANDS if pattern.match(t)), None)
+
+
+async def _went_wrong(m: re.Match) -> str:
+    """'what went wrong today': read from the log, no AI needed (and it works when the AI is the thing that went
+    wrong). 'show me today's report' also opens the full report."""
+    from app.tools.jarvis_self import what_went_wrong
+
+    out = await what_went_wrong(m["day"] or m["d2"] or m["d3"] or "today", show=bool(m["show"]))
+    return out.get("summary") or out.get("error", "")
+
+
 async def _battery_in(language: str) -> str:
     from app.agents.instant import BATTERY
 
@@ -206,22 +361,40 @@ async def _site_in_browser(m: re.Match) -> str:
     return _done(r, f"Opening {m['site']} in {m['browser'].title()}.")
 
 
+# "The video volume up" (వీడియో వాల్యూమ్ పెంచండి, वीडियो की आवाज़ कम करो): only the video / music app, never the
+# laptop. The words are taken out so the usual volume commands match, and the target rides along.
+_MEDIA_WORDS = re.compile(r"\b(?:the |this |my )?(?:youtube |video |song |music |movie |player )+(?:'s )?"
+                          r"|(?:వీడియో|యూట్యూబ్|పాట|సినిమా)(?:ని|లో| )?\s*|(?:वीडियो|यूट्यूब|गाने|गाना|फिल्म)(?: की| का| के)?\s*",
+                          re.IGNORECASE)
+_VOLUME_WORDS = re.compile(r"volume|sound|వాల్యూమ్|సౌండ్|वॉल्यूम|आवाज|साउंड", re.IGNORECASE)
+VOLUME_TARGET: contextvars.ContextVar[str] = contextvars.ContextVar("volume_target", default="")
+
+
+def media_volume(text: str) -> tuple[str, str]:
+    """('video', the text without the video words) for a video / music volume command; else ('', text)."""
+    if not (_VOLUME_WORDS.search(text) and _MEDIA_WORDS.search(text)):
+        return "", text
+    said = _MEDIA_WORDS.sub(" ", text)
+    said = re.sub(r"(వాల్యూమ్|సౌండ్)(?:ని|ను)", r"\1", said)  # "వాల్యూమ్ని" -> "వాల్యూమ్"
+    return "video", " ".join(said.split())
+
+
 async def _volume(m: re.Match) -> str:
-    r = await system.set_volume(_level(m))
+    r = await system.set_volume(_level(m), target=VOLUME_TARGET.get())
     return _done(r, f"Volume set to {r.get('volume')}.")
 
 
 async def _volume_full(m: re.Match) -> str:
-    r = await system.set_volume(100)
+    r = await system.set_volume(100, target=VOLUME_TARGET.get())
     return _done(r, f"Volume set to {r.get('volume')}.")
 
 
 async def _louder(m: re.Match) -> str:
-    return _done(await system.change_volume(20), "Turned it up.")
+    return _done(await system.change_volume(20, target=VOLUME_TARGET.get()), "Turned it up.")
 
 
 async def _quieter(m: re.Match) -> str:
-    return _done(await system.change_volume(-20), "Turned it down.")
+    return _done(await system.change_volume(-20, target=VOLUME_TARGET.get()), "Turned it down.")
 
 
 async def _mute(m: re.Match) -> str:
@@ -344,7 +517,19 @@ def _p(pattern: str) -> re.Pattern:
 
 # Order matters: the first match wins.
 COMMANDS: list[tuple[re.Pattern, Handler]] = [
+    (_p(laptop_words.CHECK_ALL), _check_laptop),
+    (_p(laptop_words.CHECK_PART), _check_laptop),
+    (_p(laptop_words.ANY_PROBLEM), _check_laptop),
+    (_p(laptop_words.ANY_VIRUS), _check_laptop),
+    (_p(laptop_words.SCAN), _virus_scan),
+    (_p(laptop_words.SETTINGS), _settings),
+    (_p(r"(?:now )?(?:open|launch|start) (?:the |my )?(?:what'?s ?app|what'?s ?up|what is up|what'?s|water)"
+        r"(?: app)?(?: now)?"), _whatsapp),
     (_p(r"what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time"), _time),
+    (_p(r"what (?:went|was going|has gone) wrong(?: with you)?(?: (?P<day>today|yesterday))?|"
+        r"what (?:failed|didn'?t work)(?: (?P<d2>today|yesterday))?|how did you do(?: (?P<d3>today|yesterday))?|"
+        r"(?:(?P<show>show|open)(?: me)?|give me|tell me)(?: the)? (?:today'?s|(?:your |the )?daily|your|jarvis'?s?)"
+        r" (?:day )?report(?: for today)?"), _went_wrong),
     (_p(r"what(?:'s| is) (?:the date|today'?s date)(?: today)?|what day is it(?: today)?"), _date),
     (_p(r"remind me in (?P<n>\d+) (?P<unit>minutes?|mins?|hours?|hrs?) to (?P<text>.+)"), _remind_in),
     (_p(r"snooze(?: it| that| the alarm| the reminder)?(?: for (?P<n>\d+|a few|five|ten|fifteen|twenty|thirty)"
@@ -361,19 +546,26 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:increase|raise) (?:the |my )?(?:volume|sound))"), _louder),
     (_p(r"(?:turn (?:the |my )?(?:volume|sound) down|volume down|quieter|"
         r"(?:decrease|lower|reduce) (?:the |my )?(?:volume|sound))"), _quieter),
+    (_p(r"(?P<un>un)?mute (?:the |this |my )?(?:youtube |video |song |music |movie )*"
+        r"(?:youtube|video|song|music|movie)(?:'s)?(?: (?:sound|volume|audio))?|"
+        r"(?:video|youtube) (?P<un2>un)?mute"), _video_mute),
+    (_p(r"(?:now |ok |okay )?(?:play|open|start) (?:the )?"
+        r"(?P<nth>first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) "
+        r"(?:video|one|result)(?: on the (?:page|screen))?|play video (?:number )?(?P<nth2>[1-6])"), _play_nth),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
     (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
         r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
         r"skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
-    (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:down|up))?(?: the page)?|keep scrolling|stop scrolling"), _scroll),
     (_p(r"(?:rewind|fast forward|forward)(?: (?:it|the video|this|that))?(?:(?: by)? (?P<n>\d+|five|ten|fifteen|"
         r"twenty|thirty|forty|fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))?|"
         r"(?:go|skip|jump|move) (?:back|ahead|forward)(?: (?:by )?(?P<n2>\d+|five|ten|fifteen|twenty|thirty|forty|"
         r"fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))(?: in the video)?|skip ahead|skip forward"), _seek),
     (_p(r"(?:play|start|watch) (?:it|this|that|the video|the song|this video|that video)? ?(?:again|over)|replay"
         r"(?: (?:it|this|that|the video))?|restart (?:the |this )?(?:video|song)|(?:play|start)(?: it| the video)? "
-        r"from the (?:beginning|start)|start (?:it )?(?:again|over)"), _replay),
+        r"from the (?:beginning|start)|start (?:it )?(?:again|over)|(?:now )?(?:repeat|replay|play)(?: it| the video)? "
+        r"from the (?:beginning|start)|(?:go )?(?:back )?to the (?:beginning|start)"), _replay),
     (_p(r"(?:(?:stop|quit) listening|(?:don't|do not) listen(?:ing)?)(?: to (?:me|us))?(?: for (?P<n>\d+|five|"
         r"ten|fifteen|twenty|thirty|a few|half an hour|an hour|one hour)(?: ?(?:minutes?|mins?|hours?))?)?"),
      _pause_listening),
@@ -381,18 +573,42 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"how much (?:battery|charge) (?:do i have|is left)(?: now)?|(?:is it|am i) charging"), _battery),
     (_p(r"(?:check|test|diagnose) yourself|(?:run )?(?:a )?(?:self[- ]?check|self[- ]?test|health check)|"
         r"are you (?:working|ok|okay|alright)(?: properly)?|is everything (?:working|ok|okay)"), _self_check),
+    (_p(r"(?:open|show)(?: me)?(?: the| your| my)? (?:jarvis'?s? )?(?:logs?|log file)(?: file)?"), _open_log),
     (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
         r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
         r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
      _browser_key),
-    (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|everything))?"),
+    (_p(r"(?P<key>copy|paste|cut|undo|redo|select all|save)(?: (?:that|this|it|the file|this file|everything))?"),
      _shortcut),
+    (_p(r"(?:open|show)(?: me)?(?: the| my)? (?:screen ?shots?|screenshots) (?P<folder>folder|directory)|"
+        r"(?:open|show)(?: me)?(?: the| my)? (?:folder|directory) (?:with|of|where|that)(?: has| keeps| saves)?"
+        r"(?: the| my)? screen ?shots(?: are(?: saved)?)?|"
+        r"(?:open|show)(?: me)? (?:all )?(?:the |my )?screen ?shot(?P<f2>s)|"
+        r"(?:open|show)(?: me)?(?: the| my| that)?(?: last| latest| newest| recent)? screen ?shot"),
+     _screenshots),
+    (_p(r"how many (?:files|items|things)(?: are)?(?: there)?(?: are)? in (?P<where>this|that|the|it|my [a-z]+|"
+        r"the [a-z ]+?)(?: folder)?"),
+     _count_files),
+    (_p(r"(?:press|hit|tap|click|push)(?: the| on)? (?P<button>enter|return)(?: key| button)?(?: now)?|"
+        r"(?P<b2>enter) (?:press|dabao|daba do|nokku|nokkandi|kottu)(?: (?:karo|cheyyi|cheyyandi|chey))?"),
+     _submit),
+    (_p(r"(?:click|press|tap|hit)(?: the| on)? (?P<button>post|comment|send|reply|tweet|publish|submit|share)"
+        r"(?: button)?(?: now)?|(?P<b3>post|publish|submit) (?:it|that|this|the comment|my comment|the post|the reply|"
+        r"the review|my review)(?: now)?"), _submit),
+    # "save the file that's showing on the screen": Ctrl+S in the window in front, not a file search
+    (_p(r"(?P<key>save) (?:this|the|that) (?:file|document|note)(?: (?:that'?s|that is|which is) )?"
+        r"(?:(?:showing|open|opened|shown) )?(?:on|in) (?:the |my )?(?:screen|front|window)?.*"), _shortcut),
+    (_p(r"(?P<key>save) (?:the |this )?(?:file|document) (?:on|in) (?:the |my )?(?:screen|window).*"), _shortcut),
     (_p(r"(?:set |change |put )?(?:the )?(?:screen )?brightness (?:to |at )?" + _LEVEL + r"(?: ?percent| ?%)?"),
      _brightness),
     (_p(r"brighter|(?:increase|raise|turn up) (?:the )?(?:screen )?brightness|"
-        r"(?:make )?(?:the )?screen brighter"), _brighter),
+        r"(?:make )?(?:the )?screen brighter|"
+        r"brightness (?:thoda |thodi |konchem |koncham )?(?:zyada|jyada|badhao|badha do|tej|penchu|ekkuva)"
+        r"(?: karo| kar do| cheyyi| chey)?"), _brighter),
     (_p(r"dimmer|dim (?:the )?screen|(?:decrease|lower|reduce|turn down) (?:the )?(?:screen )?brightness|"
-        r"(?:make )?(?:the )?screen dimmer"), _dimmer),
+        r"(?:make )?(?:the )?screen dimmer|"
+        r"brightness (?:thoda |thodi |konchem |koncham )?(?:kam|ghatao|tagginchu|takkuva)"
+        r"(?: karo| kar do| cheyyi| chey)?"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
     (_p(r"(?:take a )?screen ?shot of (?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
@@ -407,9 +623,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?: (?:to )?(?:this|the|it|that|him|her|them|my))?"
         r"(?: (?:video|post|reel|short|channel|page|tweet|photo|song|account))?"
         r"|(?P<action2>subscribe|follow) (?:to )?(?:this|the) (?:channel|page|account)"), _social),
-    (_p(r"(?:show|see|open|read)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
-     _comments),
-    (_p(r"(?:switch to|go to|show(?: me)?) (?P<name>.+)"), _switch),
+    (_p(r"(?:show|see|open)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
+     _comments),  # "read the comments" is read_aloud (through the AI): reading them out, not just opening them
+    (_p(r"switch to (?P<name>.+)|(?P<soft>go to|show(?: me)?) (?P<name2>\S+(?: \S+){0,2})"), _switch),
     (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
         r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),
     (_p(r"(?:open|launch|start) (?P<site>.+?) (?:in|on) (?:the )?"
@@ -421,12 +637,16 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
 # What the fast commands say when they worked (anything else is a problem, said as it is).
 _FAST_OK = {"Turned it up.", "Turned it down.", "Done.", "Next one.", "Previous one.", "Gone back.", "Reloaded.",
             "From the start.", "Back 10 seconds.", "Forward 10 seconds.",
-            "Scrolling. Say stop when you want me to stop."}
+            "Scrolling. Say stop when you want me to stop.", "Pressed Enter.", "Clicked Post.", "Clicked Comment.",
+            "Clicked Send.", "Clicked Reply.", "Clicked Submit.", "Opening the Screenshots folder.",
+            "Muted the video.", "Unmuted the video."}
 # Handlers that run at once, before (instead of) asking the AI: plain, and safe to get wrong.
 FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quieter, _mute, _media, _scroll,
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
-                             _self_check})
+                             _self_check, _went_wrong, _whatsapp, _submit,
+                             _check_laptop, _virus_scan, _settings,
+                             _screenshots, _count_files, _play_nth, _video_mute})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -435,19 +655,30 @@ _TE_DO = r"(?:చేయి|చేయండి|చెయ్యి|చెయ్య
 _HI_DO = r"(?:करो|कर दो|कीजिए|करिए)"
 SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
-    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "volume down"),
+    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")", "volume down"),
     (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
-    (r"(?:పాజ్|ప్లే) " + _TE_DO, "pause"),
+    (r"(?:వాట్సాప్|వాట్సప్|వాట్సాప్‌|[Ww]hats[Aa]pp)(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|తెరవండి)", "open whatsapp"),
+    (r"(?:व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|[Ww]hats[Aa]pp) (?:खोलो|खोल दो|खोलिए|ओपन " + _HI_DO + ")", "open whatsapp"),
+    (r"పాజ్ " + _TE_DO, "pause"),  # 'ప్లే చేయండి' is play, not pause (it was the same line before 18 Dec)
+    (r"ప్లే " + _TE_DO, "play"),
+    (r"(?:ఇప్పుడు )?(?:యూట్యూబ్(?:లో|లొ) ఉన్న )?(?:యూట్యూబ్ )?వీడియో(?:ని|ను)? (?:ప్లే|రెజ్యూమ్|స్టార్ట్) " + _TE_DO,
+     "play the video"),
+    (r"(?:యూట్యూబ్ )?వీడియో(?:ని|ను)? (?:పాజ్ " + _TE_DO + "|ఆపు|ఆపండి|ఆపేయండి|ఆపేయ్)", "pause the video"),
+    (r"(?:वीडियो|गाना|यूट्यूब वीडियो) (?:चलाओ|चला दो|प्ले करो|प्ले कर दो|शुरू करो)", "play the video"),
     (r"(?:నెక్స్ట్|తర్వాతి|తరువాతి) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?", "next song"),
     (r"(?:ముందు|ముందటి|ప్రీవియస్) (?:సాంగ్|పాట|వీడియో)(?: (?:పెట్టు|పెట్టండి|ప్లే " + _TE_DO + "))?",
      "previous song"),
-    (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం)", "go back"),
-    (r"(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
+    (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం|పో|పోండి|పోదాం|పోవు)", "go back"),
+    (r"(?:(?:పేజీ|పేజ్|వీడియో|వీడియోలు|వీడియోని|యూట్యూబ్)(?:ని|ను)? )?(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
     (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
-    (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
+    (r"స్క్రోల్(?: డౌన్)?(?: " + _TE_DO + ")?", "scroll down"),
+    (r"(?:नीचे )?स्क्रॉल(?: डाउन)?(?: " + _HI_DO + ")?", "scroll down"),
     (r"(?:రివైండ్ " + _TE_DO + "|వెనక్కి తిప్పు|కొంచెం వెనక్కి)", "rewind"),
     (r"(?:ఫార్వర్డ్ " + _TE_DO + "|ముందుకు తిప్పు|కొంచెం ముందుకు)", "skip ahead"),
-    (r"(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి) (?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)", "play it again"),
+    (r"(?:(?:వీడియో|వీడియోని|పాట|పాటని) )?(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి|మొదటినుంచి) "
+     r"(?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)", "play it again"),
+    (r"(?:బ్రైట్‌?నెస్|వెలుతురు) (?:కొంచెం )?(?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "brighter"),
+    (r"(?:బ్రైట్‌?నెస్|వెలుతురు) (?:కొంచెం )?(?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "dimmer"),
     (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
     (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
      "volume up"),
@@ -460,21 +691,139 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:रिफ्रेश|रीलोड) " + _HI_DO, "reload"),
     (r"(?:रिवाइंड " + _HI_DO + "|थोड़ा पीछे " + _HI_DO + "|पीछे " + _HI_DO + ")", "rewind"),
     (r"(?:फॉरवर्ड " + _HI_DO + "|थोड़ा आगे " + _HI_DO + "|आगे " + _HI_DO + ")", "skip ahead"),
-    (r"(?:फिर से|दोबारा|शुरू से) (?:चलाओ|लगाओ|चला दो)", "play it again"),
+    (r"(?:(?:वीडियो|गाना) )?(?:फिर से|दोबारा|शुरू से) (?:चलाओ|लगाओ|चला दो)", "play it again"),
+    (r"(?:ब्राइटनेस|रोशनी) (?:थोड़ा |थोड़ी )?(?:बढ़ाओ|बढ़ा दो|ज़्यादा " + _HI_DO + "|तेज़ " + _HI_DO + ")", "brighter"),
+    (r"(?:ब्राइटनेस|रोशनी) (?:थोड़ा |थोड़ी )?(?:कम " + _HI_DO + "|घटाओ)", "dimmer"),
     (r"(?:बैटरी|चार्ज)(?: कितनी| कितना)?(?: है| बची है| बचा है)?", "battery"),
     (r"(?:सुनना बंद (?:करो|कर दो)|मत सुनो)", "stop listening"),
     (r"(?:వినడం|వినటం) (?:ఆపు|ఆపండి|ఆపేయ్|ఆపేయండి)", "stop listening"),
+    # 'ఎంటర్ ప్రెస్ చేయండి' (heard 'ప్లేస్' on 18 Dec), 'एंटर दबाओ': Enter in the window in front
+    (r"(?:ఎంటర్|[Ee]nter) (?:నొక్కు|నొక్కండి|నొక్కేయ్|కొట్టు|కొట్టండి|(?:ప్రెస్|ప్లేస్|press) " + _TE_DO + ")",
+     "press enter"),
+    (r"(?:एंटर|[Ee]nter) (?:दबाओ|दबा दो|दबाइए|दबाइये|मारो|(?:प्रेस|press) " + _HI_DO + ")", "press enter"),
+    (r"(?:కామెంట్|పోస్ట్|రివ్యూ|రిప్లై)?\s?(?:పోస్ట్|పబ్లిష్) " + _TE_DO, "post it"),
+    (r"స్క్రీన్‌?షాట్(?:ల|లు|స్)? ఫోల్డర్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot folder"),
+    (r"(?:లాస్ట్ |చివరి )?స్క్రీన్‌?షాట్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot"),
+    (r"स्क्रीनशॉट(?:्स)? (?:का |वाला )?(?:फ़ोल्डर|फोल्डर) (?:खोलो|खोल दो|दिखाओ|ओपन " + _HI_DO + ")",
+     "open the screenshot folder"),
+    (r"(?:आखिरी |लास्ट )?स्क्रीनशॉट (?:खोलो|खोल दो|दिखाओ|ओपन " + _HI_DO + ")", "open the screenshot"),
+    (r"(?:ఈ |ఆ )?ఫోల్డర్‌?(?:లో|లొ) (?:ఎన్ని|ఎంత) (?:ఫైల్స్|ఫైళ్ళు|ఫైల్లు|ఫైళ్లు)(?: ఉన్నాయి)?",
+     "how many files are in this folder"),
+    (r"(?:इस |उस )?(?:फ़ोल्डर|फोल्डर) में (?:कितनी|कितने) (?:फ़ाइलें|फाइलें|फ़ाइल|फाइल)(?: हैं| है)?",
+     "how many files are in this folder"),
+    (r"(?:कमेंट|पोस्ट|रिव्यू|रिप्लाई)?\s?(?:पोस्ट|पब्लिश) " + _HI_DO, "post it"),
+    # 'ఈరోజు ఏం తప్పు జరిగింది', 'आज क्या गलत हुआ': Jarvis's own day from the log
+    (r"(?:ఈరోజు|ఈ రోజు|ఇవాళ) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)|(?:ఈరోజు|ఇవాళ) (?:ఏం|ఏమి) పని చేయలేదు",
+     "what went wrong today"),
+    (r"(?:నిన్న) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)", "what went wrong yesterday"),
+    (r"आज (?:क्या|क्या क्या) (?:गलत|ग़लत) (?:हुआ|हुआ है)|आज क्या (?:काम )?नहीं (?:हुआ|चला)", "what went wrong today"),
+    (r"कल (?:क्या|क्या क्या) (?:गलत|ग़लत) (?:हुआ|हुआ था)", "what went wrong yesterday"),
+    *[(rf"(?:{te})(?: బటన్)? (?:నొక్కు|నొక్కండి|క్లిక్ {_TE_DO})", f"click {en}") for te, en in
+      [("పోస్ట్", "post"), ("కామెంట్", "comment"), ("సెండ్", "send"), ("రిప్లై", "reply"), ("సబ్మిట్", "submit")]],
+    *[(rf"(?:{hi})(?: बटन)? (?:दबाओ|दबा दो|(?:क्लिक) {_HI_DO})", f"click {en}") for hi, en in
+      [("पोस्ट", "post"), ("कमेंट", "comment"), ("सेंड", "send"), ("रिप्लाई", "reply"), ("सबमिट", "submit")]],
 ]]
-_SPOKEN_FILLER = re.compile(r"^(?:జార్విస్|जार्विस|jarvis)[,.!? ]*|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
+_SPOKEN_FILLER = re.compile(r"^(?:(?:జార్విస్|जार्विस|jarvis)[,.!? ]*)?(?:ఇప్పుడు|अब|now)?\s*"
+                            r"|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
                             re.I)
 DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
+# What a fast command did, said in Telugu or Hindi: not one 'done' for everything (18 Dec: 'సరే, అయిపోయింది.' 13 times,
+# and the owner couldn't tell what had happened).
+SAID_IN = {
+    "Turned it up.": ("పెంచాను.", "बढ़ा दिया।"), "Turned it down.": ("తగ్గించాను.", "कम कर दिया।"),
+    "Next one.": ("తర్వాతది పెట్టాను.", "अगला लगा दिया।"), "Previous one.": ("ముందుది పెట్టాను.", "पिछला लगा दिया।"),
+    "Gone back.": ("వెనక్కి వెళ్ళాను.", "पीछे चला गया।"), "Reloaded.": ("రిఫ్రెష్ చేశాను.", "रीलोड कर दिया।"),
+    "From the start.": ("మొదటి నుంచి పెట్టాను.", "शुरू से लगा दिया।"),
+    "Back 10 seconds.": ("10 సెకన్లు వెనక్కి.", "10 सेकंड पीछे।"),
+    "Forward 10 seconds.": ("10 సెకన్లు ముందుకు.", "10 सेकंड आगे।"),
+    "Scrolling. Say stop when you want me to stop.": ("స్క్రోల్ చేస్తున్నాను. ఆపమంటే ఆపుతాను.",
+                                                       "स्क्रॉल कर रहा हूँ। रोकना हो तो बोलिए।"),
+    "Pressed Enter.": ("ఎంటర్ నొక్కాను.", "एंटर दबा दिया।"), "Clicked Post.": ("పోస్ట్ నొక్కాను.", "पोस्ट दबा दिया।"),
+    "Clicked Comment.": ("కామెంట్ నొక్కాను.", "कमेंट दबा दिया।"), "Clicked Send.": ("సెండ్ నొక్కాను.", "सेंड दबा दिया।"),
+    "Clicked Reply.": ("రిప్లై నొక్కాను.", "रिप्लाई दबा दिया।"), "Clicked Submit.": ("సబ్మిట్ నొక్కాను.", "सबमिट दबा दिया।"),
+    "Opening the Screenshots folder.": ("స్క్రీన్‌షాట్స్ ఫోల్డర్ ఓపెన్ చేస్తున్నాను.", "स्क्रीनशॉट फ़ोल्डर खोल रहा हूँ।"),
+    "Muted the video.": ("వీడియో మ్యూట్ చేశాను.", "वीडियो म्यूट कर दिया।"),
+    "Unmuted the video.": ("వీడియో అన్‌మ్యూట్ చేశాను.", "वीडियो अनम्यूट कर दिया।"),
+    "Done.": ("అయిపోయింది.", "हो गया।"),
+}
+_SAID_PATTERNS = [  # replies with a number or a name in them
+    (re.compile(r"^Volume set to (\d+)\.$"), ("వాల్యూమ్ {0} కి పెట్టాను.", "आवाज़ {0} पर कर दी।")),
+    (re.compile(r"^Brightness set to (\d+)\.$"), ("బ్రైట్‌నెస్ {0} కి పెట్టాను.", "ब्राइटनेस {0} पर कर दी।")),
+    (re.compile(r"^Back (\d+) seconds\.$"), ("{0} సెకన్లు వెనక్కి.", "{0} सेकंड पीछे।")),
+    (re.compile(r"^Forward (\d+) seconds\.$"), ("{0} సెకన్లు ముందుకు.", "{0} सेकंड आगे।")),
+    (re.compile(r"^Playing (.+)\.$"), ("{0} ప్లే చేస్తున్నాను.", "{0} चला रहा हूँ।")),
+    (re.compile(r"^Opening (.+)\.$"), ("{0} ఓపెన్ చేస్తున్నాను.", "{0} खोल रहा हूँ।")),
+    (re.compile(r"^(.+) has (\d+) files?\.$"), ("{0} లో {1} ఫైల్స్ ఉన్నాయి.", "{0} में {1} फ़ाइलें हैं।")),
+    (re.compile(r"^(.+) has (\d+) files? and (\d+) folders?\.$"),
+     ("{0} లో {1} ఫైల్స్, {2} ఫోల్డర్లు ఉన్నాయి.", "{0} में {1} फ़ाइलें और {2} फ़ोल्डर हैं।")),
+]
+
+
+def said_in(reply: str, language: str) -> str:
+    """A fast command's English reply in the owner's language, saying what was done."""
+    if language not in ("te-IN", "hi-IN") or not reply:
+        return reply
+    i = 0 if language == "te-IN" else 1
+    if reply in SAID_IN:
+        return SAID_IN[reply][i]
+    for pattern, said in _SAID_PATTERNS:
+        if m := pattern.match(reply):
+            return said[i].format(*m.groups())
+    return DONE_IN[language] if reply in _FAST_OK else reply
 PAUSED_IN = {"te-IN": "సరే, {n} నిమిషాలు వినను.", "hi-IN": "ठीक है, {n} मिनट तक नहीं सुनूँगा।"}
 
 
+# Numbers said in Telugu or Hindi, or English numbers written in their script ('ఫిఫ్టీ పర్సెంట్', 'पचास')
+_SAID_NUMBERS = {
+    "పది": 10, "ఇరవై": 20, "ముప్పై": 30, "ముప్ఫై": 30, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70,
+    "ఎనభై": 80, "తొంభై": 90, "వంద": 100, "సగం": 50, "జీరో": 0, "టెన్": 10, "ట్వంటీ": 20, "థర్టీ": 30, "ఫార్టీ": 40,
+    "ఫోర్టీ": 40, "ఫిఫ్టీ": 50, "సిక్స్టీ": 60, "సెవెంటీ": 70, "ఎయిటీ": 80, "ఎయిట్టీ": 80, "నైంటీ": 90,
+    "హండ్రెడ్": 100, "ఫుల్": 100,
+    "दस": 10, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
+    "सौ": 100, "आधा": 50, "आधी": 50, "ज़ीरो": 0, "जीरो": 0, "टेन": 10, "ट्वेंटी": 20, "थर्टी": 30, "फोर्टी": 40,
+    "फ़िफ्टी": 50, "फिफ्टी": 50, "सिक्सटी": 60, "सेवेंटी": 70, "सेवंटी": 70, "एटी": 80, "नाइंटी": 90, "हंड्रेड": 100,
+    "फुल": 100}
+_SAID_NUM = r"(?P<n>\d{1,3}|" + "|".join(sorted(_SAID_NUMBERS, key=len, reverse=True)) + ")"
+_SAID_LEVEL = re.compile(
+    r"(?:వాల్యూమ్|సౌండ్|आवाज़|आवाज|वॉल्यूम|साउंड)(?:ని|ను| को)?\s+(?:.*?\s)?" + _SAID_NUM
+    + r"\s*(?:%|పర్సెంట్|పర్సెంటు|శాతం|శాతానికి|परसेंट|प्रतिशत|percent)?\s*(?:కి|కు|కీ| पर| तक| पे)?\s*"
+    r"(?:పెట్టు|పెట్టండి|పెట్టేయండి|తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|పెంచు|పెంచండి|చేయి|చేయండి|చెయ్యి|చేయ్|"
+    r"సెట్ \S+|करो|कर दो|कीजिए|करिए|रखो|रख दो|घटाओ|घटा दो|बढ़ाओ|बढ़ा दो|कम करो|कम कर दो)$")
+_UNMUTE_SAID = re.compile(r"అన్‌?\s?మ్యూట్|अन\s?म्यूट|\bunmute\b", re.IGNORECASE)
+_MUTE_SAID = re.compile(r"మ్యూట్|म्यूट|\bmute\b", re.IGNORECASE)
+_VIDEO_SAID = re.compile(r"వీడియో|యూట్యూబ్|వీడియో|वीडियो|यूट्यूब|\bvideo\b|\byoutube\b", re.IGNORECASE)
+_NTH_SAID = {"ఫస్ట్": 1, "మొదటి": 1, "ఒకటో": 1, "సెకండ్": 2, "రెండో": 2, "రెండవ": 2, "థర్డ్": 3, "మూడో": 3,
+             "మూడవ": 3, "ఫోర్త్": 4, "నాలుగో": 4, "నాలుగవ": 4, "ఫిఫ్త్": 5, "ఐదో": 5, "ఐదవ": 5,
+             "पहला": 1, "पहली": 1, "फर्स्ट": 1, "फ़र्स्ट": 1, "दूसरा": 2, "दूसरी": 2, "सेकंड": 2, "तीसरा": 3, "तीसरी": 3,
+             "थर्ड": 3, "चौथा": 4, "चौथी": 4, "पांचवा": 5, "पांचवीं": 5, "पाँचवाँ": 5}
+_NTH_VIDEO = re.compile(
+    r"^(?:ప్లే\S*\s+|प्ले\s+)?(?P<o>" + "|".join(sorted(_NTH_SAID, key=len, reverse=True)) + r")\s*"
+    r"(?:వీడియో|वीडियो)(?:ని|ను|ది)?(?:\s+(?:ప్లే\s*\S*|పెట్టు|పెట్టండి|ఓపెన్\s*\S*|చూపించు|चलाओ|चला दो|"
+    r"प्ले\s*\S*(?: दो)?|लगाओ|खोलो))?$")
+_NTH_WORD = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth"}
+
+
 def spoken_fast(text: str) -> str | None:
-    """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands)."""
+    """'వాల్యూమ్ పెంచు' -> 'volume up' (None if it isn't one of the plain commands). 'వీడియో వాల్యూమ్ పెంచు' ->
+    'video volume up', so the volume stays on the video. 'వీడియో వాల్యూమ్ ఫిఫ్టీ పర్సెంట్కి తగ్గించండి' -> 'video
+    volume to 50'; 'అన్మ్యూట్ ది వీడియో' -> 'unmute the video'; 'ప్లేది ఫస్ట్ వీడియో' -> 'play the first video'."""
+    original = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
+    if len(original.split()) <= 7 and _MUTE_SAID.search(original) and _VIDEO_SAID.search(original):
+        return "unmute the video" if _UNMUTE_SAID.search(original) else "mute the video"
+    if (nth := _NTH_VIDEO.match(original)) and _NTH_SAID[nth["o"]] in _NTH_WORD:
+        return f"play the {_NTH_WORD[_NTH_SAID[nth['o']]]} video"
+    target, text = media_volume(text)
     said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
-    return next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
+    if level := _SAID_LEVEL.search(said):
+        n = level["n"]
+        n = _SAID_NUMBERS.get(n, None) if not n.isdigit() else int(n)
+        if n is not None and 0 <= n <= 100:
+            return f"{'video ' if target else ''}volume to {n}"
+    english = next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
+    if english and target and english in ("volume up", "volume down"):
+        return f"video {english}"
+    return english
+
 
 
 def clean(text: str) -> str:
@@ -489,13 +838,34 @@ def clean(text: str) -> str:
 
 def understands(text: str) -> bool:
     """Is this one of the basic commands? (Only checks; runs nothing.)"""
+    from app.tools import dialogs
+
     t = clean(text)
-    return any(pattern.match(t) for pattern, _ in COMMANDS)
+    return bool(dialogs.button_said(t)) or any(pattern.match(t) for pattern, _ in COMMANDS)
 
 
 async def handle(text: str, fast_only: bool = False) -> str | None:
     """Run a basic command; None if it isn't one (with fast_only: if it isn't one of FAST)."""
+    target, text = media_volume(text)
+    token = VOLUME_TARGET.set(target or VOLUME_TARGET.get())
+    try:
+        return await _handle(text, fast_only)
+    finally:
+        VOLUME_TARGET.reset(token)
+
+
+async def _handle(text: str, fast_only: bool = False) -> str | None:
     t = clean(text)
+    from app.tools import dialogs
+
+    button = dialogs.button_said(t) or dialogs.button_said(text.strip())
+    if button:  # "click yes", "అవును నొక్కు", "कैंसल दबाओ": a dialog button, at once
+        try:
+            r = await dialogs.press_dialog_button(button)
+        except Exception as exc:
+            log.exception("dialog button failed: %s", t)
+            return f"That didn't work: {exc}"
+        return r.get("error") or f"Pressed {r.get('pressed', button)}."
     for pattern, handler in COMMANDS:
         m = pattern.match(t)
         if m:
@@ -534,10 +904,10 @@ class OnlineCheck:
 
 def _ai_down_messages() -> set[str]:
     try:
-        from app.agents.coordinator import RATE_LIMITED, UNAVAILABLE
+        from app.agents.coordinator import OUT_FOR_TODAY, RATE_LIMITED, UNAVAILABLE
     except Exception:  # pragma: no cover - coordinator deps missing
         return set()
-    return {m.strip() for table in (RATE_LIMITED, UNAVAILABLE) for m in table.values()}
+    return {m.strip() for table in (RATE_LIMITED, UNAVAILABLE, OUT_FOR_TODAY) for m in table.values()}
 
 
 STOPPED = {"en-IN": "Stopped.", "hi-IN": "रोक दिया।", "te-IN": "ఆపేశాను."}
@@ -569,6 +939,22 @@ async def _locked_laptop(ctx: CallContext) -> bool:
         return False
 
 
+NO_SENDING = {
+    "en-IN": "There's no internet, so I can't send messages now.",
+    "te-IN": "ఇంటర్నెట్ లేదు, ఇప్పుడు మెసేజ్ పంపలేను.",
+    "hi-IN": "इंटरनेट नहीं है, अभी मैसेज नहीं भेज सकता।",
+}
+
+
+CONFIRM_WITHIN = 60.0  # seconds "Close this tab?" waits for its yes
+BETWEEN_STEPS = 1.0  # between two commands said together
+NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చేయలేకపోయాను.", "hi-IN": "वह हिस्सा नहीं कर पाया।"}
+# Nothing to do, and nothing for an AI: "Okay." after "No." (19 Dec: the chat model answered "Hello there").
+_JUST_OK = re.compile(r"^(?:ok(?:ay)?|no|nope|yes|yeah|fine|alright|sure|thanks?(?: you)?|thank you|stop|never ?mind|leave it|"  # noqa: E501
+                      r"సరే|ఓకే|వద్దు|అవును|కాదు|థాంక్స్|ఆపు|ठीक है|नहीं|हाँ|हां|शुक्रिया|रुको)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+OKAY = {"en-IN": "Okay.", "te-IN": "సరే.", "hi-IN": "ठीक है।"}
+
+
 class OfflineFallbackBrain:
     """Brain wrapper: the real brain when it works, basic commands when it can't."""
 
@@ -577,6 +963,89 @@ class OfflineFallbackBrain:
         self.is_online = is_online or OnlineCheck()
         self.ai_down = _ai_down_messages()
         self._last_text = ""  # the latest request, for offline_announce
+        self._whatsapp = None
+        self._closing: dict[str, float] = {}  # conversation -> when "Close this tab?" was asked
+
+    # ---- what the laptop does by itself, one command at a time ------------------------------------------
+
+    def _knows(self, text: str) -> bool:
+        """Could _by_itself do this? (Nothing is run.)"""
+        from app.desktop import whatsapp_local, window_words
+
+        t = clean(text)
+        if window_words.window_command(text) or spoken_fast(text):
+            return True
+        if any(pattern.match(t) and handler in FAST for pattern, handler in COMMANDS):
+            return True
+        if (chat := whatsapp_local.parse(text)) and chat.kind == "open":
+            return True
+        knows = getattr(self.primary, "knows", None)
+        return bool(callable(knows) and knows(text))
+
+    async def _by_itself(self, ctx: CallContext, text: str, locked: bool) -> str | None:
+        """Do one command without any AI and say what happened; None if it isn't one."""
+        from app.desktop import whatsapp_local, window_words
+
+        local = ctx.direction == "local"
+        if local and (found := window_words.window_command(text)):
+            if locked:
+                return LOCKED_HELP
+            kind, args = found
+            if args.get("action") == "close":
+                self._closing[ctx.call_id] = time.monotonic()
+                return window_words.CLOSE_TAB[window_words.index(ctx.language)]
+            log.info("window command, no AI call: %s -> %s %s", text, kind, args)
+            try:
+                result = await window_words.run(kind, args)
+            except Exception as exc:
+                log.exception("window command failed: %s", text)
+                result = {"error": f"That didn't work: {exc}"}
+            return window_words.reply(kind, args, result, ctx.language)
+        fast = await handle(text, fast_only=True)  # "volume up", "go back": no AI call needed
+        english = None if fast is not None else spoken_fast(text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
+        if english == "battery" and ctx.language in DONE_IN:  # the number, in their language
+            fast = await _battery_in(ctx.language)
+        elif english:
+            fast = await handle(english, fast_only=True)
+            if english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
+                fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
+            elif fast is not None:
+                fast = said_in(fast, ctx.language)
+        if fast is not None:
+            log.info("fast command, no AI call: %s", text)
+            return fast
+        if local and not locked and (chat := whatsapp_local.parse(text)) and chat.kind == "open":
+            return await self.whatsapp().open(ctx.call_id, chat, ctx.language)  # "open daddy chat": no AI needed
+        now = getattr(self.primary, "now", None)
+        return await now(ctx, text) if callable(now) and not locked else None
+
+    async def _answer_to_close(self, ctx: CallContext, text: str) -> str | None:
+        """The yes or no to "Close this tab?"; None if nothing waits or it's something else."""
+        asked = self._closing.pop(ctx.call_id, None)
+        if asked is None or time.monotonic() - asked > CONFIRM_WITHIN:
+            return None
+        from app.agents.coordinator import clear_answer
+        from app.desktop import window_words
+
+        said = clear_answer(text)
+        if said is None:
+            return None
+        if not said:
+            return window_words.KEPT[window_words.index(ctx.language)]
+        result = await window_words.run("tab", {"action": "close"})
+        return window_words.reply("tab", {"action": "close"}, result, ctx.language)
+
+    def whatsapp(self):
+        """WhatsApp from the words alone (app/desktop/whatsapp_local.py), with the real brain's tools."""
+        if self._whatsapp is None:
+            from app.brain.memory import DEFAULT_USER
+            from app.desktop.offline_brain import find_tool
+            from app.desktop.whatsapp_local import LocalWhatsApp
+
+            self._whatsapp = LocalWhatsApp(
+                lambda name: find_tool(self.primary, name), getattr(self.primary, "memory", None),
+                getattr(self.primary, "user_id", DEFAULT_USER))
+        return self._whatsapp
 
     def __getattr__(self, name: str):  # memory, user_id, ... (used for speech key terms)
         return getattr(self.primary, name)
@@ -592,32 +1061,69 @@ class OfflineFallbackBrain:
                 stop_running(ctx.call_id)  # a request running in the background stops too
             yield STOPPED.get(ctx.language, STOPPED["en-IN"])
             return
-        fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
-        english = None if fast is not None else spoken_fast(user_text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
-        if english == "battery" and ctx.language in DONE_IN:  # the number, in their language
-            fast = await _battery_in(ctx.language)
-        elif english:
-            fast = await handle(english, fast_only=True)
-            if fast in _FAST_OK:
-                fast = DONE_IN.get(ctx.language, fast)
-            elif english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
-                fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
-        if fast is not None:
-            log.info("fast command, no AI call: %s", user_text)
-            yield fast
-            return
         locked = await _locked_laptop(ctx)  # notes, apps, screenshots: not for a voice at the locked laptop
+        from app.desktop import compound, whatsapp_local
+
+        chat = None
+        if ctx.direction == "local" and not locked:  # a "yes" to what this brain asked itself
+            done = await self._answer_to_close(ctx, user_text)
+            done = done or await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)
+            if done is not None:
+                yield done
+                return
+            chat = whatsapp_local.parse(user_text)
+        steps = compound.split(user_text, self._knows) if ctx.direction == "local" else []
+        if steps:  # "open downloads. scroll": one after the other
+            log.info("%d commands in one: %s", len(steps), " | ".join(steps))
+            for n, step in enumerate(steps):
+                if n:
+                    await asyncio.sleep(BETWEEN_STEPS)  # let the window of the step before come up
+                yield (await self._by_itself(ctx, step, locked) or NOT_THAT.get(ctx.language, NOT_THAT["en-IN"])) + " "
+            return
+        if first := said_first(user_text):
+            yield first + " "
+        done = await self._by_itself(ctx, user_text, locked)
+        if done is None and chat is not None and chat.kind == "send" and chat.sure and await self.is_online():
+            done = self.whatsapp().ask(ctx.call_id, chat, ctx.language)  # read back; sent on a yes
+        if done is not None:
+            yield done
+            return
         if not await self.is_online():
-            yield await handle(user_text, fast_only=locked) or (LOCKED_HELP if locked else OFFLINE_HELP)
+            if chat is not None and chat.kind == "send":  # offline, nothing is ever sent
+                yield NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
+                return
+            said = await handle(user_text, fast_only=locked)
+            offline_brain = getattr(self.primary, "offline_reply", None)  # the rules of offline_brain.py
+            if said is None and not locked and callable(offline_brain):
+                said = await offline_brain(ctx, user_text)
+            yield said or (LOCKED_HELP if locked else OFFLINE_HELP_IN.get(ctx.language, OFFLINE_HELP))
             return
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):
             if first and isinstance(chunk, str) and chunk.strip() in self.ai_down:
+                if _JUST_OK.match(user_text.strip()):
+                    yield OKAY.get(ctx.language, OKAY["en-IN"])
+                    return
+                if chat is not None and chat.kind == "send":  # no AI could: read it back, then send on a yes
+                    yield self.whatsapp().ask(ctx.call_id, chat, ctx.language)
+                    return
                 local = await handle(user_text, fast_only=locked)  # AI is down: maybe we can do it ourselves
-                yield local or chunk
+                yield local or self._no_ai(chunk, user_text, ctx.language)
                 return
+            if first and isinstance(chunk, str) and ctx.direction == "local":
+                self.whatsapp().asked_by_the_ai(ctx.call_id, chunk)  # its own "Should I send ...?" waits for the yes
             first = False
             yield chunk
+
+    def _no_ai(self, message: str, said: str, language: str) -> str:
+        """A request nobody could do: "I couldn't do that", not only "the AI is at its limit"."""
+        from app.agents.coordinator import OUT_FOR_TODAY, RATE_LIMITED
+        from app.agents.honesty import AT_LIMIT
+        from app.desktop.offline_chat import asks_to_act
+
+        if message.strip() in {*OUT_FOR_TODAY.values(), *RATE_LIMITED.values()} and asks_to_act(said):
+            return AT_LIMIT.get(language, AT_LIMIT["en-IN"])
+        return message
 
     def offline_announce(self, announce: Callable):
         """Wraps the real brain's announce. A slow request finishes in the background and its result
