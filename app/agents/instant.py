@@ -22,9 +22,9 @@ def _clean(result: dict) -> bool:
 
 def _where(folder: str) -> str:
     """'D:\\Pictures\\Screenshots' -> 'Pictures, Screenshots' (said, not spelled out)."""
-    from pathlib import Path
+    from pathlib import PureWindowsPath
 
-    parts = Path(folder).parts[-2:] if folder else ()
+    parts = PureWindowsPath(folder).parts[-2:] if folder else ()
     return ", ".join(p for p in parts if not p.endswith(("\\", ":"))) or "your Screenshots folder"
 
 

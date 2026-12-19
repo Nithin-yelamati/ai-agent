@@ -1,6 +1,7 @@
 """Fixes from the owner's log of 18 Dec (12:08-12:15)."""
 
 import asyncio
+import sys
 import types
 
 import pytest
@@ -308,6 +309,7 @@ def _owner_home(tmp_path, monkeypatch):
     return files, home
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="drive letters are only on Windows")
 def test_drives_said_in_three_languages(monkeypatch):
     from pathlib import Path
 
@@ -780,6 +782,7 @@ def test_play_a_shown_video_looks_again_when_youtube_redraws(monkeypatch):
     monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
     monkeypatch.setattr(uia, "window_elements", window_elements)
     monkeypatch.setattr(uia, "press", press)
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "chrome")
     assert asyncio.run(browser.play_shown_video(1))["playing"].startswith("Golmaal") and len(looks) == 2
 
 
