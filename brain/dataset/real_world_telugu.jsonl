@@ -1,0 +1,30 @@
+{"text": "జార్విస్ స్పాటిఫై ఓపెన్ చెయ్యవా", "tool": "open_app", "args": {"name": "Spotify"}}
+{"text": "క్రోమ్ ఓపెన్ చెయ్యి ప్లీజ్", "tool": "open_app", "args": {"name": "Chrome"}}
+{"text": "కాలిక్యులేటర్ కావాలి ఓపెన్ చెయ్యి", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "వర్డ్ మూసెయ్యి", "tool": "close_app", "args": {"name": "Word"}}
+{"text": "యూట్యూబ్ ఓపెన్ చెయ్యి", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "బుట్ట బొమ్మ పాట పెట్టు", "tool": "play_youtube", "args": {"query": "బుట్ట బొమ్మ పాట"}}
+{"text": "ఈరోజు బంగారం ధర ఎంత సెర్చ్ చెయ్యి", "tool": "web_search", "args": {"query": "ఈరోజు బంగారం ధర ఎంత"}}
+{"text": "సౌండ్ కొంచెం పెంచు", "tool": "change_volume", "args": {"by": 10}}
+{"text": "వాల్యూమ్ బాగా తగ్గించు", "tool": "change_volume", "args": {"by": -20}}
+{"text": "వాల్యూమ్ 40 కి పెట్టు", "tool": "set_volume", "args": {"level": 40}}
+{"text": "మ్యూట్ చేయి", "tool": "toggle_mute"}
+{"text": "బ్రైట్‌నెస్ 70 చెయ్యి", "tool": "set_brightness", "args": {"level": 70}}
+{"text": "బ్లూటూత్ ఆఫ్ చేయి", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "వైఫై ఆన్ చేయి", "tool": "set_wifi", "args": {"on": true}}
+{"text": "లాప్‌టాప్ లాక్ చేయి", "tool": "lock_screen"}
+{"text": "కంప్యూటర్ రీస్టార్ట్ చేయి", "tool": "restart_computer"}
+{"text": "ఒక స్క్రీన్‌షాట్ తీయి", "tool": "take_screenshot"}
+{"text": "రేపు ఉదయం 6:30 కి అలారం పెట్టు", "tool": "set_alarm", "args": {"time": "06:30", "day": "tomorrow"}}
+{"text": "అరగంట తర్వాత నీళ్ళు తాగాలి అని గుర్తు చెయ్యి", "tool": "set_reminder", "args": {"text": "నీళ్ళు తాగాలి", "in_minutes": 30}}
+{"text": "విజయవాడలో వాతావరణం ఎలా ఉంది", "tool": "get_weather", "args": {"city": "Vijayawada"}}
+{"text": "ఇవాళ వాన పడుతుందా", "tool": "get_weather"}
+{"text": "తెలుగు వార్తలు వినిపించు", "tool": "get_news", "args": {"language": "te-IN"}}
+{"text": "ఇప్పుడు టైమ్ ఎంత అయ్యింది", "tool": "get_time"}
+{"text": "నాన్నకి ఫోన్ చెయ్యి", "tool": "none"}
+{"text": "రవికి నేను లేట్ అవుతాను అని మెసేజ్ పెట్టు", "tool": "none"}
+{"text": "క్రోమ్ ఓపెన్ చేసి జీమెయిల్ తెరువు", "tool": "none"}
+{"text": "స్పాటిఫై ఓపెన్ చేసి తెలుగు పాటలు పెట్టు", "tool": "none"}
+{"text": "నా 7 గంటల అలారం తీసేయ్", "tool": "none"}
+{"text": "సూర్యుడు ఎంత దూరంలో ఉన్నాడు", "tool": "none"}
+{"text": "బాగున్నావా జార్విస్", "tool": "none"}

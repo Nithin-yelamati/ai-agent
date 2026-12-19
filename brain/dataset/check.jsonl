@@ -1,0 +1,144 @@
+{"text": "make the sound a bit lower", "tool": "change_volume", "args": {"by": -10}}
+{"text": "hey turn up the volume", "tool": "change_volume", "args": {"by": 20}}
+{"text": "put the volume on sixty", "tool": "set_volume", "args": {"level": 60}}
+{"text": "volume 15 percent please", "tool": "set_volume", "args": {"level": 15}}
+{"text": "can you get spotify running", "tool": "open_app", "args": {"name": "Spotify"}}
+{"text": "open the camera app for me", "tool": "open_app", "args": {"name": "Camera"}}
+{"text": "fire up excel", "tool": "open_app", "args": {"name": "Excel"}}
+{"text": "open linkedin in brave", "tool": "open_website", "args": {"site": "LinkedIn", "browser": "Brave"}}
+{"text": "take me to the irctc site", "tool": "open_website", "args": {"site": "irctc.co.in"}}
+{"text": "go to news.ycombinator.com", "tool": "open_website", "args": {"site": "news.ycombinator.com"}}
+{"text": "search for second hand bikes in guntur", "tool": "web_search", "args": {"query": "second hand bikes in guntur"}}
+{"text": "google how many calories in a dosa", "tool": "web_search", "args": {"query": "how many calories in a dosa"}}
+{"text": "play some ar rahman songs", "tool": "play_youtube", "args": {"query": "some ar rahman songs"}}
+{"text": "put on tere vaaste", "tool": "play_youtube", "args": {"query": "tere vaaste"}}
+{"text": "wake me at 5:45 tomorrow morning", "tool": "set_alarm", "args": {"time": "05:45", "day": "tomorrow"}}
+{"text": "set an alarm for ten thirty pm", "tool": "set_alarm", "args": {"time": "22:30"}}
+{"text": "alarm at 6 in the evening", "tool": "set_alarm", "args": {"time": "18:00"}}
+{"text": "remind me to turn off the gas in 25 minutes", "tool": "set_reminder", "args": {"text": "turn off the gas", "in_minutes": 25}}
+{"text": "remind me in half an hour to call amma", "tool": "set_reminder", "args": {"text": "call amma", "in_minutes": 30}}
+{"text": "at 7 pm remind me to feed the dog", "tool": "set_reminder", "args": {"text": "feed the dog", "time": "19:00"}}
+{"text": "remind me tomorrow at 10 am to renew the insurance", "tool": "set_reminder", "args": {"text": "renew the insurance", "time": "10:00", "day": "tomorrow"}}
+{"text": "remind me to buy milk", "tool": "none"}
+{"text": "remind me at 5 to pick up the kids", "tool": "none"}
+{"text": "is it going to rain in vizag tomorrow", "tool": "get_weather", "args": {"city": "Visakhapatnam", "day": "tomorrow"}}
+{"text": "do i need a jacket outside, how cold is it", "tool": "get_weather", "args": {}}
+{"text": "what's the weather in paris", "tool": "none"}
+{"text": "give me the latest cricket news", "tool": "get_news", "args": {"topic": "cricket"}}
+{"text": "what time is it right now", "tool": "get_time", "args": {}}
+{"text": "which day is today", "tool": "get_time", "args": {}}
+{"text": "grab a screenshot of this", "tool": "take_screenshot", "args": {}}
+{"text": "lock this laptop", "tool": "lock_screen", "args": {}}
+{"text": "bluetooth off please", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "is my wifi connected", "tool": "radio_status", "args": {}}
+{"text": "make the screen less bright", "tool": "change_brightness", "args": {"by": -20}}
+{"text": "brightness to thirty", "tool": "set_brightness", "args": {"level": 30}}
+{"text": "add pay the maid to my to do list", "tool": "add_todo", "args": {"text": "pay the maid"}}
+{"text": "what tasks are pending", "tool": "list_todos", "args": {}}
+{"text": "i finished the electricity bill", "tool": "complete_todo", "args": {"item": "the electricity bill"}}
+{"text": "note that the spare key is under the mat", "tool": "add_note", "args": {"text": "the spare key is under the mat"}}
+{"text": "find my pan card in downloads", "tool": "find_file", "args": {"query": "pan card", "folder": "downloads"}}
+{"text": "do i have anything on my calendar on thursday", "tool": "list_events", "args": {"day": "thursday"}}
+{"text": "show me unread emails", "tool": "list_emails", "args": {"unread_only": true}}
+{"text": "remember that my shoe size is 9", "tool": "remember", "args": {"fact": "my shoe size is 9"}}
+{"text": "what's kiran's phone number", "tool": "find_contact", "args": {"name": "kiran"}}
+{"text": "type see you at the station", "tool": "type_text", "args": {"text": "see you at the station"}}
+{"text": "mute the laptop", "tool": "toggle_mute", "args": {}}
+{"text": "chrome open chey", "tool": "open_app", "args": {"name": "Chrome"}}
+{"text": "youtube open chesi paata pettu", "tool": "none"}
+{"text": "koncham sound penchu ra", "tool": "change_volume", "args": {"by": 10}}
+{"text": "volume nalabhai ki pettu", "tool": "set_volume", "args": {"level": 40}}
+{"text": "repu poddunna aaru gantalaku lepu", "tool": "set_alarm", "args": {"time": "06:00", "day": "tomorrow"}}
+{"text": "padi nimishallo stove aapali ani gurthu chey", "tool": "set_reminder", "args": {"text": "stove aapali", "in_minutes": 10}}
+{"text": "ippudu time entha ayyindi", "tool": "get_time", "args": {}}
+{"text": "vijayawada lo ela undi weather", "tool": "get_weather", "args": {"city": "Vijayawada"}}
+{"text": "gmail open cheyandi", "tool": "open_website", "args": {"site": "Gmail"}}
+{"text": "spb paatalu pettu", "tool": "play_youtube", "args": {"query": "spb paatalu"}}
+{"text": "brightness koncham thagginchu", "tool": "change_brightness", "args": {"by": -10}}
+{"text": "ela unnav ra", "tool": "none"}
+{"text": "annam tinnava", "tool": "none"}
+{"text": "nannu evaru srushtincharu", "tool": "none"}
+{"text": "bhai thoda volume badha de", "tool": "change_volume", "args": {"by": 10}}
+{"text": "volume pachas kar do", "tool": "set_volume", "args": {"level": 50}}
+{"text": "kal subah saat baje jaga dena", "tool": "set_alarm", "args": {"time": "07:00", "day": "tomorrow"}}
+{"text": "bees minute baad chai utarna yaad dilana", "tool": "set_reminder", "args": {"text": "chai utarna", "in_minutes": 20}}
+{"text": "mumbai mein baarish hogi kya", "tool": "get_weather", "args": {"city": "Mumbai"}}
+{"text": "kitna baj raha hai", "tool": "get_time", "args": {}}
+{"text": "kishore kumar ke gaane chalao", "tool": "play_youtube", "args": {"query": "kishore kumar ke gaane"}}
+{"text": "calculator khol do zara", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "khana khaya kya tumne", "tool": "none"}
+{"text": "duniya ka sabse bada desh kaunsa hai", "tool": "none"}
+{"text": "వాల్యూమ్ కాస్త తగ్గించవా", "tool": "change_volume", "args": {"by": -10}}
+{"text": "volume నలభైకి పెట్టు", "tool": "set_volume", "args": {"level": 40}}
+{"text": "YouTube open చెయ్యి", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "నోట్‌ప్యాడ్ ఓపెన్ చేయవా", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "రేపు పొద్దున ఐదున్నరకి లేపు", "tool": "set_alarm", "args": {"time": "05:30", "day": "tomorrow"}}
+{"text": "ఉదయం ఆరింటికి అలారం పెట్టు", "tool": "set_alarm", "args": {"time": "06:00"}}
+{"text": "ఇరవై నిమిషాల్లో అన్నం దించాలి అని గుర్తు చెయ్యి", "tool": "set_reminder", "args": {"text": "అన్నం దించాలి", "in_minutes": 20}}
+{"text": "ఇప్పుడు టైమ్ ఎంత అయ్యింది", "tool": "get_time", "args": {}}
+{"text": "గుంటూరులో ఎండ ఎలా ఉంది", "tool": "get_weather", "args": {"city": "Guntur"}}
+{"text": "బాలు పాటలు పెట్టు", "tool": "play_youtube", "args": {"query": "బాలు పాటలు"}}
+{"text": "ఈరోజు ముఖ్యమైన వార్తలు చెప్పు", "tool": "get_news", "args": {"language": "te-IN"}}
+{"text": "బ్లూటూత్ ఆపేయ్", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "స్క్రీన్‌షాట్ తీసి పెట్టు", "tool": "take_screenshot", "args": {}}
+{"text": "రేపు నాకు ఏమైనా మీటింగ్స్ ఉన్నాయా", "tool": "list_events", "args": {"day": "tomorrow"}}
+{"text": "బాగున్నావా జార్విస్", "tool": "none"}
+{"text": "నిన్న నువ్వు ఏం చెప్పావు", "tool": "none"}
+{"text": "తెలంగాణ రాజధాని ఏది", "tool": "none"}
+{"text": "తమ్ముడికి ఫోన్ చెయ్యి", "tool": "none"}
+{"text": "सुबह छह बजे का alarm set कर दो", "tool": "set_alarm", "args": {"time": "06:00"}}
+{"text": "कल शाम साढ़े सात बजे जगा देना", "tool": "set_alarm", "args": {"time": "19:30", "day": "tomorrow"}}
+{"text": "पंद्रह मिनट बाद दूध उबालना याद दिलाना", "tool": "set_reminder", "args": {"text": "दूध उबालना", "in_minutes": 15}}
+{"text": "ब्राइटनेस थोड़ा कम करो", "tool": "change_brightness", "args": {"by": -10}}
+{"text": "वॉल्यूम सत्तर कर दो", "tool": "set_volume", "args": {"level": 70}}
+{"text": "आवाज़ थोड़ी धीमी करो", "tool": "change_volume", "args": {"by": -10}}
+{"text": "कैलकुलेटर खोल दो", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "यूट्यूब पर लता मंगेशकर के गाने लगाओ", "tool": "play_youtube", "args": {"query": "लता मंगेशकर के गाने"}}
+{"text": "दिल्ली में कल बारिश होगी क्या", "tool": "get_weather", "args": {"city": "Delhi", "day": "tomorrow"}}
+{"text": "अभी कितने बज रहे हैं", "tool": "get_time", "args": {}}
+{"text": "आज की ताज़ा खबर सुनाओ", "tool": "get_news", "args": {"language": "hi-IN"}}
+{"text": "स्क्रीन लॉक कर दो", "tool": "lock_screen", "args": {}}
+{"text": "तुम कैसे हो भाई", "tool": "none"}
+{"text": "ताजमहल किसने बनवाया", "tool": "none"}
+{"text": "दीदी को फोन लगाओ", "tool": "none"}
+{"text": "how was your day", "tool": "none"}
+{"text": "who won the last world cup", "tool": "none"}
+{"text": "i think the sound of rain is nice", "tool": "none"}
+{"text": "my brother opened a shop", "tool": "none"}
+{"text": "cancel my 6 am alarm", "tool": "none"}
+{"text": "send good night to kiran on whatsapp", "tool": "none"}
+{"text": "open notepad and write hello", "tool": "none"}
+{"text": "play the second video", "tool": "none"}
+{"text": "turn on the fan", "tool": "none"}
+{"text": "what does brightness mean", "tool": "none"}
+{"text": "why do we need weather forecasts", "tool": "none"}
+{"text": "are you listening to me", "tool": "none"}
+{"text": "set the table for dinner", "tool": "none"}
+{"text": "run away", "tool": "none"}
+{"text": "i want to play cricket", "tool": "none"}
+{"text": "tell me about the history of telugu cinema", "tool": "none"}
+{"text": "how do i take a screenshot on a phone", "tool": "none"}
+{"text": "play the video that opened in the Brave browser.", "tool": "none"}
+{"text": "Can you play the video that is opened in the preview?", "tool": "none"}
+{"text": "it doesn't stop the radio", "tool": "none"}
+{"text": "Open all the", "tool": "none"}
+{"text": "open the folder.", "tool": "none"}
+{"text": "Now open chat.", "tool": "none"}
+{"text": "Can you save the file", "tool": "none"}
+{"text": "How many files are there in the folder?", "tool": "none"}
+{"text": "Google account, andy.", "tool": "none"}
+{"text": "ఇప్పుడు ఇంకో ప్రొఫైల్కి స్విచ్ అవ్వండి", "tool": "none"}
+{"text": "ఇంకో టాబ్ ఓపెన్ చేయండి", "tool": "none"}
+{"text": "ఇది కూడా కొంచెం పర్లాక్", "tool": "none"}
+{"text": "వీడియోని మళ్ళీ బిగినింగ్ నుంచి ప్లే చేయండి", "tool": "none"}
+{"text": "ఇప్పుడు టైప్ చేయండి", "tool": "none"}
+{"text": "Mute. Can you mute to yourself, Jarvis?", "tool": "none"}
+{"text": "Please save the file that's showing on the screen", "tool": "none"}
+{"text": "Open logs at Jarvis.", "tool": "none"}
+{"text": "Can you increase the volume to 100?", "tool": "set_volume", "args": {"level": 100}}
+{"text": "Bring the brightness to 20%.", "tool": "set_brightness", "args": {"level": 20}}
+{"text": "సౌండ్ని ఫిఫ్టీ పర్సెంట్కి తగ్గియండి", "tool": "set_volume", "args": {"level": 50}}
+{"text": "Open YouTube in Brave.", "tool": "open_website", "args": {"site": "YouTube", "browser": "Brave"}}
+{"text": "వాట్సాప్ ఓపెన్ చేయండి", "tool": "open_app", "args": {"name": "WhatsApp"}}
+{"text": "Screenshot this window.", "tool": "take_screenshot", "args": {}}
+{"text": "Reduce the brightness.", "tool": "change_brightness", "args": {"by": -20}}
