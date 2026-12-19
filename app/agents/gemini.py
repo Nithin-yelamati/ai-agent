@@ -76,7 +76,7 @@ def _key_free(number: int) -> bool:
 
 
 # "Every model is out for today" survives a restart (18 Dec: after one, the first request asked all five models
-# again, 11 s of 429s, before AI Lite answered). Kept per key: a new key in .env isn't blocked by the old one's day.
+# again, 11 s of 429s, before the backup answered). Kept per key: a new key in .env isn't blocked by the old one's day.
 def _out_file():
     from app.tools._shell import data_dir
 
