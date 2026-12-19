@@ -79,8 +79,19 @@ class EdgeStream:
     def warm(self) -> None:
         """Connect in the background, if there's no connection yet. Never raises, never waits."""
         self._used = self.clock()
-        if self._ready() or (self._opening is not None and not self._opening.done()):
+        if self._ready():
             return
+        if self._opening is not None:
+            if not self._opening.done():
+                return
+            if not self._opening.cancelled() and self._opening.exception() is None:
+                # opened for a reply that never came (woken, then nothing said): still good, or closed properly
+                if self._open is None:
+                    self._open, self._opening = self._opening.result(), None
+                if self._ready():
+                    return
+                was, self._open = self._open, None
+                asyncio.get_running_loop().create_task(was[0].close())
         try:
             self._opening = asyncio.get_running_loop().create_task(self._connect())
         except RuntimeError:

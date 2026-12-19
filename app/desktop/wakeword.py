@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import sys
 import time
 import types
@@ -18,7 +19,8 @@ from typing import Protocol
 log = logging.getLogger(__name__)
 
 
-# The score often falls before "Jarvis" is said to its end ("hey jar-"): looked at once more, and again (19 Dec: turned
+# The score often falls before "Jarvis" is said to its end ("hey jar-"): looked at once more, and again (19 Dec:
+# turned
 # down at 23:29:14.65, heard at 23:29:14.97; at 23:32:28 turned down, and said again 8 s later).
 LOOK_AT = (1, 4, 7)  # frames after the score fell
 # From this score on, the offline speech model is asked whether "jarvis" was said. 20 Dec: Jai had to shout it
@@ -32,21 +34,28 @@ KEEP_BYTES = 2 * 2 * 16000  # two seconds of 16-bit sound
 
 
 # Given to the offline model as well, so "Hey Charles" isn't squeezed into "hey jarvis".
-SOUNDS_LIKE_IT = ["hey charles", "charles is this", "just this", "service", "travis", "harvest", "nervous",
-                  "hey", "yes", "the jar is", "jar is", "jar", "jar was", "java is", "java", "charger", "charging",
-                  "job is",
-                  "service is", "hey java", "hey jar", "hey job", "hey charge", "hey service", "hey travis",
-                  "hey nervous",
-                  "hey raju", "what is", "this is"]
+SOUNDS_LIKE_IT = ["hey charles", "charles is this", "just this", "service", "travis", "harvest", "nervous", "hey", "yes",  # noqa: E501
+                  "the jar is", "java is", "java", "charger", "charging", "service is", "hey java", "hey job", "hey charge",  # noqa: E501
+                  "hey service", "hey travis", "hey nervous", "hey raju", "what is", "this is", "hey john", "hey george"]  # noqa: E501
+# "Jar-iss", as Jai says it (Deepgram wrote "Hey jarice", "Hey, Jairus"): the offline model has no such word and hears
+# "hey jar is". 20 Dec: that was on the list above as NOT the wake word, and 7 of his 11 tries were turned down.
+HIS_WAY = ["hey jar is", "hey jar his", "hey jar"]
+_WAKE = re.compile(r"\bhey (?:jarvis|jar (?:is|his|jarvis)\b|jar$)")
+AGAIN_WITHIN = 8.0  # seconds: nobody says something that sounds like it twice in a row unless they mean it
 
 
-def _says_jarvis(pcm: bytes, weak: bool = False) -> bool | None:
-    """Does the offline speech model hear "jarvis" in it (the whole "hey jarvis", when it was only a weak sound)? None
-    when there's no such model."""
+def _hear(pcm: bytes) -> str | None:
+    """Which of these words the offline speech model hears; None when there's no such model."""
     from app.voice.offline_stt import hears
 
-    heard = hears(pcm, ["hey jarvis", "jarvis", *SOUNDS_LIKE_IT])
-    return None if heard is None else ("hey jarvis" if weak else "jarvis") in heard
+    return hears(pcm, ["hey jarvis", "jarvis", *HIS_WAY, *SOUNDS_LIKE_IT])
+
+
+def is_wake(heard: str, peak: float, again: bool = False) -> bool:
+    """Was it "hey Jarvis"? `peak`: the wake model's score; `again`: something like it was turned down just before."""
+    if _WAKE.search(heard) or ("jarvis" in heard and peak >= WEAK):
+        return True
+    return again and peak >= WEAK and heard.replace("[unk]", "").strip().startswith("hey")
 
 
 @contextlib.contextmanager
@@ -89,6 +98,7 @@ class OpenWakeWordDetector:
         self.cooldown = cooldown
         self._last = 0.0
         self._since = 0  # frames since the score fell
+        self._heard_as, self._turned_down = "", float("-inf")  # by the offline model, and when it said no
         self._peak, self._strong = 0.0, 0  # of the sound being listened to now
         self._after: list[bytes] = []  # the frames since its best moment
         self.said_after: list[bytes] = []  # "hey Jarvis, open...": what was already said when it woke
@@ -160,7 +170,13 @@ class OpenWakeWordDetector:
         if self._since not in LOOK_AT:
             return False
         sound = b"".join(self._heard)
-        heard = _says_jarvis(sound, self._peak < WEAK) if self.confirm is None else self.confirm(sound)
+        if self.confirm is not None:
+            heard = self.confirm(sound)
+        elif (said := _hear(sound)) is None:
+            heard = None
+        else:
+            self._heard_as = said
+            heard = is_wake(said, self._peak, again=now - self._turned_down < AGAIN_WITHIN)
         if heard is None:  # no offline model here: as before, but never for one weak moment
             heard = self._peak >= STRONG and self._strong >= 2
             if not heard:
@@ -170,13 +186,16 @@ class OpenWakeWordDetector:
         if self._since < LOOK_AT[-1]:
             return False
         if self._peak >= 0.2:
-            log.info("wake word: sounded like it (%.2f, %d strong) but wasn't said", self._peak,
-                     self._strong)
+            log.info("wake word: sounded like it (%.2f, %d strong) but wasn't said; heard %r", self._peak, self._strong,
+                     self._heard_as)
+        if self._peak >= WEAK:
+            self._turned_down = now
         self._peak, self._strong, self._after = 0.0, 0, []
         return False
 
     def _woken(self, now: float, how: str) -> bool:
-        log.info("wake word: heard, %s (%.2f, %d strong)", how, self._peak, self._strong)
+        log.info("wake word: heard, %s (%.2f, %d strong) %r", how, self._peak, self._strong, self._heard_as)
+        self._heard_as, self._turned_down = "", float("-inf")
         self._last, self.said_after = now, self._after
         self._peak, self._strong, self._after = 0.0, 0, []
         self._heard.clear()

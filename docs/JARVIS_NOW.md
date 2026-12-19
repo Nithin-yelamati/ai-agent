@@ -120,8 +120,9 @@ Things marked **asks first** never happen without your "yes".
 | AI choosing the tool | 0.7 s (Groq), 1.2 s (Gemini) |
 | First sound of a new sentence | about 1.6 s |
 | Sentences it already knows | almost at once |
-| "Hey Jarvis" heard (six Indian voices; quiet, far, noisy, headset) | 188 of 200 (was 173) |
-| Woken by other talk | 1 of 400 clips (was 2) |
+| "Hey Jarvis" heard (six Indian voices; quiet, far, noisy, headset) | 187 of 200 (was 173) |
+| The same said "Hey Jar-iss", as Jai says it | 128 of 150 (was 96) |
+| Woken by other talk | 5 of 400 clips, chosen to sound alike (was 2) |
 | Right tool in view at the first try | 120 of 120 test commands |
 | Short commands heard right, with noise | 77%, and 87% with "Did you mean…?" |
 | Long sentences heard right, with noise | 92% |
@@ -134,7 +135,7 @@ Things marked **asks first** never happen without your "yes".
 | 30 commands picked at random, real AI, fake tools | 30 of 30 |
 | 5 hard questions: as before / thinking longer | 2 of 5 / 5 of 5 |
 | An answer about a file or the screen | 4 to 9 s (13 s once) |
-| Automatic tests | 2,619, all passing |
+| Automatic tests | 2,639, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 

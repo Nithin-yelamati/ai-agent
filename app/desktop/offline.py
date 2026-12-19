@@ -983,6 +983,8 @@ def _there_is(name: str) -> bool:
                 or apps.find_app(name))
 
 
+_ONLY_WAKE = re.compile(r"^(?:hey|hi|hello|ok|okay|హే|హాయ్|हे|हाय)[,.! ]+(?:j[ae]r(?:v|w|r)?[ie]\w*|jair\w+|జా\w*ి\S*స్|జార్విస్|जार्विस|जारिस)[.!? ]*$", re.I)  # noqa: E501
+I_LISTEN = ("Yes, I'm listening.", "చెప్పండి, వింటున్నాను.", "जी, बोलिए।")
 IT_WITHIN = 180.0  # seconds "send it to Ravi" means what was just sent or opened
 _ONLY_YES = re.compile(r"^(?:yes|yeah|yep|yes please|go ahead|అవును|हाँ|हां|जी हाँ)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
 NOTHING_WAITS = ("I'm not waiting for a yes to anything. What should I do?", "ఏ ప్రశ్నా పెండింగ్‌లో లేదు. ఏం చేయమంటారు?",  # noqa: E501
@@ -1278,6 +1280,9 @@ class OfflineFallbackBrain:
 
         await self.place.hold(user_text)
         user_text = self._as_meant(user_text)
+        if _ONLY_WAKE.match(user_text.strip()):  # "Hey jarice" while it listens: no AI, and no "how can I help with your code"  # noqa: E501
+            yield I_LISTEN[{"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)]
+            return
         user_text = self._said_plainly(ctx, user_text)
         before, waited = recent.count(), self._question_waits(ctx)
         done, user_text = await self._follow(ctx, history, user_text)

@@ -76,9 +76,27 @@ def test_heard_at_the_second_look(monkeypatch):
     assert [d.process(FRAME) for _ in range(6)] == [False, False, False, False, True, False]
 
 
-def test_a_weak_sound_must_be_the_whole_hey_jarvis(monkeypatch):
-    monkeypatch.setattr("app.voice.offline_stt.hears", lambda pcm, phrases: "jarvis")
-    assert wakeword._says_jarvis(b"") is True and wakeword._says_jarvis(b"", weak=True) is False
+@pytest.mark.parametrize("heard, peak, wakes", [
+    ("hey jarvis", 0.1, True), ("hey jar is", 0.43, True), ("[unk] hey jar is", 0.2, True), ("hey jar", 0.4, True), ("jarvis", 0.5, True),
+    ("jarvis", 0.1, False), ("the jar is", 0.5, False), ("hey jar this", 0.5, False), ("java is", 0.9, False), ("hey charles", 0.6, False), ("", 0.9, False)])
+def test_what_counts_as_hey_jarvis(heard, peak, wakes):
+    assert wakeword.is_wake(heard, peak) is wakes
+
+
+def test_said_twice_in_a_row_it_is_meant():
+    assert wakeword.is_wake("hey john", 0.4, again=True) and not wakeword.is_wake("hey john", 0.4)
+    assert not wakeword.is_wake("service is", 0.4, again=True) and not wakeword.is_wake("hey", 0.1, again=True)
+
+
+def test_the_second_try_wakes(monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr(wakeword, "_hear", lambda pcm: "hey job")
+    scores = iter([0.4, *[0.0] * 8, 0.4, *[0.0] * 8])
+    monkeypatch.setattr(wakeword.OpenWakeWordDetector, "_load", lambda self, *a: types.SimpleNamespace(
+        predict=lambda pcm: {"hey_jarvis": next(scores)}, reset=lambda: None))
+    d = wakeword.OpenWakeWordDetector("hey_jarvis", 0.3)
+    woke = [d.process(FRAME) for _ in range(18)]
+    assert not any(woke[:9]) and any(woke[9:])
 
 
 def test_without_the_offline_model_two_strong_moments_are_needed(monkeypatch):

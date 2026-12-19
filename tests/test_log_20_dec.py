@@ -242,3 +242,40 @@ def test_slow_twice_means_the_laptops_voice_for_a_while(monkeypatch):
     run(say())
     now[0] += 120
     assert run(say()) == b"laptop" and Slow.asked == 2  # not waited for again two minutes later
+
+
+def test_a_connection_for_a_reply_that_never_came_is_used_again():
+    class Ws:
+        closed = False
+
+        async def close(self):
+            self.closed = True
+
+    made = []
+
+    async def connect():
+        made.append(Ws())
+        return made[-1], made[-1]
+
+    async def go():
+        voice = EdgeStream(plain=types.SimpleNamespace(VOICES={"en-IN": "x"}), connect=connect)
+        voice.warm()
+        await asyncio.sleep(0.01)
+        voice.warm()  # woken again, nothing was said in between
+        await asyncio.sleep(0.01)
+        assert len(made) == 1
+        made[0].closed = True  # the service closed it meanwhile
+        voice.warm()
+        await asyncio.sleep(0.01)
+        assert len(made) == 2 and await voice._take() is made[1]
+        await voice.close()
+
+    run(go())
+
+
+@pytest.mark.parametrize("said, only", [("Hey jarice", True), ("Hey, Jairus.", True), ("Hey Jarvis!", True), ("హే జార్విస్", True),
+                                        ("Hey Jarvis open YouTube", False), ("hey Ravi", False), ("Jaipur", False)])
+def test_hey_jarvis_again_is_only_a_greeting(said, only):
+    from app.desktop import offline
+
+    assert bool(offline._ONLY_WAKE.match(said)) is only
