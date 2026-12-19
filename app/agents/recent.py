@@ -84,7 +84,9 @@ def note(tool: str, args: dict, result: Any) -> None:
     """After every tool call. Never raises: a follow-up is a bonus."""
     try:
         an_agent = tool.startswith("ask_") and tool.endswith("_agent")
-        if tool in _SKIP or an_agent or not isinstance(result, dict) or result.get("error") or result.get("did_you_mean"):
+        if tool in _SKIP or an_agent or not isinstance(result, dict):
+            return
+        if result.get("error") or result.get("did_you_mean"):
             return
         args = args or {}
         _did.append((clock(), tool, args))
