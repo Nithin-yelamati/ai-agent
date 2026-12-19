@@ -286,7 +286,14 @@ class NullOutput:
 
 
 def speaker_works() -> bool | None:
-    """Can Windows play on its default speaker at all? Asks for its sound format; nothing is played. None: can't tell.
+    """Can Windows play on its default speaker? None: can't tell."""
+    state = speaker_state()
+    return None if state is None else state == "ok"
+
+
+def speaker_state() -> str | None:
+    """"ok", "none" (no speaker at all) or "stuck" (there is one, but no app can use it); None: can't tell. Asks for
+    its sound format; nothing is played.
 
     19 Dec 15:41: the headset was pulled out and the laptop slept seconds later. After that the speaker was listed as
     fine, but no app could open it, and Jarvis stopped with an error again and again."""
@@ -299,11 +306,14 @@ def speaker_works() -> bool | None:
         CoInitialize()
         device = AudioUtilities.GetSpeakers()
         if device is None:
-            return False
+            return "none"
+    except Exception:
+        return "none"  # Windows has no default speaker
+    try:
         client = getattr(device, "_dev", device).Activate(IAudioClient._iid_, CLSCTX_ALL, None)
-        return bool(client.QueryInterface(IAudioClient).GetMixFormat())
+        return "ok" if client.QueryInterface(IAudioClient).GetMixFormat() else "stuck"
     except (COMError, OSError, ValueError):
-        return False
+        return "stuck"
     except Exception:
         log.debug("couldn't ask about the speaker", exc_info=True)
         return None

@@ -142,6 +142,8 @@ def no_watchers(monkeypatch):
         return ""
 
     monkeypatch.setattr("app.desktop.audio.speaker_works", lambda: True)
+    monkeypatch.setattr("app.desktop.audio.speaker_state", lambda: "ok")
+    monkeypatch.setattr("app.desktop.sound_repair.ask_on_screen", lambda text="": False)  # never a real box
     monkeypatch.setattr(doctor, "SPEAKER_SETTLE", 0)
     monkeypatch.setattr(doctor, "_powershell", no_powershell)  # no test changes this laptop
     monkeypatch.setattr(doctor, "_set_level", lambda key, level: None)

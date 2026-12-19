@@ -220,7 +220,7 @@ async def _audio_service(words: dict) -> str:
 async def _speaker_again(words: dict) -> str:
     from app.desktop import audio
 
-    if not await _as_admin("Restart-Service AudioEndpointBuilder -Force; Start-Service Audiosrv"):
+    if not await _as_admin("Stop-Service Audiosrv -Force; Restart-Service AudioEndpointBuilder -Force; Start-Service Audiosrv"):
         return REFUSED
     for _ in range(5):
         await asyncio.sleep(SPEAKER_SETTLE)

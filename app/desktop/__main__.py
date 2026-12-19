@@ -603,8 +603,8 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
         tray.on_status(kind, text)
         if kind == "speaker":
             if text == "none" and not silent:
-                tray.notify('Windows can\'t use the speaker. I still hear you and show my answers here. Say "check the '
-                            'audio", then "yes", to fix it.')
+                tray.notify("Windows can't use the speaker. I show my answers here. To fix it, right-click my icon and "
+                            "choose Repair sound.")
             elif text == "ok" and silent:
                 tray.notify("The speaker works again.")
             silent = text == "none"
@@ -619,6 +619,9 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
         tray.set_state("error")
         tray.notify("No microphone found. Plug in or connect a headset and Jarvis will start.")
 
+    from app.desktop.sound_repair import SoundRepair
+
+    repairing = asyncio.ensure_future(SoundRepair(tray.notify, controls.repair_sound).watch())
     device = _device(args.input_device)
     attempt = 0
     try:
@@ -666,6 +669,7 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
             except asyncio.CancelledError:
                 break
     finally:
+        repairing.cancel()
         tray.stop()
         await stop_call_server()  # also closes the Cloudflare tunnel
     log.info("Jarvis stopped")

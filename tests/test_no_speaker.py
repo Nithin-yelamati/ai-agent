@@ -91,3 +91,61 @@ def test_refused_or_no_help_is_said(monkeypatch):
         return "ran"
     monkeypatch.setattr(doctor, "_powershell", ran)
     assert asyncio.run(doctor.FIXES["speaker_dead"].run({})) == doctor.FAILED
+
+
+# ---- asked on the screen: a deaf Jarvis can't be told to repair itself ----------------------------------------------
+
+def looking(states, *, yes=True, result=doctor.OK, locked=False):
+    """A SoundRepair that sees `states` one after the other; what it asked, did and said."""
+    import threading
+
+    from app.desktop.sound_repair import SoundRepair
+
+    seen = types.SimpleNamespace(asked=0, repaired=0, told=[], button=threading.Event(), locked=locked)
+    left = list(states)
+
+    def ask():
+        seen.asked += 1
+        return yes
+
+    async def repair():
+        seen.repaired += 1
+        return result
+    seen.it = SoundRepair(seen.told.append, seen.button, state=lambda: left.pop(0), ask=ask, repair=repair,
+                          locked=lambda: seen.locked)
+    return seen
+
+
+def look(seen, times):
+    async def go():
+        for _ in range(times):
+            await seen.it.look()
+    asyncio.run(go())
+    return seen
+
+
+def test_a_stuck_sound_system_is_asked_about_once():
+    from app.desktop import sound_repair
+
+    s = look(looking(["ok", "stuck", "stuck", "stuck", "stuck"], yes=False), 5)
+    assert s.asked == 1 and s.repaired == 0 and s.told == []
+    s = look(looking(["stuck", "stuck", "ok", "stuck", "stuck"]), 5)
+    assert s.asked == s.repaired == 2 and s.told == [sound_repair.DONE] * 2  # it broke again later
+
+
+def test_nothing_is_asked_for_a_moment_or_without_a_speaker_or_while_locked():
+    assert look(looking(["stuck", "ok", "stuck", "ok"]), 4).asked == 0
+    assert look(looking(["none"] * 4), 4).asked == 0 and look(looking([None] * 4), 4).asked == 0
+    s = look(looking(["stuck"] * 4, locked=True), 2)
+    assert s.asked == 0
+    s.locked = False  # asked once the owner is back
+    assert look(s, 2).asked == 1
+
+
+@pytest.mark.parametrize("result, said", [(doctor.OK, "works again"), (doctor.REFUSED, "Permission wasn't given"),
+                                          (doctor.FAILED, "restart the laptop")])
+def test_the_tray_button_repairs_at_once_and_says_what_happened(result, said):
+    s = looking([], result=result)
+    s.button.set()
+    look(s, 1)
+    assert s.repaired == 1 and s.asked == 0 and said in s.told[0] and not s.button.is_set()
