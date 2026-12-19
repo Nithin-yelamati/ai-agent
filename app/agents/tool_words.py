@@ -53,7 +53,10 @@ _H: list[tuple[str, str]] = [
      r"pros and cons|plan (?:for|to|my)|interview|essay|step by step|hint)\b|వివరించ|తేడా|ఎలా పని|समझा|अंतर|कैसे काम", "think_hard"),
     # ---- the screen, the keyboard, buttons
     (r"\b(?:screen ?shots?|screen shot|capture|snip)\b|స్క్రీన్‌?\s?షాట్|स्क्रीन\s?शॉट", "take_screenshot open_file send_whatsapp_file"),
-    (r"\bscreen\b|what does (?:this|it) say|(?:this|that) error|స్క్రీన్|స్క్రీను|स्क्रीन", "read_screen read_aloud"),
+    (r"\bscreen\b|what does (?:this|it) say|(?:this|that) error|స్క్రీన్|స్క్రీను|स्क्रीन", "look_at_screen read_screen read_aloud"),
+    (r"\b(?:this|that|the|these|those)\b.*\b(?:error|graph|chart|diagram|icon|image|picture|table|popup|pop-up|window|products?|button|menu|warning|message box|figure|plot)\b|"
+     r"\bwhere(?:'s| is)\b.*\b(?:button|icon|menu|option|link|box|setting)\b|what(?:'s| is| am i) (?:this|looking at|that)\b|what do you see|can you see|\bi(?:'m| am) (?:seeing|looking)|"
+     r"ఎర్రర్|గ్రాఫ్|ఇది ఏంటి|ఏం కనిపి|एरर|ग्राफ|यह क्या है|ये क्या है|क्या दिख", "look_at_screen read_screen click_on_screen"),
     (r"\b(?:read|reviews?|comments?|messages? (?:on|in))\b|చదువు|చదివి|రివ్యూ|కామెంట్|पढ़|रिव्यू|कमेंट", "read_aloud read_screen social_action read_email read_whatsapp"),
     (r"\b(?:type|typing|write|enter (?:my|the))\b|టైప్|రాయి|రాయండి|टाइप|लिख", "type_text clear_typed_text press_shortcut"),
     (r"\b(?:click|press|tap|hit|button|select|enter|yes|continue|don'?t save|ok button|sign in|log ?in)\b|నొక్కు|నొక్క|క్లిక్|ప్రెస్|ఎంటర్|బటన్|दबा|क्लिक|प्रेस|एंटर|बटन", "click_on_screen press_dialog_button send_now click_on_page press_on_page"),
@@ -139,6 +142,8 @@ GUIDES: list[tuple[str, str]] = [
     ("video_control browser_control play_shown_video youtube_choices",
      "What is playing: video_control (pause, forward, back, restart, mute, its volume). Pages and tabs: browser_control. \"Play the second video on the page\" is play_shown_video, never play_youtube. After a YouTube request, \"play the second one\" is play_youtube with result=2; \"another one\" is play_youtube with no query. Actors or a singer but no song: youtube_choices, then ask which."),
     ("scroll_window", "Scrolling an app that isn't a browser (WhatsApp, File Explorer, Settings) is scroll_window, in the window in front; never switch windows to scroll."),
+    ("look_at_screen",
+     "About what is seen now (an error, graph, diagram, icon, \"what is this\", \"where is the button\"): look_at_screen with the whole question, and say its summary as it is. Only when asked; never to check your own work. \"Click the blue button\": look_at_screen for its words, then click_on_screen."),
     ("ask_about_file think_hard",
      "What is inside a file: ask_about_file with the whole question (leave file empty for the one just opened; in a quiz pass their answer and that it goes on). A hard question with no file: think_hard. Say the summary it gives as it is. If longer_answer is kept, you may offer to save it as a PDF (save_document with no text)."),
     ("read_aloud read_screen", "Never say what a page, comments, reviews or messages say without reading them first: read_aloud (what, pages) or read_screen; then read them out as they are, who said what."),

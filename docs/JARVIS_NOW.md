@@ -43,6 +43,11 @@ Things marked **asks first** never happen without your "yes".
 - The text goes to Google's Gemini, only for a file you ask about. Files named like passwords, ID cards or bank papers are
   never read; card numbers and passwords inside a file are left out (inside photos and scans they can't be)
 
+### Seeing the screen
+- "Explain this error", "what does this graph mean", "where is the download button", "what is this?", "which of these is better"
+- A picture of the window in front goes to Google's Gemini only when you ask. Not for windows that look like banking,
+  payments, passwords or private browsing, and not when a card or Aadhaar number is on the screen
+
 ### Screen and keyboard
 - Type what you say, remove it, copy, paste, undo, save
 - Read the screen, reviews, comments or a page aloud; take screenshots
@@ -118,8 +123,8 @@ Things marked **asks first** never happen without your "yes".
 | Follow-ups understood (18 new conversations, real AI, fake tools) | 18 of 18 (was 11) |
 | 30 commands picked at random, real AI, fake tools | 30 of 30 |
 | 5 hard questions: as before / thinking longer | 2 of 5 / 5 of 5 |
-| An answer about a file | 4 to 7 s |
-| Automatic tests | 2,523, all passing |
+| An answer about a file or the screen | 4 to 9 s (13 s once) |
+| Automatic tests | 2,545, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 
@@ -146,7 +151,7 @@ Measured and left alone:
 2. **The voice is slow to start** for new sentences, because it comes from the internet.
 3. **Follow-ups** work for messages, files, volume, apps and the last command. Not yet: "send it tomorrow instead", "skip this
    step", "save the summary and send it", and anything older than 10 minutes or from before a restart.
-4. **It can't see the screen as a picture.** It understands a photo file, but on the screen only the text.
+4. **It sees the screen but can't click by look.** It says where a button is; it clicks only things with words or names.
 5. **Anyone's voice works.** It doesn't know who is speaking.
 6. **WhatsApp:** it can't delete a sent message, make calls, or tell you about new messages by itself.
 7. **It works only while the laptop is on.** No phone app.
@@ -181,7 +186,7 @@ Measured and left alone:
 | Follow-ups, and what was just done | `app/desktop/follow_up.py`, `app/agents/recent.py` |
 | Listening and speaking | `app/desktop/assistant.py`, `wakeword.py`, `audio.py`, `app/voice/` |
 | What it can do | `app/tools/` (one file for each area) |
-| Reading files, thinking longer | `app/tools/read_files.py`, `app/agents/deep.py` |
+| Reading files, seeing the screen, thinking longer | `app/agents/deep.py`, `app/tools/read_files.py`, `screen.py` |
 | Memory and routines | `app/brain/memory.py`, `learning.py`, `routines.py` |
 | Tests | `tests/`, and `tests/external/` with the real AI |
 

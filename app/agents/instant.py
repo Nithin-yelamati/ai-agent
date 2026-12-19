@@ -139,6 +139,7 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "ask_about_file": lambda a, r: r.get("summary"),
+    "look_at_screen": lambda a, r: r.get("summary"),
     "think_hard": lambda a, r: r.get("summary"),
     "self_check": lambda a, r: r.get("summary"),
     "check_laptop": lambda a, r: r.get("summary"),
@@ -167,7 +168,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
 }
 # Results said in English only: in Telugu / Hindi the LLM words them (a fixed "done" would hide them).
 ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space", "what_went_wrong", "scan_for_viruses"}
-IN_THEIR_LANGUAGE = {"check_laptop", "fix_laptop", "ask_about_file", "think_hard"}  # the tool's own summary already is
+IN_THEIR_LANGUAGE = {"check_laptop", "fix_laptop",  # the tool's own summary already is
+                     "ask_about_file", "look_at_screen", "think_hard"}
 SAY_AT_MOST = 3  # more reminders than this: the LLM groups them instead of a long list
 
 
