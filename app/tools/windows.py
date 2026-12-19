@@ -220,6 +220,28 @@ def _wheel(box: tuple[int, int, int, int], across: float, notches: int) -> None:
     user32.SetCursorPos(was.x, was.y)
 
 
+_pointer: dict = {"at": None}  # where wheel_here() put the pointer
+
+
+def wheel_here(box: tuple[int, int, int, int], notches: int) -> bool:
+    """Turn the wheel over the page. The pointer is put there once; False when it was taken out of the window since."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, at = ctypes.windll.user32, wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(at))
+    left, top, right, bottom = box
+    inside = left < at.x < right and top + 0.2 * (bottom - top) < at.y < bottom  # below the tabs and the address bar
+    if not inside:
+        if _pointer["at"] == box:
+            _pointer["at"] = None
+            return False
+        user32.SetCursorPos((left + right) // 2, int(top + 0.6 * (bottom - top)))
+    _pointer["at"] = box
+    user32.mouse_event(0x0800, 0, 0, 120 * notches, 0)
+    return True
+
+
 def _picture(box: tuple[int, int, int, int], across: float) -> bytes:
     """A small grey picture of the part that should move, to see if it did."""
     from PIL import ImageGrab

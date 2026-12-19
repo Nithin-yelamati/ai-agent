@@ -54,6 +54,7 @@ Things marked **asks first** never happen without your "yes".
   or installs something, and not if the window moved meanwhile
 
 ### Screen and keyboard
+- Press a shortcut by its keys ("press control shift N"); not the ones that close, delete or send
 - Type what you say, remove it, copy, paste, undo, save
 - Read the screen, reviews, comments or a page aloud; take screenshots
 - Click a word or button on the screen; press Yes / No / Continue in a dialog
@@ -64,6 +65,7 @@ Things marked **asks first** never happen without your "yes".
 - "Sent" is said only after the message is seen in the chat
 
 ### Web, videos and social
+- Search inside YouTube, Amazon, Flipkart, Meesho, Wikipedia, GitHub, Netflix and Google Maps; a private window; play Shorts
 - Open websites, search, play YouTube; pause, rewind, next, mute the video
 - Like, subscribe, follow, share, show comments
 - Ask ChatGPT, Gemini or Claude on their websites and use the answer
@@ -118,6 +120,8 @@ Things marked **asks first** never happen without your "yes".
 | AI choosing the tool | 0.7 s (Groq), 1.2 s (Gemini) |
 | First sound of a new sentence | about 1.6 s |
 | Sentences it already knows | almost at once |
+| "Hey Jarvis" heard (six Indian voices; quiet, far, noisy, headset) | 188 of 200 (was 173) |
+| Woken by other talk | 1 of 400 clips (was 2) |
 | Right tool in view at the first try | 120 of 120 test commands |
 | Short commands heard right, with noise | 77%, and 87% with "Did you mean…?" |
 | Long sentences heard right, with noise | 92% |
@@ -130,7 +134,7 @@ Things marked **asks first** never happen without your "yes".
 | 30 commands picked at random, real AI, fake tools | 30 of 30 |
 | 5 hard questions: as before / thinking longer | 2 of 5 / 5 of 5 |
 | An answer about a file or the screen | 4 to 9 s (13 s once) |
-| Automatic tests | 2,568, all passing |
+| Automatic tests | 2,619, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 

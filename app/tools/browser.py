@@ -180,6 +180,42 @@ def site_url(site: str) -> str | None:
     return s if parsed.scheme in ("http", "https") and parsed.netloc else None
 
 
+SITE_SEARCH = {  # the address of each site's own search
+    "youtube": YOUTUBE_RESULTS, "amazon": "https://www.amazon.in/s?k=", "flipkart": "https://www.flipkart.com/search?q=",  # noqa: E501
+    "meesho": "https://www.meesho.com/search?q=", "wikipedia": "https://en.wikipedia.org/w/index.php?search=",
+    "github": "https://github.com/search?q=", "netflix": "https://www.netflix.com/search?q=",
+    "google maps": "https://www.google.com/maps/search/", "google": "https://www.google.com/search?q="}
+
+
+async def search_site(site: str, query: str, browser: str | None = None) -> dict:
+    """Search inside a website with its own search page."""
+    name = re.sub(r"\s*(?:\.|dot)\s*(?:com|in)$", "", (site or "").strip().lower())
+    if name not in SITE_SEARCH:
+        return {"error": f"I don't know how to search inside {site}.", "can_search": list(SITE_SEARCH)}
+    if not (query or "").strip():
+        return {"error": f"What should I search for on {site}?"}
+    used = await _go(SITE_SEARCH[name] + quote_plus(query.strip()), browser)
+    return _result({"searched": query.strip(), "site": name.title().replace("Youtube", "YouTube").replace("Github", "GitHub")},  # noqa: E501
+                   browser, used)
+
+
+PRIVATE = {"brave": "--incognito", "chrome": "--incognito", "edge": "--inprivate", "firefox": "-private-window"}
+
+
+async def private_window(browser: str | None = None) -> dict:
+    """A new private (incognito) window of the browser named, else of the one in use."""
+    from app.tools import apps
+
+    name = BROWSERS.get((browser or "").strip().lower()) or await asyncio.to_thread(_foreground_browser) \
+        or _last_browser["name"] or "chrome"
+    target = await asyncio.to_thread(apps.find_app, name)
+    if target is None or name not in PRIVATE:
+        return {"error": f"I couldn't find {name.title()} on this laptop."}
+    await asyncio.to_thread(apps._launch_with, target, PRIVATE[name])
+    _last_browser["name"] = name
+    return {"private_window": name.title()}
+
+
 async def web_search(query: str, browser: str | None = None) -> dict:
     used = await _go("https://www.google.com/search?q=" + quote_plus(query), browser)
     return _result({"searched": query}, browser, used)
@@ -429,16 +465,25 @@ def stop_scrolling() -> bool:
     return True
 
 
+SCROLL_EVERY = 0.9  # seconds between two notches of the wheel: slow enough to read
+
+
 async def _scroll_loop(vk: int, browser: str) -> None:
-    from app.tools.keyboard import _send
+    """With the mouse wheel over the page: arrow keys went to the tabs and menus when those had the focus (19 Dec)."""
+    from app.tools import screen, windows
 
     loop = asyncio.get_running_loop()
     end = loop.time() + SCROLL_MAX_SECONDS
     while loop.time() < end:
         if await asyncio.to_thread(_foreground_browser) != browser:
-            break  # the owner went to another app: never send arrow keys there
-        await asyncio.to_thread(_send, chord((vk,)))
-        await asyncio.sleep(SCROLL_TICK)
+            break  # the owner went to another app: never scroll that one
+        try:
+            box = await asyncio.to_thread(screen._window_box)
+        except (LookupError, OSError):
+            break
+        if not await asyncio.to_thread(windows.wheel_here, box, -1 if vk == VK_DOWN else 1):
+            break  # the owner took the mouse somewhere else
+        await asyncio.sleep(SCROLL_EVERY)
 
 
 # ---- the video in front: rewind, forward, from the start ------------------------------------------------------
@@ -535,6 +580,20 @@ ROW = 80  # px: links whose tops are this close are on the same row
 VIDEO_HINT = re.compile(r"\d+\s*(?:views?|minutes?|seconds?|hours?|mins?)\b|\bago\b", re.IGNORECASE)
 
 
+_SHORT = re.compile(r"\bplay short\b|\bshorts?$", re.I)  # how YouTube names the links of its Shorts
+
+
+def shown_shorts(elements) -> list:
+    """The page's Shorts in reading order."""
+    seen, out = set(), []
+    for e in elements:
+        name = " ".join(e.name.split())
+        if e.type == "Hyperlink" and e.on_screen and _SHORT.search(name) and len(name) > 10 and name.lower() not in seen:  # noqa: E501
+            seen.add(name.lower())
+            out.append(e)
+    return sorted(out, key=lambda e: (e.y // ROW, e.x))
+
+
 def shown_videos(elements) -> list:
     """The page's video links in reading order (row by row, left to right), each title once."""
     seen, out = set(), []
@@ -551,7 +610,14 @@ def shown_videos(elements) -> list:
     return sorted(out, key=lambda e: (e.y // ROW, e.x))
 
 
-async def play_shown_video(number: int = 1) -> dict:
+def _same_video(pick, fresh: list, number: int):
+    """The one picked, in a newer look at the page: by its title, else the one at the same place."""
+    start = " ".join(pick.name.lower().split())[:30]
+    return next((v for v in fresh if " ".join(v.name.lower().split())[:30] == start), None) or next(
+        (v for v in fresh if abs(v.x - pick.x) < 60 and abs(v.y - pick.y) < 60), None)
+
+
+async def play_shown_video(number: int = 1, shorts: bool = False) -> dict:
     """Click the `number`-th video shown on the page in the browser (YouTube home, results, up next...)."""
     from app.tools import uia
     from app.tools._shell import NOT_WINDOWS, is_windows
@@ -564,10 +630,11 @@ async def play_shown_video(number: int = 1) -> dict:
     if isinstance(got, dict):
         return got
     _title, elements = got
-    videos = shown_videos(elements)
+    look = shown_shorts if shorts else shown_videos
+    videos = look(elements)
     number = max(int(number or 1), 1)
     if not videos:
-        return {"error": "I can't see any videos on the page."}
+        return {"error": f"I can't see any {'Shorts' if shorts else 'videos'} on the page."}
     if number > len(videos):
         return {"error": f"I can only see {len(videos)} videos on the screen.",
                 "shown": [v.name[:80] for v in videos]}
@@ -576,9 +643,14 @@ async def play_shown_video(number: int = 1) -> dict:
     if result.did == "gone":  # YouTube redraws its list while a video plays: look again, once
         again = await uia.window_elements()
         if not isinstance(again, dict):
-            fresh = shown_videos(again[1])
-            same = next((v for v in fresh if v.name == pick.name), None)
-            if same is not None and (await uia.press(same)).did != "gone":
+            same = _same_video(pick, look(again[1]), number)
+            if same is not None:
+                # 19 Dec: four times out of four it was "gone" again by the time it was pressed, as YouTube makes its
+                # list anew all the time. Its place on the screen stays: a click there.
+                if (await uia.press(same)).did == "gone":
+                    if not await asyncio.to_thread(_foreground_browser):
+                        return {"error": "Another window came up, so I didn't click."}
+                    await uia.click(same)
                 return {"playing": same.name[:120], "number": number}
         return {"error": "The page changed before I could click it. Say it again and I'll look again."}
     return {"playing": pick.name[:120], "number": number}
@@ -635,6 +707,11 @@ async def browser_control(action: str, browser: str | None = None, number: int |
     if used is None:
         return {"error": f"{browser or 'A browser'} isn't open."}
     _last_browser["name"] = used
+    if action in ("scroll_down", "scroll_up"):
+        from app.tools import windows
+
+        out = await windows._scroll_by_wheel("up" if action == "scroll_up" else "down")
+        return out if out.get("error") else {"done": action, "browser": used}
     await asyncio.to_thread(_send, [event for keys in presses for event in chord(keys)])
     out: dict = {"done": action, "browser": used}
     if action == "go_to_tab":
@@ -644,6 +721,12 @@ async def browser_control(action: str, browser: str | None = None, number: int |
 
 def get_tools() -> list[Tool]:
     return [
+        Tool("search_site", "Search inside a website: YouTube, Amazon, Flipkart, Meesho, Wikipedia, GitHub, Netflix, Google "  # noqa: E501
+             "Maps ('search Moto G60 on Flipkart', 'search for video songs in YouTube', 'search in the search bar for ...': the "  # noqa: E501
+             "site that is open).",
+             params(["site", "query"], site={"type": "string", "enum": list(SITE_SEARCH)},
+                    query={"type": "string", "description": "only the words to look for"}, browser=BROWSER_PARAM), search_site),  # noqa: E501
+        Tool("private_window", "Open a new private / incognito window in the browser.", params(browser=BROWSER_PARAM), private_window),  # noqa: E501
         Tool("web_search", "Search Google in the browser, e.g. 'cheap flights to Delhi'.",
              params(["query"], query={"type": "string"}, browser=BROWSER_PARAM), web_search),
         Tool("open_website", "Open a website by its address ('github.com', 'irctc.co.in') or a well-known name "

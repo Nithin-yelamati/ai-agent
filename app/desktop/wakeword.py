@@ -18,21 +18,35 @@ from typing import Protocol
 log = logging.getLogger(__name__)
 
 
+# The score often falls before "Jarvis" is said to its end ("hey jar-"): looked at once more, and again (19 Dec: turned
+# down at 23:29:14.65, heard at 23:29:14.97; at 23:32:28 turned down, and said again 8 s later).
+LOOK_AT = (1, 4, 7)  # frames after the score fell
+# From this score on, the offline speech model is asked whether "jarvis" was said. 20 Dec: Jai had to shout it
+# 3-4 times, at scores of 0.3-0.5. Measured with six Indian voices (200 clips: clean, quiet, far, noisy, through a
+# headset) and 400 clips of
+# other talk: from 0.3 on, 87% heard and 2 false wakes; from 0.06 on, 94% and 1.
+LOOK_FROM = 0.06
+WEAK = 0.3
 STRONG, STEADY = 0.5, 4  # this many frames (80 ms each) at this score: certainly the wake word
 KEEP_BYTES = 2 * 2 * 16000  # two seconds of 16-bit sound
 
 
 # Given to the offline model as well, so "Hey Charles" isn't squeezed into "hey jarvis".
 SOUNDS_LIKE_IT = ["hey charles", "charles is this", "just this", "service", "travis", "harvest", "nervous",
-                  "hey", "yes"]
+                  "hey", "yes", "the jar is", "jar is", "jar", "jar was", "java is", "java", "charger", "charging",
+                  "job is",
+                  "service is", "hey java", "hey jar", "hey job", "hey charge", "hey service", "hey travis",
+                  "hey nervous",
+                  "hey raju", "what is", "this is"]
 
 
-def _says_jarvis(pcm: bytes) -> bool | None:
-    """Does the offline speech model hear "jarvis" in it? None when there's no such model."""
+def _says_jarvis(pcm: bytes, weak: bool = False) -> bool | None:
+    """Does the offline speech model hear "jarvis" in it (the whole "hey jarvis", when it was only a weak sound)? None
+    when there's no such model."""
     from app.voice.offline_stt import hears
 
     heard = hears(pcm, ["hey jarvis", "jarvis", *SOUNDS_LIKE_IT])
-    return None if heard is None else "jarvis" in heard
+    return None if heard is None else ("hey jarvis" if weak else "jarvis") in heard
 
 
 @contextlib.contextmanager
@@ -71,13 +85,15 @@ class OpenWakeWordDetector:
                  verifier: str | None = None, verifier_threshold: float = 0.3,
                  confirm: Callable[[bytes], bool | None] | None = None) -> None:
         self.threshold = threshold
+        self._from = min(threshold, LOOK_FROM)
         self.cooldown = cooldown
         self._last = 0.0
+        self._since = 0  # frames since the score fell
         self._peak, self._strong = 0.0, 0  # of the sound being listened to now
         self._after: list[bytes] = []  # the frames since its best moment
         self.said_after: list[bytes] = []  # "hey Jarvis, open...": what was already said when it woke
         self._heard: deque[bytes] = deque()  # the last two seconds
-        self.confirm = confirm or _says_jarvis
+        self.confirm = confirm
         self.verified = False
         self._model = self._load(model, verifier, verifier_threshold)
 
@@ -129,22 +145,33 @@ class OpenWakeWordDetector:
         now = time.monotonic()
         if now - self._last < self.cooldown:
             return False
-        if score >= self.threshold:
+        if score >= self._from:
             if score >= self._peak:
                 self._peak, self._after = score, []
             else:
                 self._after.append(frame)
+            self._since = 0
             self._strong += score >= max(STRONG, self.threshold)
             return self._strong >= STEADY and self._woken(now, "steady")
         if not self._peak:
             return False
         self._after.append(frame)
-        heard = self.confirm(b"".join(self._heard))
+        self._since += 1
+        if self._since not in LOOK_AT:
+            return False
+        sound = b"".join(self._heard)
+        heard = _says_jarvis(sound, self._peak < WEAK) if self.confirm is None else self.confirm(sound)
         if heard is None:  # no offline model here: as before, but never for one weak moment
             heard = self._peak >= STRONG and self._strong >= 2
+            if not heard:
+                self._since = LOOK_AT[-1]
         if heard:
             return self._woken(now, "checked")
-        log.info("wake word: sounded like it (%.2f, %d strong) but wasn't said", self._peak, self._strong)
+        if self._since < LOOK_AT[-1]:
+            return False
+        if self._peak >= 0.2:
+            log.info("wake word: sounded like it (%.2f, %d strong) but wasn't said", self._peak,
+                     self._strong)
         self._peak, self._strong, self._after = 0.0, 0, []
         return False
 

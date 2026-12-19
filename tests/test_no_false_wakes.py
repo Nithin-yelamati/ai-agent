@@ -57,12 +57,32 @@ def test_a_clear_hey_jarvis_wakes_without_a_second_look(monkeypatch):
 
 @pytest.mark.parametrize("hears, wakes", [(True, True), (False, False), (None, False)])
 def test_a_weak_one_is_listened_to_again(monkeypatch, hears, wakes):
-    _, asked, woke = detector(monkeypatch, [0.1, 0.35, 0.45, 0.1, 0.1], hears)
-    assert any(woke) is wakes and len(asked) == 1 and asked[0] <= wakeword.KEEP_BYTES
+    _, asked, woke = detector(monkeypatch, [0.0, 0.35, 0.45, *[0.0] * 10], hears)
+    # turned down, it is looked at twice more: the score often falls before "Jarvis" is said to its end
+    assert any(woke) is wakes and len(asked) == (3 if hears is False else 1) and asked[0] <= wakeword.KEEP_BYTES
+
+
+def test_a_quiet_one_is_looked_at_too(monkeypatch):
+    """20 Dec: "I have to shout 3 to 4 times": scores under 0.3 were never even looked at."""
+    assert any(detector(monkeypatch, [0.0, 0.1, 0.15, 0.0, 0.0], True)[2])
+    assert detector(monkeypatch, [0.0, 0.04, 0.05, 0.0, 0.0], True)[1] == []  # plain talk costs nothing
+
+
+def test_heard_at_the_second_look(monkeypatch):
+    answers = iter([False, True])
+    d, _, _ = detector(monkeypatch, [], True)
+    scores = iter([0.4, 0.0, 0.0, 0.0, 0.0, 0.0])
+    d._model.predict, d.confirm = lambda pcm: {"hey_jarvis": next(scores)}, lambda pcm: next(answers)
+    assert [d.process(FRAME) for _ in range(6)] == [False, False, False, False, True, False]
+
+
+def test_a_weak_sound_must_be_the_whole_hey_jarvis(monkeypatch):
+    monkeypatch.setattr("app.voice.offline_stt.hears", lambda pcm, phrases: "jarvis")
+    assert wakeword._says_jarvis(b"") is True and wakeword._says_jarvis(b"", weak=True) is False
 
 
 def test_without_the_offline_model_two_strong_moments_are_needed(monkeypatch):
-    assert any(detector(monkeypatch, [0.6, 0.9, 0.1], None)[2]) and not any(detector(monkeypatch, [0.1, 0.9, 0.1], None)[2])
+    assert any(detector(monkeypatch, [0.6, 0.9, 0.0], None)[2]) and not any(detector(monkeypatch, [0.0, 0.9, 0.0], None)[2])
 
 
 def test_what_is_said_right_after_it_is_not_lost(monkeypatch):

@@ -23,7 +23,7 @@ PREPARE_EVERY = 1.0  # seconds between the sentences fetched in the background
 CHUNK = 4096  # bytes of PCM per piece handed to the speaker
 # Why ElevenLabs last refused (for "Jarvis, check yourself"); empty while it speaks.
 voice_state: dict = {"refused_at": None, "reason": ""}
-NO_CREDITS_SECONDS = 6 * 3600.0  # its credits are used up: asking every 10 minutes only delays a reply by a second
+NO_CREDITS_SECONDS = 24 * 3600.0  # its credits are used up: asking every 10 minutes only delays a reply by a second
 SKIP_SECONDS = 600.0  # after ElevenLabs refuses, use the free voice for 10 minutes before trying again
 
 
@@ -161,7 +161,8 @@ class FreeVoicePCM:
             yield pcm[i:i + CHUNK]
 
 
-PATIENCE, SLOW_SECONDS = 2.0, 20.0  # 19 Dec: the online voice usually starts in 0.5-1.6 s, but once took 14.7
+SLOW_AGAIN = 600.0  # seconds
+PATIENCE, SLOW_SECONDS = 1.6, 20.0  # 19 Dec: the online voice usually starts in 0.5-1.6 s, but once took 14.7
 
 
 def _choice_file():
@@ -229,6 +230,7 @@ class LaptopVoice:
 
     def __init__(self, primary, backup, clock=time.monotonic, *, name: str = "ElevenLabs",
                  skip: float = SKIP_SECONDS, retries: int = 0, patience: float = 0.0) -> None:
+        self._slow_at = float("-inf")
         self.patience = patience  # seconds for the first sound, when the backup can speak at once (0: wait)
         self.primary, self.backup, self.clock = primary, backup, clock
         self.name, self.skip, self.retries = name, skip, retries
@@ -277,7 +279,10 @@ class LaptopVoice:
                     if spoke or self.backup is None:
                         raise  # half a sentence already out (or no backup): nothing better to do
                     if at_once and isinstance(exc, TimeoutError):
-                        self._skip_until = self.clock() + SLOW_SECONDS  # the rest of this answer in the same voice
+                        # the rest of this answer in the same voice; slow again soon after: the line is bad for a while
+                        often = self.clock() - self._slow_at < SLOW_AGAIN
+                        self._slow_at = self.clock()
+                        self._skip_until = self.clock() + (SLOW_AGAIN if often else SLOW_SECONDS)
                         log.info("voice: %s was slow to start; the laptop's own voice speaks", self.name)
                         break
                     if attempt < self.retries:

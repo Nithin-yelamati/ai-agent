@@ -66,6 +66,8 @@ _H: list[tuple[str, str]] = [
     (r"\b(?:click|press|tap|hit|button|select|enter|yes|continue|don'?t save|ok button|sign in|log ?in)\b|నొక్కు|నొక్క|క్లిక్|ప్రెస్|ఎంటర్|బటన్|दबा|क्लिक|प्रेस|एंटर|बटन", "click_on_screen press_dialog_button send_now click_on_page press_on_page"),
     (r"\b(?:scroll\w*|page (?:down|up)|go (?:down|up))\b|స్క్రోల్|स्क्रॉल|स्क्रोल", "scroll_window browser_control"),
     (r"\b(?:go )?(?:back|forward)\b|\b(?:reload|refresh|zoom|full ?screen)\b|రిఫ్రెష్|రీలోడ్|వెనక్కి|జూమ్|रिफ्रेश|रीलोड|वापस|पीछे|ज़ूम", "browser_control video_control"),
+    (r"\bsearch\b|\bfind .* (?:on|in) (?:amazon|flipkart|youtube)|సెర్చ్|వెతుకు|सर्च|खोज", "search_site web_search"),
+    (r"private|incognito", "private_window"), (r"\b(?:control|ctrl|shift|alt|windows key)\b|\bpress f\d", "press_keys press_shortcut"),
     # ---- video, music, social
     (r"\b(?:videos?|movie|trailer|clip|songs?|music|track|pause|resume|play|skip|rewind|forward|seconds? (?:back|ahead)|next|previous|beginning|start over)\b|వీడియో|పాట|ప్లే|పాజ్|మ్యూజిక్|నెక్స్ట్|ముందు|బిగినింగ్|वीडियो|गाना|गाने|प्ले|पॉज़?|चला|अगला|पिछला", "video_control browser_control play_shown_video play_youtube youtube_choices"),
     (r"\b(?:like|unlike|subscribe|unsubscribe|follow|unfollow|share|comments?)\b|లైక్|సబ్‌?స్క్రైబ్|ఫాలో|షేర్|కామెంట్|लाइक|सब्सक्राइब|फॉलो|शेयर|कमेंट", "social_action"),

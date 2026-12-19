@@ -8,6 +8,7 @@ in any app, with no extra packages.
 from __future__ import annotations
 
 import asyncio
+import re
 
 from app.agents.base import Tool, params
 from app.tools import _shell
@@ -198,6 +199,46 @@ async def press_shortcut(shortcut: str) -> dict:
     return _done({"pressed": name})
 
 
+_KEYS = {"control": VK_CONTROL, "ctrl": VK_CONTROL, "shift": VK_SHIFT, "alt": 0x12, "windows": 0x5B, "win": 0x5B, "tab": VK_TAB,  # noqa: E501
+         "escape": VK_ESCAPE, "esc": VK_ESCAPE, "space": 0x20, "spacebar": 0x20, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,  # noqa: E501
+         "home": 0x24, "end": 0x23, "page up": 0x21, "page down": 0x22, "enter": VK_RETURN, "backspace": VK_BACK, "delete": 0x2E,  # noqa: E501
+         "plus": 0xBB, "minus": 0xBD, **{f"f{n}": 0x6F + n for n in range(1, 13)}, **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"}}  # noqa: E501
+_KEY_WORD = "(?:" + "|".join(sorted(map(re.escape, _KEYS), key=len, reverse=True)) + ")"
+_SAID_KEYS = re.compile(rf"^(?:(?:ok|okay|now|please|jarvis|can you)[,. ]+)*(?:press|hit|push|use)\s+(?:the\s+)?(?P<keys>{_KEY_WORD}(?:\s*(?:\+|plus|and|,|\s)\s*{_KEY_WORD})*)"  # noqa: E501
+                        r"(?:\s+(?:keys?|button|shortcut|together|on the keyboard))?[.!]*$", re.I)
+# What these do can't be taken back, or sends something: the owner's own hands, or the tool that asks first.
+_NOT_PRESSED = {frozenset(k.split()): why for k, why in {
+    "alt f4": "closes the app", "control w": "closes the tab", "control f4": "closes the tab", "control shift w": "closes the window",  # noqa: E501
+    "control q": "closes the app", "delete": "deletes", "shift delete": "deletes for good", "control d": "can delete",
+    "control enter": "can send something", "enter": "can send something", "windows l": "locks the laptop", "control alt delete": "opens Windows' own screen",  # noqa: E501
+    "windows r": "can run programs", "control shift delete": "clears browsing data", "windows x": "can switch the laptop off"}.items()}  # noqa: E501
+
+
+def said_keys(text: str) -> list[str]:
+    """'Press control plus shift plus n' -> ['control', 'shift', 'n']; [] if it isn't only that."""
+    m = _SAID_KEYS.match(" ".join((text or "").split()))
+    if not m:
+        return []
+    said = re.sub(r"(?<=\S)\s*(?:\+|\bplus\b|,|\band\b)\s*(?=\S)", " ", m["keys"].lower())
+    return [{"ctrl": "control", "win": "windows", "esc": "escape"}.get(k, k) for k in re.findall(_KEY_WORD, said)]
+
+
+async def press_keys(keys: str) -> dict:
+    """A shortcut by its keys, e.g. 'control shift n', in the window in front."""
+    if not is_windows():
+        return NOT_WINDOWS
+    names = said_keys(f"press {keys}")
+    if not names or len(names) > 4:
+        return {"error": f"I don't know the keys {keys!r}."}
+    if why := _NOT_PRESSED.get(frozenset(names)):
+        return {"error": f"{' + '.join(n.title() for n in names)} {why}, so I don't press it. Tell me what you want to do instead."}  # noqa: E501
+    if frozenset(names) == {"control", "v"}:
+        return await press_shortcut("paste")  # (it looks first whether that is safe in this window)
+    await asyncio.sleep(0.1)
+    await asyncio.to_thread(_send, chord(tuple(_KEYS[n] for n in names)))
+    return _done({"pressed_keys": " + ".join(n.title() for n in names)})
+
+
 async def read_clipboard() -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -233,6 +274,8 @@ def get_tools() -> list[Tool]:
         Tool("clear_typed_text",
              "Remove what was typed in the app in front and not sent yet ('delete the message', 'remove what you "
              "typed', 'clear the box'). A message already sent can't be removed.", params(), clear_typed_text),
+        Tool("press_keys", "Press a keyboard shortcut said by its keys ('press control shift n', 'press F5', 'press Windows D').",  # noqa: E501
+             params(["keys"], keys={"type": "string", "description": "the keys in order, e.g. 'control shift n'"}), press_keys),  # noqa: E501
         Tool("press_shortcut",
              "Press a common shortcut in the app in front: copy, paste, cut, undo, redo, select_all, save, "
              "find, escape, or next_field / previous_field (Tab / Shift+Tab, to move between form boxes).",
