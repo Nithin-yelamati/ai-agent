@@ -10,6 +10,7 @@ find an app called 'daddy chat'" and "I cannot access your WhatsApp". Neither ne
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -224,8 +225,12 @@ class LocalWhatsApp:
         if not said:
             return say("no", language, request)
         number = await self._number(request.name)
-        out = (await self._run("send_whatsapp", phone=number, text=request.text) if number
-               else await self._run("send_whatsapp_to", name=request.name, text=request.text))
+        try:
+            out = (await self._run("send_whatsapp", phone=number, text=request.text) if number
+                   else await self._run("send_whatsapp_to", name=request.name, text=request.text))
+        except asyncio.CancelledError:  # interrupted halfway: the question still stands
+            self._waiting[call_id] = Waiting(request, self.clock())
+            raise
         if out is None:
             return None
         return _problem(out) or say("sent", language, request)

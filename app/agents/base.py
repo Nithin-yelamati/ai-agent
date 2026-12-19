@@ -348,6 +348,7 @@ class ToolLoopAgent:
             log.info("tool agent=%s tool=%s took=%.2fs", self.name, call.name, time.monotonic() - started)
         if isinstance(out, dict) and out.get("error"):
             limits.refund(call.name)  # not sent: doesn't count
+            log.info("tool %s didn't work: %s", call.name, str(out["error"])[:160])
         from app.agents.outside_text import label
 
         return label(call.name, out if isinstance(out, dict) else {"result": out})  # where outside text came from

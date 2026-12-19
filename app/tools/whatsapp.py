@@ -12,6 +12,7 @@ person. Without a message it reads the chat on screen, so it can be read out.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 from urllib.parse import urlencode
@@ -19,6 +20,8 @@ from urllib.parse import urlencode
 from app.agents.base import Tool, params
 from app.tools._shell import NOT_WINDOWS, bring_to_front, foreground_title, is_windows
 from app.tools._shell import foreground_exe as foreground_app
+
+log = logging.getLogger(__name__)
 
 VK_RETURN = 0x0D
 VK_ESCAPE = 0x1B
@@ -262,6 +265,8 @@ async def _app_search_box() -> int | dict:
         if below is not None:
             return below
         if loop.time() - start >= SEARCH_BOX_WAIT:
+            log.warning("WhatsApp's search box not found: %d words read, top of the window: %s", len(words),
+                        " ".join(w["text"] for w in sorted(words, key=lambda w: w["y"])[:12])[:160])
             return {"error": "I can't see WhatsApp's search box. Is WhatsApp open and showing the chats?"}
         if not cleared:
             cleared = True
@@ -328,6 +333,17 @@ async def _still_whatsapp(browser: str) -> bool:
 
 
 async def whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
+    """_whatsapp_chat; interrupted halfway ("no", "stop"), the name isn't left in the search box (19 Dec: it was,
+    and the next request couldn't find the box)."""
+    try:
+        return await _whatsapp_chat(name, text, browser)
+    except asyncio.CancelledError:
+        if not browser and is_windows() and "whatsapp" in foreground_app().lower():
+            _press_escape()
+        raise
+
+
+async def _whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
     """Open the chat with `name` (as saved in WhatsApp); send `text` if given, else read the chat."""
     if not is_windows():
         return NOT_WINDOWS

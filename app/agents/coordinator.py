@@ -41,11 +41,12 @@ from app.agents.base import (
     AgentResult,
     LLMMessage,
     Tool,
+    ToolCall,
     ToolLoopAgent,
     UsageTracker,
 )
 from app.agents.clock_answers import clock_answer
-from app.agents.instant import instant_reply, single_request
+from app.agents.instant import SENDS, instant_reply, single_request
 from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, search_tools
 from app.brain.memory import DEFAULT_USER, FileMemoryStore, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
@@ -278,8 +279,8 @@ def is_stop(text: str) -> bool:
 
 # Answers to "Should I...?". A clear one is applied in code: left to the model, "Go ahead." sometimes got
 # the same question again instead of confirm_action (4 Dec log; 1 in 3 with real Gemini on 10 Dec).
-_YES = frozenset({
-    "yes", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "go ahead", "go", "do it", "proceed",
+_YES = frozenset({  # ("s", "es": a short "yes" as it's heard, 19 Dec)
+    "yes", "s", "es", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "go ahead", "go", "do it", "proceed",
     "confirm", "yes go ahead", "ok go ahead", "okay go ahead", "yes do it", "yes please", "please do",
     "haan", "han", "ha", "haa", "ji haan", "theek hai", "thik hai", "kar do", "avunu", "sare", "cheyyi",
     "हाँ", "हां", "हा", "जी हाँ", "जी हां", "ठीक है", "कर दो", "करो",
@@ -327,6 +328,19 @@ def clear_answer(text: str) -> bool | None:
     return None
 
 
+_YES_WORDS = frozenset(w for w in _YES if " " not in w)
+_NO_WORDS = frozenset({w for w in _NO if " " not in w} | {"not", "never", "కాదు", "వద్దండి", "मत"})
+
+
+def may_approve(said: str) -> bool:
+    """Do the owner's words allow the model to answer "approved" for them? (19 Dec: for the noise "Not the most kind
+    of No." it approved a message.) Unknown words (a routine): as before."""
+    if not said.strip():
+        return True
+    words = set(_STOP_PUNCT.sub(" ", said.lower()).split())
+    return not words & _NO_WORDS and bool(words & _YES_WORDS or _ASKS_TO_ACT.search(said))
+
+
 def only_noise(text: str) -> bool:
     """A few words that are no answer, no question and no request: half-heard speech while a yes is awaited."""
     words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
@@ -341,6 +355,20 @@ SAY_YES_OR_NO = {
     "te-IN": "క్షమించండి, సరిగ్గా వినిపించలేదు. {question} అవునా, వద్దా?",
     "hi-IN": "माफ़ कीजिए, ठीक से सुनाई नहीं दिया। {question} हाँ या नहीं?",
 }
+
+
+FAILED = {"en-IN": "I couldn't do that: {error}", "te-IN": "అది చేయలేకపోయాను: {error}",
+          "hi-IN": "वह नहीं कर पाया: {error}"}
+_ADMITS = re.compile(r"n't\b|\bnot\b|cannot|unable|failed|sorry|problem|లేక|లేదు|కాలేదు|క్షమించ|नहीं|माफ", re.IGNORECASE)
+
+
+def failure(applied: dict | None, language: str) -> str | None:
+    """What to say when everything the owner said yes to failed, from the tools themselves; None if something worked.
+    19 Dec: the message wasn't sent, and the model said 'The exact message to send is "hello".'"""
+    results = [r for r in ((applied or {}).get("data") or {}).values() if isinstance(r, dict)]
+    if not results or not all(r.get("error") for r in results):
+        return None
+    return _localized(FAILED, language).format(error=results[0]["error"])
 
 
 ANSWERED_MARK = "It is already applied"
@@ -559,13 +587,23 @@ class Coordinator(ToolLoopAgent):
 
         async def confirm_action(confirmation_id: str, approved: bool) -> dict:
             """Answers both kinds: a specialist's question, or one of the coordinator's own tools."""
+            from app.agents.base import SAID
+
+            if isinstance(approved, str):  # some models write "false", which would count as a yes
+                approved = approved.strip().lower() in ("true", "yes", "1")
+            if approved and not may_approve(SAID.get()):
+                return {"error": "The owner's words are not a clear yes: nothing was done.", "not_a_yes": True}
             self._purge()
             own = self._pending.pop(confirmation_id, None)
             if own is None:
                 return await delegated_confirm(confirmation_id=confirmation_id, approved=approved)
             if not approved:
                 return {"ok": True, "summary": "Cancelled.", "data": {"cancelled": True}}
-            done = await self._run_tools(own.calls, [])
+            try:
+                done = await self._run_tools(own.calls, [])
+            except asyncio.CancelledError:  # interrupted halfway: the question still stands
+                self._pending[confirmation_id] = own
+                raise
             return {"ok": True, "data": {call.name: result for call, result in done}}
 
         self.tools["confirm_action"] = replace(self.tools["confirm_action"], handler=confirm_action)
@@ -957,6 +995,7 @@ class CoordinatorBrain:
         if task is None or task.done():
             return False
         task.cancel()
+        self._pending.pop(call_id, None)  # "stop": a later "yes" doesn't start it again
         log.info("stopped the background request for %s", call_id)
         return True
 
@@ -1020,9 +1059,16 @@ class CoordinatorBrain:
         applied: dict | None = None
         said = user_text
         if answer is not None:  # a plain yes/no to "Should I...?": apply it here, not via the model
-            applied = await coordinator.tools["confirm_action"].handler(
-                confirmation_id=pending["confirmation_id"], approved=answer)
+            try:
+                applied = await coordinator.tools["confirm_action"].handler(
+                    confirmation_id=pending["confirmation_id"], approved=answer)
+            except asyncio.CancelledError:
+                if pending["confirmation_id"] not in coordinator._pending:
+                    self._pending.pop(ctx.call_id, None)  # a specialist's: it can't be answered again
+                raise
             log.info("confirmation %s answered %s in code", pending["confirmation_id"], answer)
+            if answer and (told := self._told_at_once(ctx, pending, applied, inbox)):
+                return told
             said = f"{user_text}\n\n{answered_note(pending, answer, applied)}"
         elif pending and only_noise(user_text) and pending.get("question"):
             # "Fitness wants that." while "Send this?" waits: asked again, and never taken as the message's words
@@ -1044,6 +1090,11 @@ class CoordinatorBrain:
             result.data.setdefault("confirm_action", applied)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
+        not_a_yes = (result.data.get("confirm_action") or {}).get("not_a_yes") if continuing else None
+        if not_a_yes and pending.get("question"):  # the model took noise for a yes: the question stands
+            if inbox is not None:
+                self._close_inbox(ctx.call_id, inbox)
+            return _localized(SAY_YES_OR_NO, ctx.language).format(question=pending["question"])
         request = pending["original_request"] if continuing else user_text
         if inbox is not None and inbox.received:
             request += " Also: " + "; ".join(inbox.received)  # so a "yes" later finishes these too
@@ -1062,6 +1113,8 @@ class CoordinatorBrain:
                 return _localized(OUT_FOR_TODAY, ctx.language)
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
         reply = result.summary or _localized(UNAVAILABLE, ctx.language)
+        if (failed := failure(applied, ctx.language)) and not _ADMITS.search(reply.replace("’", "'")):
+            reply = f"{failed} {reply}"
         if not _asked_now(result):
             from app.agents.honesty import honest
 
@@ -1074,6 +1127,23 @@ class CoordinatorBrain:
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
             reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
         return reply
+
+    def _told_at_once(self, ctx: CallContext, pending: dict, applied: dict, inbox: Inbox | None) -> str | None:
+        """The outcome of a yes in the tool's own words, no model in between; None if there's more to do or explain."""
+        if not single_request(pending.get("original_request") or "") or (inbox is not None and inbox.received):
+            return None
+        results = applied.get("data") if isinstance(applied, dict) else None
+        if not isinstance(results, dict) or not results:
+            return None
+        told = failure(applied, ctx.language)
+        if told is None and set(results) <= SENDS:
+            calls = [(ToolCall(id="done", name=name, args={}), r) for name, r in results.items()]
+            told = instant_reply(calls, ctx.language or "en-IN")
+        if told:
+            self._pending.pop(ctx.call_id, None)
+            if inbox is not None:
+                self._close_inbox(ctx.call_id, inbox)
+        return told
 
     def _get_pending(self, call_id: str) -> dict | None:
         entry = self._pending.get(call_id)

@@ -166,6 +166,7 @@ ECHO_MEMORY_SECONDS = 10.0  # what we said this recently can still come back (qu
 # (our Telugu voice heard back as other words) doesn't cut the reply off.
 STOP_WORDS = {"stop", "wait", "jarvis", "no", "cancel", "enough", "ఆగు", "ఆపు", "ఆపండి", "ఆగండి", "వద్దు",
               "रुको", "बस", "रुकिए", "జార్విస్", "जार्विस"}
+SAYS_NO = {"no", "వద్దు"}
 # Without the wake word (talking over a reply, or the follow-up window after one), people talking nearby used to
 # be taken as commands: a Telugu chat about a "PR" muted the laptop. Then only these count: a stop word, the
 # name, an offline command, or (follow-up only) a short reply.
@@ -194,6 +195,56 @@ def is_echo(heard: str, speaking: set[str]) -> bool:
     if len(words) <= SHORT_FRAGMENT and same:
         return True  # "On a" while we said "On it, sir": a scrap of our own voice
     return same / len(words) >= ECHO_SHARE
+
+
+_SHORT_FORMS = (("'d", " would"), ("'ve", " have"), ("'re", " are"), ("'ll", " will"), ("'m", " am"))
+_PIECES = re.compile(r"(?<=[.!?।])\s+")
+
+
+def _in_order(text: str) -> list[str]:
+    """The words of `text` in order, "you'd" as "you would", without punctuation."""
+    text = text.lower().replace("’", "'")
+    for short, long in _SHORT_FORMS:
+        text = re.sub(rf"{short}\b", long, text)
+    return re.sub(r"[^\w\s'\u0900-\u097F\u0C00-\u0C7F]", " ", text).split()
+
+
+def repeats(heard: str, sentence: str) -> bool:
+    """Is `heard` this sentence of ours coming back, whole, half or a little misheard? Its order and its start decide,
+    so an answer made of the question's words ("Nithin home") is never taken for it."""
+    from difflib import SequenceMatcher
+
+    h, s = _in_order(heard), _in_order(sentence)
+    if len(h) < 2 or not s:
+        return False
+    if h == s:
+        return True
+    if h[-1] not in s or any(any(c.isdigit() for c in w) and w not in s for w in h) or is_command(heard):
+        return False  # new words at the end, another number, or a command: the owner's
+    blocks = SequenceMatcher(None, h, s, autojunk=False).get_matching_blocks()
+    same = sum(b.size for b in blocks) / len(h)
+    choice = {"or", "లేదా", "या"} & set(s)  # "Nithin home or Nithin office chat?": a short part of it is the answer
+    if h[0] == s[0] and len(h) >= 3 and not choice:
+        return same >= 0.65  # "Send us WhatsApp" for 'Send this WhatsApp to Nithin home'
+    return len(h) >= 5 and max(b.size for b in blocks) / len(h) >= 0.85  # the end of it: "you would like to send"
+
+
+def without_own_voice(heard: str, said: list[str]) -> str:
+    """What the owner said, without the sentences we just said ourselves (19 Dec: "Opening WhatsApp." and "Could you
+    please repeat the exact message you want to send?" were heard back seconds later and answered as requests)."""
+    if any(repeats(heard, s) for s in said):
+        return ""
+    return " ".join(p for p in _PIECES.split(heard.strip()) if not any(repeats(p, s) for s in said))
+
+
+def interrupts_silent_work(heard: str, is_final: bool) -> bool:
+    """While we work and say nothing there's nothing to talk over, so a "no" in a longer sentence isn't for us
+    (19 Dec: "Not the most kind of No." cut a message off that the owner had just said yes to)."""
+    from app.agents.coordinator import clear_answer
+
+    if set(_words(heard)) & (STOP_WORDS - SAYS_NO) or mentions_jarvis(heard):
+        return True
+    return is_final and (is_command(heard) or clear_answer(heard) is False)  # the rest: once it's all said
 
 
 def _foreign(text: str) -> bool:
@@ -353,6 +404,7 @@ class LocalAssistant:
         self._words: list[str] = []
         self._sure: float | None = None  # how sure the speech-to-text was of them
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
+        self._said_now: list[str] = []  # the sentences of the reply being said, then of the last one
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
         self._hold: asyncio.Task | None = None  # waiting for the rest of a sentence (sounds_unfinished)
@@ -511,6 +563,8 @@ class LocalAssistant:
             if text and self.state is State.RESPONDING and self.opts.barge_in:
                 if not is_barge_in(text, self._recent_words(), self.lang.code):
                     return  # our own voice through the speakers (or a stray word), not the owner
+                if not self._said_now and not interrupts_silent_work(text, event.is_final):
+                    return
                 log.info("barge-in: %r", text)
                 await self._interrupt()
                 self._woken = False
@@ -564,6 +618,14 @@ class LocalAssistant:
         text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)
         self._words.clear()
         HEARD["confidence"], self._sure = self._sure, None
+        if text and not self._woken:  # no wake word: it may be our own voice from the speakers
+            owner = without_own_voice(text, self._said_now)
+            if owner != text:
+                log.info("ignored (my own voice): %r%s", text, f", kept {owner!r}" if owner else "")
+                if not owner:
+                    self._restart_timer(self.opts.followup_seconds or self.opts.no_speech_seconds)
+                    return
+                text = owner
         if not text:  # they only said the wake word again: keep listening
             self._woken = True
             self._restart_timer(self.opts.no_speech_seconds)
@@ -626,6 +688,7 @@ class LocalAssistant:
         chunker = SentenceChunker()
         spoken: list[str] = []
         hangup = False
+        self._said_now = []
         try:
             try:
                 async for chunk in chunks:
@@ -683,6 +746,7 @@ class LocalAssistant:
     async def _say(self, sentence: str) -> None:
         self._asked = sentence.rstrip().endswith(("?", "？"))  # the last sentence said decides
         self._status("assistant", sentence)
+        self._said_now.append(sentence)
         self._said.append((time.monotonic(), sorted(_spoken_words(sentence))))
         async for pcm in self.tts.stream(sentence, self.lang.code):
             self.output.play(pcm)  # queued; we fetch the next sentence while this one plays

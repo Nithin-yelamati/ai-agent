@@ -33,7 +33,11 @@ def _browser(result: dict) -> str:
     return f" in {b.title()}" if isinstance(b, str) and b and b != "default" else ""
 
 
+SENDS = {"send_whatsapp_to", "send_whatsapp"}  # after the owner's yes: "Sent it to ...", in the tool's own words
+
 INSTANT_REPLIES: dict[str, Reply] = {
+    "send_whatsapp_to": lambda a, r: f"Sent it to {r['sent_whatsapp_to']}." if r.get("sent_whatsapp_to") else None,
+    "send_whatsapp": lambda a, r: "Sent it." if r.get("sent_whatsapp_to") else None,
     "open_app": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
     "close_app": lambda a, r: f"Closed {r['closed']}." if r.get("closed") else None,
     "switch_to_app": lambda a, r: f"Switched to {a.get('name') or 'it'}." if r.get("switched_to") else None,
