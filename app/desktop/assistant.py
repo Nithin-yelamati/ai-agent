@@ -491,6 +491,7 @@ class LocalAssistant:
         if self.state is State.RESPONDING:
             await self._interrupt()
         self._early = list(said_after or [])
+        self._warm_voice()
         self._woken = True  # this turn began with the wake word (or the talk key): whatever is said counts
         await self._start_listening(self.opts.no_speech_seconds, beep=True)
 
@@ -765,7 +766,17 @@ class LocalAssistant:
 
     # ---- responding --------------------------------------------------------
 
+    def _warm_voice(self) -> None:
+        """The voice connects while the owner talks and the AI thinks, not after (0.5-0.9 s of every reply)."""
+        ready = getattr(type(self.tts), "warm", None)
+        if ready is not None:
+            try:
+                ready(self.tts)
+            except Exception:
+                log.debug("warming the voice failed", exc_info=True)
+
     async def _begin_reply(self, text: str, fixed: str | None = None) -> None:
+        self._warm_voice()
         earlier = self.history[-self.opts.history_turns :] if self.opts.history_turns else []
         self._status("user", text)
         self._record(Turn(role="user", text=text))

@@ -75,9 +75,9 @@ How to reply:
 - One or two short sentences. No lists, no markdown, no emojis.{address_rule}
 - Like a person helping a friend. After doing something, say what you did in a few words ("Opened WhatsApp.",
   "వాల్యూమ్ 50 కి పెట్టాను.", "आवाज़ 50 पर कर दी।"), never just "Done". Vary your words.
-- In the language of the conversation (see Context): Hindi in Devanagari, Telugu in Telugu script, as people speak at
-  home. If {owner} mixes in English, so do you. In Telugu or Hindi write numbers and times as digits, and never put
-  English letters inside a Telugu or Hindi word.
+- Always in Context.language, whatever language a tool's result or an earlier reply is in: Hindi in Devanagari, Telugu
+  in Telugu script, as people speak at home. If {owner} mixes in English, so do you. In Telugu or Hindi write numbers
+  and times as digits, and never put English letters inside a Telugu or Hindi word.
 - Never mention agents, tools or confirmation ids. Call people by the name {owner} used; don't translate names.
 
 How to work:
@@ -770,7 +770,10 @@ class CoordinatorBrain:
             log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
             store = FileMemoryStore()
             routines = FileRoutineStore()
-        return cls(llm=with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup),
+        from app.agents.fast_first import fast_first
+
+        main = with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup)
+        return cls(llm=fast_first(main, backup),
                    call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),

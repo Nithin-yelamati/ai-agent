@@ -50,6 +50,8 @@ def trim(pcm: bytes, rate: int) -> bytes:
     return samples[max(0, first - int(rate * KEEP_BEFORE)):last + 1 + int(rate * KEEP_AFTER)].tobytes()
 
 
+START_WITH = 6000  # bytes of mp3 (1 s of speech) before it begins to play
+UNSURE_END = 0.1  # seconds at the end of an unfinished piece that may still change
 REMEMBER, REMEMBER_UP_TO = 150, 90  # sentences kept in memory, and how long (characters) one may be
 
 
@@ -73,9 +75,9 @@ class FreeVoicePCM:
 
     def __init__(self, rate: int, voice=None, decode=mp3_to_pcm, phrases=None) -> None:
         if voice is None:
-            from app.tools.telegram_voice import EdgeVoice
+            from app.voice.edge_stream import EdgeStream
 
-            voice, phrases = EdgeVoice(), phrases or ready_phrases
+            voice, phrases = EdgeStream(), phrases or ready_phrases
         self.rate, self.voice, self.decode, self.phrases = rate, voice, decode, phrases
         self._said: OrderedDict[tuple[str, str], bytes] = OrderedDict()
         self._prepared: dict[str, asyncio.Task] = {}
@@ -97,6 +99,20 @@ class FreeVoicePCM:
                 pass
         return b""
 
+    def _beginning(self, mp3: bytes) -> bytes:
+        """The sound so far, from the first loud moment, without its last bit (a frame that isn't whole yet). The same
+        bytes the whole sentence begins with, so what follows joins without a click."""
+        try:
+            pcm = self.decode(mp3, self.rate)
+        except Exception:  # cut in an unlucky place: wait for all of it
+            return b""
+        samples = array.array("h", pcm[:len(pcm) // 2 * 2])
+        first = next((i for i, s in enumerate(samples) if abs(s) > QUIET), None)
+        if first is None:
+            return b""
+        return samples[max(0, first - int(self.rate * KEEP_BEFORE)):len(samples) - int(self.rate * UNSURE_END)
+                       ].tobytes()
+
     async def _fetch(self, text: str, language: str) -> bytes:
         return b"".join([chunk async for chunk in self.voice.stream(text, language)])
 
@@ -116,9 +132,25 @@ class FreeVoicePCM:
                 log.debug("voice: couldn't prepare a sentence: %s", exc)
                 return
 
+    def warm(self) -> None:
+        """Get the connection ready: a sentence is coming soon."""
+        ready = getattr(self.voice, "warm", None)
+        if callable(ready):
+            ready()
+
     async def stream(self, text: str, language: str):
-        mp3 = self._ready(text, language) or await self._fetch(text, language)
-        pcm = trim(self.decode(mp3, self.rate), self.rate)
+        mp3, out = self._ready(text, language), 0
+        if not mp3:
+            got = bytearray()
+            async for chunk in self.voice.stream(text, language):
+                got += chunk
+                if not out and len(got) >= START_WITH:  # enough to begin; the rest comes faster than it plays
+                    begin = self._beginning(bytes(got))
+                    out = len(begin)
+                    for i in range(0, out, CHUNK):
+                        yield begin[i:i + CHUNK]
+            mp3 = bytes(got)
+        pcm = trim(self.decode(mp3, self.rate), self.rate)[out:]
         if len(text) <= REMEMBER_UP_TO:
             self._said[text, language] = mp3
             while len(self._said) > REMEMBER:
@@ -141,6 +173,13 @@ class LaptopVoice:
         self.primary, self.backup, self.clock = primary, backup, clock
         self.name, self.skip, self.retries = name, skip, retries
         self._skip_until = 0.0
+
+    def warm(self) -> None:
+        """Get the voice that will speak ready (only the free one has something to prepare)."""
+        voice = self.backup if self.primary is None or self.clock() < self._skip_until else self.primary
+        ready = getattr(type(voice), "warm", None)
+        if ready is not None:
+            ready(voice)
 
     def __getattr__(self, name):  # anything else the assistant asks the voice (e.g. languages)
         return getattr(self.primary, name)

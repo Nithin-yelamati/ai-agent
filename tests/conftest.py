@@ -153,6 +153,7 @@ def no_watchers(monkeypatch):
     monkeypatch.setattr("app.tools.diagnostics._scanner", lambda: None)  # never a real virus scan
     monkeypatch.setenv("OFFLINE_CHAT", "off")  # never the laptop's chat model, nor its 800 MB download
     monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test
+    monkeypatch.setenv("FAST_LLM", "off")
     monkeypatch.setenv("BACKUP_LLM", "off")  # never a real online provider (test_backup_llm uses a fake one)
 
     async def no_page_text(limit=60000):

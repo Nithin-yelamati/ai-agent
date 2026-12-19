@@ -113,6 +113,10 @@ def _load_out(fingerprint: str) -> None:
                     left / 60)
 
 
+# Google's own marker for a function call that another model made (Groq first, then Gemini words the result).
+NOT_OURS = b"skip_thought_signature_validator"
+
+
 class GeminiLLM:
     """One instance can be shared by all agents (it holds no per-conversation state
     except a small cache of thought signatures, keyed by tool-call id)."""
@@ -316,10 +320,12 @@ class GeminiLLM:
                 parts: list[types.Part] = []
                 if m.content:
                     parts.append(types.Part(text=m.content))
+                # Gemini signs the first call of a step; a step with no signature at all was another model's
+                ours = any(c.id in self._signatures for c in m.tool_calls)
                 for c in m.tool_calls:
                     parts.append(types.Part(
                         function_call=types.FunctionCall(id=c.id, name=c.name, args=c.args),
-                        thought_signature=self._signatures.get(c.id),
+                        thought_signature=self._signatures.get(c.id) if ours else NOT_OURS,
                     ))
                 contents.append(types.Content(role="model", parts=parts or [types.Part(text="")]))
             else:
