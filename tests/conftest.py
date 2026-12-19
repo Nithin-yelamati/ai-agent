@@ -127,6 +127,16 @@ def no_watchers(monkeypatch):
         return {"error": "There's nothing to scroll in this window."}
 
     monkeypatch.setattr(windows, "scroll_window", nothing)
+    from app.tools import doctor
+
+    async def no_powershell(script, timeout=60, **args):
+        return ""
+
+    monkeypatch.setattr(doctor, "_powershell", no_powershell)  # no test changes this laptop
+    monkeypatch.setattr(doctor, "_set_level", lambda key, level: None)
+    monkeypatch.setattr(doctor, "old_temp", lambda delete=False, folder=None, now=None: 0)
+    monkeypatch.setattr(doctor, "FOUND", {"at": 0.0, "problems": []})
+    monkeypatch.setattr(doctor, "WAITING", {"at": 0.0, "asked": "", "fixes": []})
     monkeypatch.setattr("app.tools.diagnostics._scanner", lambda: None)  # never a real virus scan
     monkeypatch.setenv("OFFLINE_CHAT", "off")  # never the laptop's chat model, nor its 800 MB download
     monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test

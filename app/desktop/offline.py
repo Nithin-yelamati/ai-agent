@@ -320,12 +320,17 @@ async def _settings(m: re.Match) -> str | None:
 
 
 # Takes some seconds: this is said first, so it doesn't seem deaf.
-_TAKES_TIME = {_check_laptop: "Checking. This takes a few seconds."}
+_TAKES_TIME = {_check_laptop: "checking"}
 
 
 def said_first(text: str) -> str | None:
+    from app.tools import doctor
+
+    if (asked := laptop_words.local(text)) and asked[0] == "check":
+        return doctor.text("checking")
     t = clean(text)
-    return next((_TAKES_TIME.get(handler) for pattern, handler in COMMANDS if pattern.match(t)), None)
+    key = next((_TAKES_TIME.get(handler) for pattern, handler in COMMANDS if pattern.match(t)), None)
+    return doctor.text(key) if key else None
 
 
 async def _went_wrong(m: re.Match) -> str:
@@ -979,6 +984,8 @@ class OfflineFallbackBrain:
         from app.desktop import whatsapp_local, window_words
 
         t = clean(text)
+        if laptop_words.local(text):
+            return True
         if window_words.window_command(text) or spoken_fast(text):
             return True
         if any(pattern.match(t) and handler in FAST for pattern, handler in COMMANDS):
@@ -993,6 +1000,11 @@ class OfflineFallbackBrain:
         from app.desktop import whatsapp_local, window_words
 
         local = ctx.direction == "local"
+        if local and (asked := laptop_words.local(text)):
+            if locked:
+                return LOCKED_HELP
+            if (told := await self._doctor(*asked)) is not None:
+                return told
         if local and (found := window_words.window_command(text)):
             if locked:
                 return LOCKED_HELP
@@ -1024,6 +1036,43 @@ class OfflineFallbackBrain:
             return await self.whatsapp().open(ctx.call_id, chat, ctx.language)  # "open daddy chat": no AI needed
         now = getattr(self.primary, "now", None)
         return await now(ctx, text) if callable(now) and not locked else None
+
+    async def _doctor(self, what: str, part: str) -> str | None:
+        """The System Doctor (app/tools/doctor.py), asked in any of the three languages."""
+        from app.tools import diagnostics, doctor
+
+        if what == "scan":
+            out = await diagnostics.scan_for_viruses()
+            if out.get("scanning") and doctor.index():
+                return doctor.FIXES["old_scan"].done[doctor.index()] + "."
+            return out.get("summary") or out["error"]
+        if what == "fix":
+            if question := doctor.ask_again():
+                return question
+            if part == "it":
+                return None  # nothing was checked lately: "it" is something else
+        out = await diagnostics.check_laptop(part)
+        return out.get("summary") or out["error"]
+
+    async def _answer_to_fix(self, ctx: CallContext, history: list[Turn], text: str) -> AsyncIterator[str]:
+        """The yes or no to "I can unmute the sound. Shall I?"."""
+        from app.agents.coordinator import clear_answer
+        from app.tools import doctor
+
+        last = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+        if not doctor.waiting(last) or self._ai_waits(ctx):
+            return
+        said = clear_answer(text)
+        if said is None and (laptop_words.local(text) or ("",))[0] == "fix":
+            said = True  # "fix it"
+        if said is None:
+            return
+        if not said:
+            doctor.WAITING.update(at=0.0, asked="", fixes=[])
+            yield doctor.text("left")
+            return
+        yield doctor.text("fixing") + " "
+        yield (await doctor.fix())["summary"]
 
     async def _answer_to_close(self, ctx: CallContext, text: str) -> str | None:
         """The yes or no to "Close this tab?"; None if nothing waits or it's something else."""
@@ -1119,6 +1168,9 @@ class OfflineFallbackBrain:
 
     async def _respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         self._last_text = user_text
+        from app.tools import doctor
+
+        doctor.LANGUAGE.set(ctx.language or "en-IN")  # what the doctor finds is said in it
         if _stops_what_we_started(user_text):  # "stop" while it scrolls: stop that, at once, no AI call
             stop_running = getattr(self.primary, "stop_background", None)
             if callable(stop_running):
@@ -1130,6 +1182,12 @@ class OfflineFallbackBrain:
 
         chat = None
         if ctx.direction == "local" and not locked:  # a "yes" to what this brain asked itself
+            fixed = False
+            async for said in self._answer_to_fix(ctx, history, user_text):
+                fixed = True
+                yield said
+            if fixed:
+                return
             done = await self._answer_to_close(ctx, user_text)
             done = done or await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)
             if done is not None:
