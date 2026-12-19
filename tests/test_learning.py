@@ -36,7 +36,7 @@ def test_saves_new_facts_and_skips_duplicates_and_secrets():
                       '"Nithin goes to the gym at 6 am every day.", "Nithin\'s ATM PIN is 4321.", '
                       '"Ravi is Nithin\'s college friend."], "replaces": []}\n```')
         learned = await learn_from_conversation(
-            chat("I go to the gym at 6 every morning, so no calls before 7", "Ravi from college is coming today"),
+            chat("I go to the gym at 6 every morning, so no calls before 7", "Ravi is my college friend"),
             memory, llm, owner="Nithin")
         assert learned == ["Nithin goes to the gym at 6 am every day.", "Ravi is Nithin's college friend."]
         texts = [f.text for f in await memory.store.list_facts(DEFAULT_USER)]

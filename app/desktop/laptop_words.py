@@ -3,6 +3,8 @@
 does the work)."""
 
 CHECK_ALL = (
+    r"(?:(?:is|are) there )?any (?:problems?|issues?|errors?)(?: (?:in|with|on) (?:my |the |this )?(?:laptop|computer|pc|system))?|"
+    r"(?:check|do|start) (?:the |my )?diagnostics?|"
     r"(?:run |start |do )?(?:a |the |full |complete )*(?:diagnostics?|diagnosis)(?: test| check)?(?: (?:on|of|for) (?:my |the |this )?"
         r"(?P<part>laptop|computer|pc|system|audio|apps|files|drives))?|"
         r"(?:check|diagnose|test|scan)(?: up)?(?: on)? (?:my |the |this )(?:whole |entire )?(?:laptop|computer|pc|system|device)"

@@ -97,6 +97,18 @@ def no_watchers(monkeypatch):
     monkeypatch.setattr("app.tools.files.fixed_drives", lambda: [])  # a folder by name: never walk the real drives
     for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front
         monkeypatch.setattr(f"{where}.bring_to_front", lambda process="", title="": "")
+    from app.tools import keyboard, windows
+
+    monkeypatch.setattr(keyboard, "_send", lambda events: None)  # (tests of the keys put their own recorder here)
+    monkeypatch.setattr(windows, "_front", lambda: windows.Front(1, "A window", "Window"))
+    monkeypatch.setattr(windows, "_show", lambda hwnd, how: None)
+    monkeypatch.setattr(windows, "_others", lambda front: [])
+    monkeypatch.setattr(windows, "CHANGE_WITHIN", 0.0)
+
+    async def nothing(direction="down"):
+        return {"error": "There's nothing to scroll in this window."}
+
+    monkeypatch.setattr(windows, "scroll_window", nothing)
     monkeypatch.setattr("app.tools.diagnostics._scanner", lambda: None)  # never a real virus scan
     monkeypatch.setenv("OFFLINE_CHAT", "off")  # never the laptop's chat model, nor its 800 MB download
     monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test

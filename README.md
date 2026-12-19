@@ -79,6 +79,8 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Floating desktop widget showing what it heard and what it's doing (`--widget`)
 - [x] Offline fallback for basic commands (when the AI service is unreachable), incl. pause / next song
       and copy / paste / undo / save
+- [x] Tabs, windows, folders and "do this and that" by voice with no AI, each checked before saying it's done
+- [x] Never says something was done when no tool ran; half-heard words never become a message or a memory
 - [x] Offline commands said any way you like, in English, Telugu and Hindi, with no model (see below)
 
 ## Next: GAIA-inspired upgrades (5-day plan)

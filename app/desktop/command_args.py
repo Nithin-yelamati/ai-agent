@@ -407,6 +407,10 @@ _SWITCH_WORDS = _W % rf"switch over to|switch to|switch|go back to|go to|take me
 
 def _open(text: str) -> dict | None:
     """open_app / open_website share one reading: {"tool", "args"}."""
+    from app.desktop.window_words import window_command
+
+    if (known := window_command(text)) and known[0] == "folder":
+        return None  # "open downloads": a folder, never an app called Downloads
     browser, rest = browser_said(text)
     named = {"browser": browser} if browser else {}
     if m := re.search(r"(?<![\w.])([\w-]+(?:\.[\w-]+)*\.(?:com|in|org|net|io|co|gov|edu|ai|dev))\b", rest, _I):

@@ -17,6 +17,15 @@ class Transcript:
     text: str
     is_final: bool  # this segment's text won't change any more
     speech_final: bool = False  # caller paused: end of their turn
+    confidence: float | None = None  # 0-1, how sure the words are (None: the provider doesn't say)
+
+
+HEARD = {"confidence": None}  # of the owner's last whole turn at the laptop (the least sure part of it)
+UNSURE = 0.75  # below this a message is read back with a warning before it's sent
+
+
+def unsure() -> bool:
+    return HEARD["confidence"] is not None and HEARD["confidence"] < UNSURE
 
 
 @dataclass
@@ -136,6 +145,7 @@ def parse_deepgram_message(raw: str | bytes) -> STTEvent | None:
             text=alts[0].get("transcript", ""),
             is_final=bool(msg.get("is_final")),
             speech_final=bool(msg.get("speech_final")),
+            confidence=alts[0].get("confidence"),
         )
     if kind == "UtteranceEnd":
         return UtteranceEnd()

@@ -214,7 +214,7 @@ class ToolLoopAgent:
             return AgentResult(ok=True, summary="Okay, I won't do that.", data={"cancelled": True})
         messages = pending.messages
         done = await self._run_tools(pending.calls, messages)
-        return await self._loop(messages, pending.steps_left, {c.name: r for c, r in done})
+        return await self._loop(messages, pending.steps_left, {c.name: r for c, r in done}, ran=done)
 
     # loop -------------------------------------------------------------------
 
@@ -237,12 +237,12 @@ class ToolLoopAgent:
 
     async def _loop(
         self, messages: list[LLMMessage], steps_left: int, data: dict[str, Any] | None = None,
-        *, instant: bool = False,
+        *, instant: bool = False, ran: list[tuple[ToolCall, Any]] | None = None,
     ) -> AgentResult:
         declarations = [t.declaration() for t in self.tools.values()]
         data = dict(data or {})
         first = True
-        ran: list[tuple[ToolCall, Any]] = []  # this turn's tools, for a reply if the AI fails after them
+        ran = list(ran or [])  # this turn's tools, for a reply if the AI fails after them
         while steps_left > 0:
             steps_left -= 1
             try:

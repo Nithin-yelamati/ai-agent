@@ -887,15 +887,15 @@ def test_plain_commands_skip_the_ai(offline_tools, monkeypatch):
     ai = CountingBrain("From the AI.")
     brain = offline.OfflineFallbackBrain(ai, is_online=online)
     for said, reply in [("Jarvis, volume up.", "Turned it up."), ("Go back, Jarvis.", "Gone back."),
-                        ("refresh the page", "Reloaded."), ("open a new tab", "New tab open."),
+                        ("refresh the page", "Reloaded."),
                         ("next song", "Next one."), ("go forward", "Gone forward.")]:
         assert run(collect(brain.respond(CTX, [], said))) == [reply], said
     assert ai.asked == []
-    assert pressed == ["go_back", "reload", "new_tab", "next_track", "go_forward"]
-    for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop", "close this tab",
+    assert pressed == ["go_back", "reload", "next_track", "go_forward"]
+    for to_ai in ("open chrome", "go back to YouTube", "add a note: milk", "lock the laptop",
                   "యూట్యూబ్ ఓపెన్ చేయి", "save", "like this video", "go back and open Gmail"):
         assert run(collect(brain.respond(CTX, [], to_ai))) == ["From the AI."], to_ai
-    assert len(ai.asked) == 9
+    assert len(ai.asked) == 8
 
 
 @pytest.mark.parametrize("said,english", [

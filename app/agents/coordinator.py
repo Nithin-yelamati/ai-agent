@@ -295,17 +295,52 @@ _NO = frozenset({
 _ANSWER_FILLERS = frozenset({"jarvis", "hey", "please", "sir", "ji", "జీ", "సార్", "ప్లీజ్", "प्लीज़", "सर"})
 
 
-def clear_answer(text: str) -> bool | None:
-    """True / False for a plain yes / no ("Go ahead.", "సరే", "नहीं"), None for anything else."""
+def _plain_answer(text: str) -> bool | None:
     words = [w for w in _STOP_PUNCT.sub(" ", (text or "").lower()).split() if w not in _ANSWER_FILLERS]
     if not words or len(words) > 4:
         return None
     said = " ".join(words)
-    if said in _YES:
-        return True
-    if said in _NO:
-        return False
+    return True if said in _YES else False if said in _NO else None
+
+
+_SENTENCES = re.compile(r"(?<=[.!?।,])\s+")
+# The only words that count at the end of a half-heard sentence ("go", "do it" and "ok" are in other sentences too).
+_FIRM = {"yes": True, "yeah": True, "yep": True, "avunu": True, "haan": True, "అవును": True, "हाँ": True, "हां": True,
+         "no": False, "nope": False, "vaddu": False, "nahi": False, "వద్దు": False, "नहीं": False}
+
+
+def clear_answer(text: str) -> bool | None:
+    """True / False for a yes / no, also with noise before it ("thirty seven. Yes."), None for anything else.
+    The noise is never more than noise: it can't change what is being confirmed."""
+    if (whole := _plain_answer(text)) is not None:
+        return whole
+    parts = [p for p in _SENTENCES.split((text or "").strip()) if p.strip()]
+    if len(parts) > 1:
+        last, first = _plain_answer(parts[-1]), _plain_answer(parts[0])
+        if last is not None and not _ASKS_TO_ACT.search(" ".join(parts[:-1])):
+            return last
+        if first is False and not _ASKS_TO_ACT.search(" ".join(parts[1:])) and len(" ".join(parts[1:]).split()) <= 3:
+            return False
+    words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
+    if 2 <= len(words) <= 4 and words[-1] in _FIRM and not _ASKS_TO_ACT.search(text) and "say" not in words:
+        return _FIRM[words[-1]]
     return None
+
+
+def only_noise(text: str) -> bool:
+    """A few words that are no answer, no question and no request: half-heard speech while a yes is awaited."""
+    words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
+    return 0 < len(words) <= 5 and not _ASKS_TO_ACT.search(text) and not _CHANGES_IT.search(text)
+
+
+_CHANGES_IT = re.compile(
+    r"\b(?:instead|change|rather|say|add|make it|not|but|what|who|which|when|where|why|how|tell|actually|wait|"
+    r"first|after|message is|write)\b|\?|బదులు|మార్చ|కాదు|ఏంటి|ఎవరు|అని|बदल|के बजाय|क्या|कौन|लिख", re.IGNORECASE)
+SAY_YES_OR_NO = {
+    "en-IN": "Sorry, I didn't catch that. {question} Yes or no?",
+    "te-IN": "క్షమించండి, సరిగ్గా వినిపించలేదు. {question} అవునా, వద్దా?",
+    "hi-IN": "माफ़ कीजिए, ठीक से सुनाई नहीं दिया। {question} हाँ या नहीं?",
+}
 
 
 ANSWERED_MARK = "It is already applied"
@@ -625,6 +660,7 @@ FAST_TOOLS = frozenset({
     "send_file_to_my_phone", "self_check", "video_control", "browser_control",
     "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
     "quit_jarvis", "what_went_wrong", "check_laptop", "scan_for_viruses", "open_settings",
+    "tab_control", "close_tab", "switch_tab_to", "window_control", "open_folder",
     # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
     "send_whatsapp_to", "send_whatsapp", "read_whatsapp", "open_whatsapp_chat",
 })
@@ -688,7 +724,8 @@ class CoordinatorBrain:
         from app.agents.gemini import GeminiLLM
 
         usage = UsageTracker()
-        backup = BackupLLM()  # one for both: a model found resting is skipped by every agent
+        backup = BackupLLM(owner=settings.owner_name, address=settings.owner_address)
+        # one for both: a model found resting is skipped by every agent
         specialist = with_backup(GeminiLLM.from_settings(settings), backup)
 
         def agents() -> list[Agent]:
@@ -987,6 +1024,9 @@ class CoordinatorBrain:
                 confirmation_id=pending["confirmation_id"], approved=answer)
             log.info("confirmation %s answered %s in code", pending["confirmation_id"], answer)
             said = f"{user_text}\n\n{answered_note(pending, answer, applied)}"
+        elif pending and only_noise(user_text) and pending.get("question"):
+            # "Fitness wants that." while "Send this?" waits: asked again, and never taken as the message's words
+            return _localized(SAY_YES_OR_NO, ctx.language).format(question=pending["question"])
         elif pending:
             context["pending_confirmation"] = pending
         messages = _messages(history)
@@ -1012,11 +1052,24 @@ class CoordinatorBrain:
         self._update_pending(ctx.call_id, result, request, ran)
         if result.error == "max_steps":
             return _localized(TOO_MANY_STEPS, ctx.language)
+        if result.error and result.error.startswith("llm_error") and applied is not None:
+            # the yes / no was carried out already; only the wording failed ("sent" must not become "I couldn't")
+            done = str(applied.get("summary") or "").strip()
+            if done and applied.get("ok", True):
+                return done
         if result.error and result.error.startswith("llm_error"):
             if _is_daily_limit(result.error):
                 return _localized(OUT_FOR_TODAY, ctx.language)
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
         reply = result.summary or _localized(UNAVAILABLE, ctx.language)
+        if not _asked_now(result):
+            from app.agents.honesty import honest
+
+            ran = {**result.data, "the answer": applied} if applied is not None else result.data
+            checked = honest(reply, user_text, ran, ctx.language or "en-IN")
+            if checked != reply:
+                log.warning("not said, nothing had run: %r", reply[:100])
+                return checked
         if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
             reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"

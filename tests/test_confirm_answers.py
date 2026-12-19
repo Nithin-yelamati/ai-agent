@@ -73,14 +73,28 @@ def test_no_cancels_it():
     assert "The owner said no" in last_user(llm, 1)
 
 
-def test_an_unclear_reply_still_goes_to_the_model():
-    llm = ScriptedLLM(use("close_app", name="Chrome"), say("Sorry, should I close Chrome?"))
+def test_an_unclear_reply_is_asked_about_again_and_never_used():
+    """19 Dec: "Fitness wants that." while "Send this?" waited, and the AI offered to send those words instead."""
+    llm = ScriptedLLM(use("close_app", name="Chrome"))
     ran: list = []
     b = laptop_brain(llm, ran)
     ask(b, "close chrome")
-    ask(b, "ಆ ಬಡು ಬಡು", [Turn("user", "close chrome"), Turn("assistant", "Close Chrome?")])
-    assert ran == []  # not taken as a yes
-    assert "pending_confirmation" in last_user(llm, 1)  # the model decides, as before
+    history = [Turn("user", "close chrome"), Turn("assistant", "Close Chrome?")]
+    for noise in ("ಆ ಬಡು ಬಡು", "Fitness wants that."):
+        again = ask(b, noise, history)
+        assert "didn't catch that" in again and "Close Chrome?" in again and "Fitness" not in again
+    assert ran == [] and len(llm.requests) == 1  # not taken as a yes, and no AI was needed
+    ask(b, "thirty seven. Yes.", history)
+    assert ran  # the question still waited: this is a yes, the noise before it is nothing
+
+
+def test_a_longer_reply_while_a_question_waits_goes_to_the_model():
+    llm = ScriptedLLM(use("close_app", name="Chrome"), say("Which browser do you mean?"))
+    ran: list = []
+    b = laptop_brain(llm, ran)
+    ask(b, "close chrome")
+    ask(b, "actually wait, what happens to my tabs", [Turn("user", "close chrome"), Turn("assistant", "Close Chrome?")])
+    assert ran == [] and "pending_confirmation" in last_user(llm, 1)
 
 
 def test_after_the_answer_nothing_is_pending():

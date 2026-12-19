@@ -228,6 +228,12 @@ async def _scroll(m: re.Match) -> str:
     if "stop" in said:
         return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
     action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
+    if await asyncio.to_thread(browser._foreground_browser) is None:  # "open downloads. scroll": that window
+        from app.tools import windows
+
+        out = await windows.scroll_window("up" if " up" in said else "down")
+        if "nothing to scroll" not in out.get("error", ""):
+            return out.get("error") or "Scrolled."
     return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
 
 
@@ -551,7 +557,7 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
         r"skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
-    (_p(r"(?:keep )?scroll(?:ing)? (?:down|up)(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:down|up))?(?: the page)?|keep scrolling|stop scrolling"), _scroll),
     (_p(r"(?:rewind|fast forward|forward)(?: (?:it|the video|this|that))?(?:(?: by)? (?P<n>\d+|five|ten|fifteen|"
         r"twenty|thirty|forty|fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))?|"
         r"(?:go|skip|jump|move) (?:back|ahead|forward)(?: (?:by )?(?P<n2>\d+|five|ten|fifteen|twenty|thirty|forty|"
@@ -665,7 +671,8 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం|పో|పోండి|పోదాం|పోవు)", "go back"),
     (r"(?:(?:పేజీ|పేజ్|వీడియో|వీడియోలు|వీడియోని|యూట్యూబ్)(?:ని|ను)? )?(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
     (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
-    (r"స్క్రోల్ డౌన్(?: " + _TE_DO + ")?", "scroll down"),
+    (r"స్క్రోల్(?: డౌన్)?(?: " + _TE_DO + ")?", "scroll down"),
+    (r"(?:नीचे )?स्क्रॉल(?: डाउन)?(?: " + _HI_DO + ")?", "scroll down"),
     (r"(?:రివైండ్ " + _TE_DO + "|వెనక్కి తిప్పు|కొంచెం వెనక్కి)", "rewind"),
     (r"(?:ఫార్వర్డ్ " + _TE_DO + "|ముందుకు తిప్పు|కొంచెం ముందుకు)", "skip ahead"),
     (r"(?:(?:వీడియో|వీడియోని|పాట|పాటని) )?(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి|మొదటినుంచి) "
@@ -939,6 +946,15 @@ NO_SENDING = {
 }
 
 
+CONFIRM_WITHIN = 60.0  # seconds "Close this tab?" waits for its yes
+BETWEEN_STEPS = 1.0  # between two commands said together
+NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చేయలేకపోయాను.", "hi-IN": "वह हिस्सा नहीं कर पाया।"}
+# Nothing to do, and nothing for an AI: "Okay." after "No." (19 Dec: the chat model answered "Hello there").
+_JUST_OK = re.compile(r"^(?:ok(?:ay)?|no|nope|yes|yeah|fine|alright|sure|thanks?(?: you)?|thank you|stop|never ?mind|leave it|"  # noqa: E501
+                      r"సరే|ఓకే|వద్దు|అవును|కాదు|థాంక్స్|ఆపు|ठीक है|नहीं|हाँ|हां|शुक्रिया|रुको)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+OKAY = {"en-IN": "Okay.", "te-IN": "సరే.", "hi-IN": "ठीक है।"}
+
+
 class OfflineFallbackBrain:
     """Brain wrapper: the real brain when it works, basic commands when it can't."""
 
@@ -948,6 +964,76 @@ class OfflineFallbackBrain:
         self.ai_down = _ai_down_messages()
         self._last_text = ""  # the latest request, for offline_announce
         self._whatsapp = None
+        self._closing: dict[str, float] = {}  # conversation -> when "Close this tab?" was asked
+
+    # ---- what the laptop does by itself, one command at a time ------------------------------------------
+
+    def _knows(self, text: str) -> bool:
+        """Could _by_itself do this? (Nothing is run.)"""
+        from app.desktop import whatsapp_local, window_words
+
+        t = clean(text)
+        if window_words.window_command(text) or spoken_fast(text):
+            return True
+        if any(pattern.match(t) and handler in FAST for pattern, handler in COMMANDS):
+            return True
+        if (chat := whatsapp_local.parse(text)) and chat.kind == "open":
+            return True
+        knows = getattr(self.primary, "knows", None)
+        return bool(callable(knows) and knows(text))
+
+    async def _by_itself(self, ctx: CallContext, text: str, locked: bool) -> str | None:
+        """Do one command without any AI and say what happened; None if it isn't one."""
+        from app.desktop import whatsapp_local, window_words
+
+        local = ctx.direction == "local"
+        if local and (found := window_words.window_command(text)):
+            if locked:
+                return LOCKED_HELP
+            kind, args = found
+            if args.get("action") == "close":
+                self._closing[ctx.call_id] = time.monotonic()
+                return window_words.CLOSE_TAB[window_words.index(ctx.language)]
+            log.info("window command, no AI call: %s -> %s %s", text, kind, args)
+            try:
+                result = await window_words.run(kind, args)
+            except Exception as exc:
+                log.exception("window command failed: %s", text)
+                result = {"error": f"That didn't work: {exc}"}
+            return window_words.reply(kind, args, result, ctx.language)
+        fast = await handle(text, fast_only=True)  # "volume up", "go back": no AI call needed
+        english = None if fast is not None else spoken_fast(text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
+        if english == "battery" and ctx.language in DONE_IN:  # the number, in their language
+            fast = await _battery_in(ctx.language)
+        elif english:
+            fast = await handle(english, fast_only=True)
+            if english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
+                fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
+            elif fast is not None:
+                fast = said_in(fast, ctx.language)
+        if fast is not None:
+            log.info("fast command, no AI call: %s", text)
+            return fast
+        if local and not locked and (chat := whatsapp_local.parse(text)) and chat.kind == "open":
+            return await self.whatsapp().open(ctx.call_id, chat, ctx.language)  # "open daddy chat": no AI needed
+        now = getattr(self.primary, "now", None)
+        return await now(ctx, text) if callable(now) and not locked else None
+
+    async def _answer_to_close(self, ctx: CallContext, text: str) -> str | None:
+        """The yes or no to "Close this tab?"; None if nothing waits or it's something else."""
+        asked = self._closing.pop(ctx.call_id, None)
+        if asked is None or time.monotonic() - asked > CONFIRM_WITHIN:
+            return None
+        from app.agents.coordinator import clear_answer
+        from app.desktop import window_words
+
+        said = clear_answer(text)
+        if said is None:
+            return None
+        if not said:
+            return window_words.KEPT[window_words.index(ctx.language)]
+        result = await window_words.run("tab", {"action": "close"})
+        return window_words.reply("tab", {"action": "close"}, result, ctx.language)
 
     def whatsapp(self):
         """WhatsApp from the words alone (app/desktop/whatsapp_local.py), with the real brain's tools."""
@@ -975,37 +1061,33 @@ class OfflineFallbackBrain:
                 stop_running(ctx.call_id)  # a request running in the background stops too
             yield STOPPED.get(ctx.language, STOPPED["en-IN"])
             return
-        if first := said_first(user_text):
-            yield first + " "
-        fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
-        english = None if fast is not None else spoken_fast(user_text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
-        if english == "battery" and ctx.language in DONE_IN:  # the number, in their language
-            fast = await _battery_in(ctx.language)
-        elif english:
-            fast = await handle(english, fast_only=True)
-            if english == "stop listening" and ctx.language in PAUSED_IN and _pause["minutes"]:
-                fast = PAUSED_IN[ctx.language].format(n=_pause["minutes"])
-            else:
-                fast = said_in(fast, ctx.language)
-        if fast is not None:
-            log.info("fast command, no AI call: %s", user_text)
-            yield fast
-            return
         locked = await _locked_laptop(ctx)  # notes, apps, screenshots: not for a voice at the locked laptop
-        from app.desktop import whatsapp_local
+        from app.desktop import compound, whatsapp_local
 
         chat = None
-        if ctx.direction == "local" and not locked:
-            done = await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)  # "yes" to "Should I send...?"
-            chat = whatsapp_local.parse(user_text)
-            if done is None and chat is not None and chat.kind == "open":  # "open daddy chat": no AI needed
-                done = await self.whatsapp().open(ctx.call_id, chat, ctx.language)
-            elif done is None and chat is not None and chat.sure and await self.is_online():
-                # read back; sent on a yes
-                done = self.whatsapp().ask(ctx.call_id, chat, ctx.language)
+        if ctx.direction == "local" and not locked:  # a "yes" to what this brain asked itself
+            done = await self._answer_to_close(ctx, user_text)
+            done = done or await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)
             if done is not None:
                 yield done
                 return
+            chat = whatsapp_local.parse(user_text)
+        steps = compound.split(user_text, self._knows) if ctx.direction == "local" else []
+        if steps:  # "open downloads. scroll": one after the other
+            log.info("%d commands in one: %s", len(steps), " | ".join(steps))
+            for n, step in enumerate(steps):
+                if n:
+                    await asyncio.sleep(BETWEEN_STEPS)  # let the window of the step before come up
+                yield (await self._by_itself(ctx, step, locked) or NOT_THAT.get(ctx.language, NOT_THAT["en-IN"])) + " "
+            return
+        if first := said_first(user_text):
+            yield first + " "
+        done = await self._by_itself(ctx, user_text, locked)
+        if done is None and chat is not None and chat.kind == "send" and chat.sure and await self.is_online():
+            done = self.whatsapp().ask(ctx.call_id, chat, ctx.language)  # read back; sent on a yes
+        if done is not None:
+            yield done
+            return
         if not await self.is_online():
             if chat is not None and chat.kind == "send":  # offline, nothing is ever sent
                 yield NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
@@ -1019,14 +1101,29 @@ class OfflineFallbackBrain:
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):
             if first and isinstance(chunk, str) and chunk.strip() in self.ai_down:
+                if _JUST_OK.match(user_text.strip()):
+                    yield OKAY.get(ctx.language, OKAY["en-IN"])
+                    return
                 if chat is not None and chat.kind == "send":  # no AI could: read it back, then send on a yes
                     yield self.whatsapp().ask(ctx.call_id, chat, ctx.language)
                     return
                 local = await handle(user_text, fast_only=locked)  # AI is down: maybe we can do it ourselves
-                yield local or chunk
+                yield local or self._no_ai(chunk, user_text, ctx.language)
                 return
+            if first and isinstance(chunk, str) and ctx.direction == "local":
+                self.whatsapp().asked_by_the_ai(ctx.call_id, chunk)  # its own "Should I send ...?" waits for the yes
             first = False
             yield chunk
+
+    def _no_ai(self, message: str, said: str, language: str) -> str:
+        """A request nobody could do: "I couldn't do that", not only "the AI is at its limit"."""
+        from app.agents.coordinator import OUT_FOR_TODAY, RATE_LIMITED
+        from app.agents.honesty import AT_LIMIT
+        from app.desktop.offline_chat import asks_to_act
+
+        if message.strip() in {*OUT_FOR_TODAY.values(), *RATE_LIMITED.values()} and asks_to_act(said):
+            return AT_LIMIT.get(language, AT_LIMIT["en-IN"])
+        return message
 
     def offline_announce(self, announce: Callable):
         """Wraps the real brain's announce. A slow request finishes in the background and its result

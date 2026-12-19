@@ -770,6 +770,21 @@ async def undo_file_change() -> dict:
     return {"undone": kind, "name": source.name, "back_in": source.parent.name}
 
 
+async def open_folder(name: str) -> dict:
+    """One of the owner's folders (Downloads, Documents...) or a folder by name, in File Explorer."""
+    folder = await _folder_or_error(name, "downloads")
+    if isinstance(folder, dict):
+        return folder
+    if not folder.is_dir():
+        return {"error": f"There's no {folder.name} folder ({folder})."}
+    try:
+        await asyncio.to_thread(_open, folder)
+    except OSError as exc:
+        return {"error": f"I couldn't open {folder.name}: {_why_not_opened(folder, exc)}"}
+    _recent["last"] = folder
+    return {"opened": folder.name}
+
+
 async def new_folder(name: str, in_folder: str = "desktop") -> dict:
     name = (name or "").strip().rstrip(". ")
     if not name or BAD_NAME.search(name):
@@ -877,6 +892,9 @@ def get_tools() -> list[Tool]:
              params([], folder={"type": "string", "description": folder_hint},
                     count={"type": "integer", "description": "how many, at most 25 (10)"}),
              largest_files, timeout=40),
+        Tool("open_folder", "Open a folder in File Explorer: Downloads, Documents, Desktop, Pictures, or any folder by "
+             "name ('open downloads', 'open the invoices folder'). Not an app.",
+             params(["name"], name={"type": "string", "description": "the folder's name as said"}), open_folder),
         Tool("list_folder",
              "List what's in a folder (sub-folders first, then the newest files) and how many files and folders "
              "it has: 'what's in my documents', 'how many files are in this folder'. folder 'this folder' = the "

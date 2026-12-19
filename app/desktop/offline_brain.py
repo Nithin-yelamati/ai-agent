@@ -105,6 +105,13 @@ class LocalFirst:
             self._struggling_until = self.clock() + STRUGGLE_FOR
         return down
 
+    async def now(self, ctx, user_text: str) -> str | None:
+        """One of the INSTANT commands, done at once; None if it isn't one."""
+        return await self._command(ctx, user_text, online=True, only=INSTANT)
+
+    def knows(self, user_text: str) -> bool:
+        return enabled() and self.understand(user_text)["tool"] in INSTANT
+
     async def offline_reply(self, ctx, user_text: str) -> str | None:
         """No AI to ask: the command done here, or a few words back if it wasn't one; None if neither."""
         if done := await self._command(ctx, user_text, online=False):

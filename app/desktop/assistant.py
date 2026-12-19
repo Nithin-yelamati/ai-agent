@@ -38,7 +38,7 @@ from typing import Protocol
 
 from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
 from app.voice.languages import SWITCHED, Language, detect_language, get_language, language_switch
-from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
+from app.voice.stt import HEARD, STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
 from app.voice.text import SentenceChunker
 from app.voice.tts import TTSProvider
 
@@ -351,6 +351,7 @@ class LocalAssistant:
         self._pending_audio: deque[bytes] = deque(maxlen=MAX_BUFFERED_FRAMES)
         self._accept_audio_at = 0.0  # loop time; mic audio before this is dropped (beep / echo tail)
         self._words: list[str] = []
+        self._sure: float | None = None  # how sure the speech-to-text was of them
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
@@ -525,6 +526,8 @@ class LocalAssistant:
             if event.is_final and text:
                 self._cancel_hold()  # more words came: the sentence goes on
                 self._words.append(text)
+                if event.confidence is not None:
+                    self._sure = min(self._sure, event.confidence) if self._sure is not None else event.confidence
                 self._status("hearing", " ".join(self._words))
             if event.speech_final:
                 await self._maybe_end_user_turn()
@@ -560,6 +563,7 @@ class LocalAssistant:
             return
         text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)
         self._words.clear()
+        HEARD["confidence"], self._sure = self._sure, None
         if not text:  # they only said the wake word again: keep listening
             self._woken = True
             self._restart_timer(self.opts.no_speech_seconds)

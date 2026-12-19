@@ -431,7 +431,7 @@ def test_new_confirmation_after_yes_keeps_the_original_request():
     b = brain(llm, [comm])
     collect(b.respond(local(), [], "Call A, then call B"))
     collect(b.respond(local(), [], "yes"))
-    collect(b.respond(local(), [], "hmm"))
+    collect(b.respond(local(), [], "what was that about then"))
     assert context_of(llm)["pending_confirmation"]["original_request"] == "Call A, then call B"
 
 
@@ -445,7 +445,7 @@ def test_unrelated_question_does_not_inherit_the_old_request():
     b = brain(llm, [comm])
     collect(b.respond(local(), [], "Call A"))
     collect(b.respond(local(), [], "Actually, call B"))  # no confirm_action: a new request
-    collect(b.respond(local(), [], "hmm"))
+    collect(b.respond(local(), [], "what was that about then"))
     assert context_of(llm)["pending_confirmation"]["original_request"] == "Actually, call B"
 
 

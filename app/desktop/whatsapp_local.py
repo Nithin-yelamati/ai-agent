@@ -33,6 +33,7 @@ class Request:
 class Waiting:
     request: Request
     asked_at: float = field(default_factory=time.monotonic)
+    again: bool = False  # already asked a second time
 
 
 _LEAD = re.compile(r"^(?:(?:ok|okay|no|now|so|and|please|hey|jarvis|can you|could you)\b[,.!? ]*)+", re.I)
@@ -66,6 +67,10 @@ _AND_SEND = re.compile(r"^(?P<open>(?:open|show)\b.+?\bchat" + _ON + r"?)[,.]?\s
 _WHATSAPP_SAID = re.compile(_WA, re.I)
 _DROP_IT = re.compile(r"^(?:nothing|never ?mind|forget it|leave it|cancel(?: it)?|no(?:thing)?(?: thanks| thank you)?|"
                       r"ఏమీ లేదు|ఏం వద్దు|कुछ नहीं)[.!]*$", re.I)
+_AI_ASKS = re.compile(r'\b(?:should|shall|do you want me to|may) (?:i )?send(?: this| the message)? '
+                      r'"(?P<text>[^"]+)" to '
+                      r'(?P<name>[^?"]{2,40}?)'
+                      r"(?: on whatsapp)?\?", re.I)
 _SEND_IT = re.compile(rf"^(?:yes[, ]+)?(?:send(?: it| this| the message| this message)?|"
                       rf"{_TE_SEND}|भेजो|भेज दो)[.!]*$", re.I)
 # "open new chat", "open ChatGPT chat", "open this chat": not someone's WhatsApp chat.
@@ -116,6 +121,12 @@ SAY = {  # en, te, hi
              "{name} की चैट खोल दी। क्या भेजूँ?"),
     "ask": ('Should I send "{text}" to {name} on WhatsApp?', '{name}కి వాట్సాప్‌లో "{text}" అని పంపమంటారా?',
             '{name} को व्हाट्सएप पर "{text}" भेज दूँ?'),
+    "unsure": ('I may have misheard. I heard "{text}". Should I send exactly that to {name}?',
+               'సరిగ్గా వినిపించి ఉండకపోవచ్చు. "{text}" అని విన్నాను. {name}కి ఇదే పంపమంటారా?',
+               'शायद ठीक से नहीं सुना। मैंने सुना "{text}"। क्या {name} को यही भेजूँ?'),
+    "again": ('Sorry, I didn\'t catch that. Should I send "{text}" to {name}? Yes or no?',
+              'క్షమించండి, సరిగ్గా వినిపించలేదు. {name}కి "{text}" అని పంపమంటారా? అవునా, వద్దా?',
+              'माफ़ कीजिए, ठीक से नहीं सुना। {name} को "{text}" भेजूँ? हाँ या नहीं?'),
     "sent": ("Sent it to {name}.", "{name}కి పంపాను.", "{name} को भेज दिया।"),
     "no": ("Okay, I didn't send it.", "సరే, పంపలేదు.", "ठीक है, नहीं भेजा।"),
 }
@@ -171,8 +182,19 @@ class LocalWhatsApp:
         return say("opened", language, request)
 
     def ask(self, call_id: str, request: Request, language: str) -> str:
+        from app.voice.stt import unsure
+
         self._waiting[call_id] = Waiting(request, self.clock())
-        return say("ask", language, request)
+        return say("unsure" if unsure() else "ask", language, request)
+
+    def asked_by_the_ai(self, call_id: str, reply: str) -> bool:
+        """The AI asked 'Should I send "hi" to Nithin?' in its own words, with nothing waiting for the yes (19 Dec:
+        the next words, "thirty seven. Yes.", became the message). Now that question waits here."""
+        m = _AI_ASKS.search(reply.replace("“", '"').replace("”", '"'))
+        if not m:
+            return False
+        self._waiting[call_id] = Waiting(Request("send", m["name"].strip(), m["text"].strip(), sure=True), self.clock())
+        return True
 
     async def answer(self, call_id: str, text: str, language: str) -> str | None:
         """The owner's yes or no to ask(); None when nothing waits or it's neither (the question is dropped)."""
@@ -193,6 +215,11 @@ class LocalWhatsApp:
         if said is None and _SEND_IT.match(text.strip()):
             said = True
         if said is None:
+            from app.agents.coordinator import only_noise
+
+            if parse(text) is None and only_noise(text) and not waiting.again:
+                self._waiting[call_id] = Waiting(request, self.clock(), again=True)  # asked once more, words unchanged
+                return say("again", language, request)
             return None
         if not said:
             return say("no", language, request)

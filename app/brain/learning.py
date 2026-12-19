@@ -70,6 +70,32 @@ def parse(reply: str) -> tuple[list[str], list[str]]:
     return facts, replaces
 
 
+# Only clear statements about the owner are worth an LLM call, let alone remembering (19 Dec: "Okay. I'm an explorer.",
+# a half-heard "open File Explorer", was saved as "considers themselves an explorer").
+_ABOUT_ME = re.compile(
+    r"\bi(?:'m| am)? (?:really |usually |always |never |also |do not |don't |no longer )*(?:like|love|hate|prefer|enjoy|live|work|study|"  # noqa: E501
+    r"go to|play|drink|eat|wake up|have (?:a|an|two|three|one)|was born|am from|from|speak|support|drive|use|own|take|am allergic|"  # noqa: E501
+    r"am (?:a|an) [\w ]+ (?:at|in|for|from|by|of))\b|\bi'm (?:from|a|an) [\w ]+ (?:at|in|for|from|by|of)\b|\bi'm (?:from|allergic)\b"  # noqa: E501
+    r"|\bmy (?:[\w']+ ){1,5}(?:is|are|was|lives|works|studies|likes)\b|\bi (?:wake|sleep|get) up\b|\bis my [\w ]+"
+    r"|నాకు .*(?:ఇష్టం|నచ్చ|అలవాటు|ఉంది|ఉన్నారు)|నా .*(?:పేరు|పుట్టినరోజు|ఊరు|పని)|నేను .*(?:ఉంటాను|చదువు|పని చేస్తా|తాగ|తిన)"  # noqa: E501
+    r"|मुझे .*(?:पसंद|अच्छा लगता)|मेर[ाीे] .*(?:है|हैं)|मैं .*(?:रहता|रहती|काम करता|काम करती|पढ़ता|पढ़ती)", re.IGNORECASE)  # noqa: E501
+MIN_STATEMENT_WORDS = 4
+
+
+def statements(turns: list[Turn]) -> list[str]:
+    """The owner's sentences that clearly say something about themselves or their people."""
+    out = []
+    for turn in turns:
+        if turn.role != "user":
+            continue
+        for sentence in re.split(r"(?<=[.!?।])\s+", turn.text.replace("’", "'")):
+            words = [w for w in re.findall(r"[\w'\u0900-\u097F\u0C00-\u0C7F]+", sentence)
+                     if w.lower() not in {"ok", "okay", "jarvis", "hey", "so", "well", "and"}]
+            if len(words) >= MIN_STATEMENT_WORDS and not sentence.rstrip().endswith("?") and _ABOUT_ME.search(sentence):
+                out.append(sentence.strip())
+    return out
+
+
 def is_duplicate(fact: str, known: list[str]) -> bool:
     words = _words(fact)
     if not words:
@@ -81,14 +107,15 @@ async def learn_from_conversation(turns: list[Turn], memory: Memory, llm: LLM, *
                                   user_id: str = DEFAULT_USER) -> list[str]:
     """Save what's worth remembering from one finished conversation; returns the new facts."""
     said = " ".join(t.text for t in turns if t.role == "user")
-    if len(said.split()) < MIN_OWNER_WORDS:
+    if len(said.split()) < MIN_OWNER_WORDS or not (clear := statements(turns)):
         return []
     existing = await memory.store.list_facts(user_id)
     known = "\n".join(f"- [{f.id}] {f.text}" for f in existing[-60:]) or "(nothing yet)"
     response = await llm.generate(
         system=INSTRUCTIONS.format(owner=owner),
         messages=[LLMMessage(role="user", content=f"Already remembered:\n{known}\n\nConversation:\n"
-                                                  f"{transcript(turns, owner)}")],
+                                                  f"{transcript(turns, owner)}\n\nOnly these sentences may "
+                                                  f"become facts:\n" + "\n".join(f"- {c}" for c in clear))],
         tools=[],
     )
     facts, replaces = parse(response.text)

@@ -52,6 +52,8 @@ _NOT_AN_APP = re.compile(r"\b(?:profile|tab|chat|chart|log|logs|folder|file|wind
 
 def _known_or_plain_name(t: str) -> bool:
     """An app from the list, or "open" + one or two English words that could be an app's name."""
+    if re.search(r"[.!?।]\s", t):  # "downloads. Scroll": two sentences are never one name
+        return False
     if command_args.find(command_args._APPS, t):
         return True
     m = re.fullmatch(r"(?:open(?: up)?|launch|start)\s+(?:the\s+)?([A-Za-z][\w.+-]*(?:\s+[\w.+-]+)?)(?:\s+app)?|([A-Za-z][\w.+-]*(?:\s+[\w.+-]+)?)\s+(?:app\s+)?"

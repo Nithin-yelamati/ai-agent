@@ -72,7 +72,7 @@ def test_added_mid_task_is_read_before_the_next_step():
 def test_added_after_the_last_step_gets_one_more_round():
     async def scenario():
         llm = SlowLLM(0.5, say("The cheapest train is at 8 am."),
-                      say("The cheapest train is at 8 am, and I set an alarm for 7."))
+                      say("The cheapest train is at 8 am. The alarm: 7 in the morning?"))
         b, announced = slow_brain(llm)
         await ask(b, "find the cheapest train to Delhi")
         await asyncio.sleep(0.1)  # its only step is running: too late to ride along
@@ -84,7 +84,7 @@ def test_added_after_the_last_step_gets_one_more_round():
         second = llm.requests[1]["messages"]
         assert second[-2].role == "assistant" and second[-2].content == "The cheapest train is at 8 am."
         assert second[-1].content == inbox_note("Hemanth", ["and set an alarm for 7", "and lower the volume"])
-        assert announced == ["The cheapest train is at 8 am, and I set an alarm for 7."]  # one announcement
+        assert announced == ["The cheapest train is at 8 am. The alarm: 7 in the morning?"]  # one announcement
 
     asyncio.run(scenario())
 
@@ -104,9 +104,9 @@ def test_after_the_job_is_done_a_new_message_is_a_new_request():
 
 def test_quick_replies_and_phone_calls_have_no_inbox():
     async def scenario():
-        b, _ = slow_brain(ScriptedLLM(say("Opened YouTube."), say("Hi")))
+        b, _ = slow_brain(ScriptedLLM(say("YouTube is a video site."), say("Hi")))
         b.quick_seconds = 1.0
-        assert await ask(b, "open youtube") == ["Opened YouTube."]
+        assert await ask(b, "open youtube") == ["YouTube is a video site."]
         assert b._inboxes == {}
         phone = CallContext(call_id="in_1", direction="inbound", language="en-IN", from_number="+91",
                             to_number="+1")

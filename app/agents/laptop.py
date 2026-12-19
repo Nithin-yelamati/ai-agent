@@ -28,6 +28,7 @@ from app.tools import (
     social,
     system,
     when_done,
+    windows,
 )
 
 INSTRUCTIONS = """You are the Laptop agent of {owner}'s personal assistant. You control {owner}'s
@@ -173,6 +174,7 @@ def laptop_tools() -> list[Tool]:
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
             + when_done.get_tools() + activity.get_tools() + health.get_tools() + diagnostics.get_tools()
+            + windows.get_tools()
             + dialogs.get_tools() + jarvis_self.get_tools())
 
 

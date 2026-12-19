@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -36,6 +37,10 @@ PROVIDERS = {
     "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
     "openrouter": ("https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free"),
 }
+# Tokens a model takes in a minute on the free tier, question and answer together (None: not known). Corrected from
+# what the provider itself says ("Limit 8000, Requested 8312", x-ratelimit-limit-tokens).
+LIMITS = {"openai/gpt-oss-120b": 8000, "openai/gpt-oss-20b": 8000, "qwen/qwen3.8-27b": 6000}
+ANSWER_TOKENS = 700  # room kept for the answer (and the thinking before it)
 REST_FOR = 60.0  # a model that failed rests this long: the free limits are mostly per minute
 MODELS_FOR = 6 * 3600.0  # seconds a provider's list of models is trusted
 TIMEOUT = 30.0
@@ -53,6 +58,8 @@ class Provider:
     models: list[str]
     checked_at: float | None = None
     resting: dict[str, float] = field(default_factory=dict)  # model ("" = the whole provider) -> until
+    limits: dict[str, int] = field(default_factory=dict)  # model -> tokens a minute
+    used: dict[str, list[tuple[float, int]]] = field(default_factory=dict)  # model -> (when, tokens) of the last minute
 
 
 def providers_from_env() -> list[Provider]:
@@ -68,7 +75,9 @@ def providers_from_env() -> list[Provider]:
 class BackupLLM:
     """The LLM protocol over the providers with a key, in order; each one's models in order."""
 
-    def __init__(self, providers: list[Provider] | None = None, *, client: Any = None, clock=time.monotonic) -> None:
+    def __init__(self, providers: list[Provider] | None = None, *, client: Any = None, clock=time.monotonic,
+                 owner: str = "", address: str = "") -> None:
+        self.owner, self.address = owner, address  # for the short prompt
         self.providers = providers_from_env() if providers is None else providers
         self.client = client
         self.clock = clock
@@ -98,7 +107,11 @@ class BackupLLM:
             p.models = [m for m in p.models if m in offered]
 
     async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]) -> LLMResponse:
-        body: dict[str, Any] = {"messages": to_openai(system, messages)}
+        from app.agents.compact import compact, size
+
+        system, messages, tools = compact(system, messages, tools, owner=self.owner, address=self.address)
+        need = size(system, messages, tools) + ANSWER_TOKENS
+        body: dict[str, Any] = {"messages": to_openai(system, messages), "max_tokens": ANSWER_TOKENS}
         if tools:
             body["tools"] = [{"type": "function", "function": {
                 "name": t["name"], "description": t.get("description", ""),
@@ -110,18 +123,27 @@ class BackupLLM:
             await self._drop_retired(p)
             for model in list(p.models):
                 if self._rests(p, model):
+                    errors.append(f"{p.name}/{model}: resting")
                     continue
-                refused = False
+                if (left := self._room(p, model)) is not None and need > left:
+                    errors.append(f"{p.name}/{model}: needs about {need} tokens, {left} left this minute")
+                    log.info("backup %s/%s skipped: needs about %d tokens, %d left", p.name, model, need, left)
+                    continue
+                refused, rest = False, REST_FOR
                 try:
                     r = await self._http().post(f"{p.url}/chat/completions", headers=_headers(p),
-                                                json={**body, "model": model})
+                                                json={**body, "model": model, **_extras(model)})
+                    self._learn_limit(p, model, r)
                     if r.status_code != 200:
                         refused = r.status_code in (401, 403)  # the key or the network: every model says the same
+                        rest = _rest_for(r)
                         raise RuntimeError(_why(r.status_code, r.text))
                     response = from_openai(r.json())
+                    spent = response.input_tokens + response.output_tokens
+                    p.used.setdefault(model, []).append((self.clock(), spent or need))
                 except Exception as exc:
                     why = (str(exc) or type(exc).__name__)[:160]
-                    p.resting["" if refused else model] = self.clock() + REST_FOR
+                    p.resting["" if refused else model] = self.clock() + rest
                     errors.append(f"{p.name}/{model}: {why}")
                     log.warning("backup %s/%s couldn't answer: %s", p.name, model, why)
                     if refused:
@@ -134,6 +156,36 @@ class BackupLLM:
 
     def _rests(self, p: Provider, model: str) -> bool:
         return self.clock() < p.resting.get(model, float("-inf"))
+
+    def _room(self, p: Provider, model: str) -> int | None:
+        """Tokens this model still takes in this minute, or None if its limit isn't known."""
+        limit = p.limits.get(model, LIMITS.get(model))
+        if limit is None:
+            return None
+        recent = [(at, n) for at, n in p.used.get(model, []) if self.clock() - at < 60]
+        p.used[model] = recent
+        return limit - sum(n for _, n in recent)
+
+    @staticmethod
+    def _learn_limit(p: Provider, model: str, r: Any) -> None:
+        said = (getattr(r, "headers", None) or {}).get("x-ratelimit-limit-tokens", "")
+        if not str(said).isdigit() and r.status_code in (413, 429):
+            m = re.search(r"tokens per minute[^.]*?Limit (\d+)", r.text)
+            said = m.group(1) if m else ""
+        if str(said).isdigit() and int(said) > 0:
+            p.limits[model] = int(said)
+
+
+def _extras(model: str) -> dict:
+    return {"reasoning_effort": "low"} if "gpt-oss" in model else {}  # it thinks in tokens too: short answers need few
+
+
+def _rest_for(r: Any) -> float:
+    """How long the model asked to be left alone; a request it couldn't read (400) isn't its limit."""
+    if r.status_code == 400:
+        return 0.0
+    after = str((getattr(r, "headers", None) or {}).get("retry-after", ""))
+    return min(max(float(after), 1.0), 600.0) if re.fullmatch(r"\d+(\.\d+)?", after) else REST_FOR
 
 
 def _headers(p: Provider) -> dict:

@@ -253,20 +253,33 @@ _OFFERS = re.compile(
 _TELUGU_DEEDS = re.compile(r"(?:చేశ|చేస|పెట్ట|తెరిచ|పంప|పెంచ|తగ్గించ|ఆప|మూస|వెతిక)ాను")
 
 
+# Words of requests that aren't in the other lists. Better one "I can't do that now" too many than a made-up "done".
+_REQUEST = re.compile(
+    r"\b(?:switch\w*|swap|tabs?|window|desktop|minimi[sz]e|maximi[sz]e|restore|snap|check|diagnos\w*|run|scan|test|fix|repair|restart|"  # noqa: E501
+    r"reboot|shut|lock|sleep|connect|disconnect|download|upload|install|uninstall|update|save|write|read|note|remind\w*|alarm|timer|"  # noqa: E501
+    r"message|whatsapp|mail|email|find|look|book|order|buy|pay|post|comment|like|share|follow|subscribe|scroll|zoom|go to|"  # noqa: E501
+    r"go back|next|previous|screenshot|brightness|bluetooth|wi-?fi|settings?|folder|file|app|song|video|music|stop|cancel|clear|add|"  # noqa: E501
+    r"make|create|get me|bring|give me|put|use|change|enable|disable|do (?:it|that|this))\b"
+    r"|మార్చ|వెళ్|స్క్రోల్|స్కాన్|చెక్|రాయి|చదువు|ఆపు|గుర్తు|టాబ్|ట్యాబ్|విండో|ఫోల్డర్|ఫైల్|కాల్|మెసేజ్|బ్లూటూత్|వైఫై|సెట్టింగ్"  # noqa: E501
+    r"|बदल|जाओ|स्क्रॉल|चेक|लिख|पढ़|पढ|रोक|याद दिला|टैब|विंडो|फोल्डर|फाइल|कॉल|मैसेज|ब्लूटूथ|वाईफाई|सेटिंग|दिखाओ|लाओ", re.IGNORECASE)  # noqa: E501
+
+
 def asks_to_act(text: str) -> bool:
     """A request to do something (which this can't): it gets the plain "I can't do that now" instead of chat."""
     from app.agents.coordinator import _ASKS_TO_ACT
     from app.desktop import command_checks, offline, whatsapp_local
     from app.desktop.command_args import plain
 
-    return bool(_ASKS_TO_ACT.search(text) or command_checks.why_not_the_brain(plain(text)) or whatsapp_local.parse(text)
+    return bool(_REQUEST.search(plain(text)) or _ASKS_TO_ACT.search(text)
+                or command_checks.why_not_the_brain(plain(text)) or whatsapp_local.parse(text)
                 or offline.understands(text))
 
 
 def spoken(reply: str, language: str) -> str | None:
     """The reply as it may be said aloud, or None: the first two sentences, no emojis, in the right letters."""
-    from app.agents.coordinator import claims_action
+    from app.agents.honesty import claims, straight
 
+    reply = straight(reply)
     text = re.sub(r"\([^)]*\)|[*_#`]|[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", " ", reply)
     text = " ".join(text.split())
     if not text:
@@ -276,8 +289,8 @@ def spoken(reply: str, language: str) -> str | None:
     letters = _LETTERS.get(language[:2])
     if letters is not None and not letters.search(text):
         return None
-    # (claims_action takes any Telugu "I ...": here "అర్థమవుతున్నాను", "I understand", is an answer, not a claim)
-    if _TELUGU_DEEDS.search(text) or claims_action(re.sub(r"[\u0C00-\u0C7F]+", " ", text)) or _OFFERS.search(text):
+    # (claims takes any Telugu "I ...": here "అర్థమవుతున్నాను", "I understand", is an answer, not a claim)
+    if _TELUGU_DEEDS.search(text) or claims(re.sub(r"[\u0C00-\u0C7F]+", " ", text)) or _OFFERS.search(text):
         log.info("offline chat: %r not said (it claims or offers to do something)", text[:80])
         return None
     return text
