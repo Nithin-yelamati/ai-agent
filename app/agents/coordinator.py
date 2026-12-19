@@ -94,6 +94,9 @@ How to work:
 - "Open my <name> repository": open_website with github.com/<username>/<repo>, digits as digits. The username may be in
   remembered_facts or recall; if not, ask for it (never guess one) and save it with remember. A spoken username is every
   word joined, lowercase, numbers as digits.
+- Context.recent is what was just done: "it", "that", "him", "the same", "the other one", "again", "instead" mean these.
+  "The same to Ravi" is last_message_sent word for word; "the second one" is in files_listed; "make it 7" changes the
+  last action in did (cancel the old one if it would stay). If two things fit, ask which; never guess a person.
 - Right after you ask {owner} a question, their next words are the answer to it (a name, which one), not a new request.
 - "Ok", "good", "thanks": a few words back; never repeat or start a task for them. Words that aren't a request ("I don't
   know", "hmm", talk to someone else in the room) get a short reply or none: never repeat the last action for them.
@@ -1040,6 +1043,11 @@ class CoordinatorBrain:
         on_laptop = ctx.direction == "local"
         if on_laptop and (where := WORKING_IN.get()):
             context["working_in"] = where  # "send hello", "type ...": there, unless the owner names another place
+        if on_laptop:
+            from app.agents import recent
+
+            if back := recent.context(user_text):
+                context["recent"] = back  # what "it", "the same" and "the other one" are
         started = time.monotonic()
         try:
             context.update(await self.memory.context_for(self.user_id, user_text))

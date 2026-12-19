@@ -56,7 +56,8 @@ Things marked **asks first** never happen without your "yes".
 - Reminders, alarms, snooze; notes; to-do list
 - Weather, news, morning briefing
 - Routines: "every night at 10, close everything and set an alarm"
-- Remembers contacts and facts you tell it
+- Remembers contacts and facts you tell it; a fact said again with a new value replaces the old one. "What do you remember?",
+  "forget everything about me" (**asks first**), "remember that boss means the Ravi Kumar chat"
 
 ### Built, but not working until it is set up
 
@@ -85,7 +86,8 @@ Things marked **asks first** never happen without your "yes".
 6. **Ask first:** risky actions wait for a clear "yes".
 7. **Do and check:** the tool does the work and looks if it really worked.
 8. **Speak:** a free Microsoft voice (ElevenLabs when it has credits; Piper or Windows voices offline).
-9. **Follow-up:** it listens for 8 more seconds, so "Hey Jarvis" isn't needed again.
+9. **Follow-up:** it listens for 8 more seconds, so "Hey Jarvis" isn't needed again. For 10 minutes it knows what was just
+   done: "send the same to Daddy", "the second one", "do it again", "undo that", "no, send it to Mummy", "cancel everything".
 
 ---
 
@@ -105,7 +107,8 @@ Things marked **asks first** never happen without your "yes".
 | Slowest 5% of Gemini's answers (simulated from your log) | 3.6 s (was 4.7 s) |
 | Start, until "ready" | 3.1 s (was 5.8 to 7.4 s) |
 | Memory reserved, idle | 166 MB after a start; about 500 MB more once the offline speech model is used (was 1,008 MB) |
-| Automatic tests | about 2,430 |
+| Follow-ups understood (18 new conversations, real AI, fake tools) | 18 of 18 (was 11) |
+| Automatic tests | about 2,480 |
 
 The hearing numbers are from computer voices, not your own voice.
 
@@ -130,7 +133,8 @@ Measured and left alone:
 1. **Hearing** is the biggest source of mistakes, above all short commands, names and noisy rooms. Repairing misheard
    commands works only in English so far.
 2. **The voice is slow to start** for new sentences, because it comes from the internet.
-3. **Follow-ups:** "send it to him too", "the other one", "do the same for Mummy" often fail.
+3. **Follow-ups** work for messages, files, volume, apps and the last command. Not yet: "send it tomorrow instead", "skip this
+   step", "save the summary and send it", and anything older than 10 minutes or from before a restart.
 4. **It can't see pictures.** It reads text on the screen but doesn't understand images or icons without names.
 5. **Anyone's voice works.** It doesn't know who is speaking.
 6. **WhatsApp:** it can't delete a sent message, make calls, or tell you about new messages by itself.
@@ -163,6 +167,7 @@ Measured and left alone:
 | Commands without AI | `app/desktop/offline.py`, `window_words.py`, `whatsapp_local.py`, `workplace.py`, `laptop_words.py` |
 | Repairing misheard commands | `app/desktop/misheard.py` |
 | Simple commands said another way | `app/desktop/plainly.py` |
+| Follow-ups, and what was just done | `app/desktop/follow_up.py`, `app/agents/recent.py` |
 | Listening and speaking | `app/desktop/assistant.py`, `wakeword.py`, `audio.py`, `app/voice/` |
 | What it can do | `app/tools/` (one file for each area) |
 | Memory and routines | `app/brain/memory.py`, `learning.py`, `routines.py` |
@@ -176,7 +181,7 @@ To add an ability: a function in `app/tools/`, its words in `tool_words.py`, its
 
 **Better at what it does**
 1. A voice that runs on the laptop, so it answers sooner
-2. Real follow-ups: remember the last person, file, app and message
+2. ~~Real follow-ups~~ (done in Phase 2)
 3. Repair misheard commands in Telugu and Hindi too
 4. A daily list of what went wrong, turned into tests by itself
 5. Recognise your voice, so only you can send or delete

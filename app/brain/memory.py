@@ -29,6 +29,7 @@ from app.agents.base import Tool, params
 
 DEFAULT_USER = "owner"
 MAX_RESULTS = 5
+MOST_LISTED = 20  # "what do you remember about me?"
 
 STOPWORDS = {
     "the", "and", "for", "you", "your", "are", "was", "what", "when", "where", "who", "how", "can",
@@ -232,10 +233,23 @@ class Memory:
         await self.store.save_fact(user_id, fact)
         return fact
 
+    async def same_thing(self, user_id: str, text: str) -> Fact | None:
+        """The fact this one replaces: same subject, another value ("my project folder is ..." said again)."""
+        subject = _subject(text)
+        facts = await self.store.list_facts(user_id) if subject else []
+        return next((f for f in facts if _subject(f.text) == subject), None)
+
+    async def forget_everything(self, user_id: str) -> int:
+        """Every remembered fact (contacts stay: they are deleted one by one)."""
+        facts = await self.store.list_facts(user_id)
+        for fact in facts:
+            await self.store.delete_fact(user_id, fact.id)
+        return len(facts)
+
     async def recall(self, user_id: str, query: str) -> list[Fact]:
         facts = await self.store.list_facts(user_id)
         if not query.strip():
-            return sorted(facts, key=lambda f: -f.created_at)[:MAX_RESULTS]
+            return sorted(facts, key=lambda f: -f.created_at)[:MOST_LISTED]
         return _rank(query, facts)[:MAX_RESULTS]
 
 
@@ -266,12 +280,34 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
             return {"error": "I don't save passwords, PINs, OTPs or card / Aadhaar numbers, even when asked: "
                              "they'd sit in plain text and be read out on recall. Keep them in a password manager. "
                              "I can remember where it's kept instead."}
+        old = await memory.same_thing(user_id, fact)
+        if old is not None and _norm(old.text) == _norm(fact):
+            return {"remembered": old.text, "note": "it was already remembered"}
         f = await memory.remember(user_id, fact)
+        if old is not None:  # "my project folder is D:\\work now": the old one would contradict it
+            await memory.store.delete_fact(user_id, old.id)
+            return {"remembered": f.text, "instead_of": old.text}
         return {"remembered": f.text}
 
     async def recall(query: str = "") -> dict:
         facts = await memory.recall(user_id, query)
-        return {"facts": [f.text for f in facts]} if facts else {"facts": [], "note": "nothing remembered about that"}
+        if not facts:
+            return {"facts": [], "note": "nothing remembered about that"}
+        total = len(await memory.store.list_facts(user_id))
+        return {"facts": [f.text for f in facts], **({"remembered_in_all": total} if not query.strip() else {})}
+
+    async def forget_everything() -> dict:
+        return {"forgot_facts": await memory.forget_everything(user_id), "kept": "contacts, reminders and notes"}
+
+    async def save_nickname(nickname: str, chat: str) -> dict:
+        from app.tools import whatsapp
+
+        if re.fullmatch(r"(?:this|the open)(?: chat| one)?", chat.strip(), re.I):
+            chat = whatsapp.opened["chat"]
+        if not nickname.strip() or not chat.strip():
+            return {"error": "Say the nickname and the chat's name as it is saved in WhatsApp."}
+        whatsapp.save_nickname(nickname, chat)
+        return {"nickname": nickname.strip(), "chat": chat.strip()}
 
     async def forget(fact: str) -> dict:
         matches = await memory.recall(user_id, fact)
@@ -296,12 +332,23 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
         Tool("delete_contact", "Delete one of the owner's contacts, only when the owner clearly asks.",
              params(["name"], name={"type": "string"}), delete_contact),
         Tool("remember", "Save a lasting fact or preference the owner tells you, e.g. 'my wifi password "
-             "is on the fridge', 'I prefer Telugu', 'my sister's birthday is 3 May'.",
+             "is on the fridge', 'I prefer Telugu', 'my sister's birthday is 3 May'. Also to change one: "
+             "say the new fact in the same words and it replaces the old one.",
              params(["fact"], fact={"type": "string", "description": "one self-contained sentence"}), remember),
-        Tool("recall", "Search what the owner asked you to remember. Empty query = most recent facts.",
+        Tool("recall", "Search what the owner asked you to remember. Empty query = all of it, newest first "
+             "('what do you remember about me?').",
              params(query={"type": "string"}), recall),
         Tool("forget", "Delete a remembered fact, only when the owner clearly asks you to forget it.",
              params(["fact"], fact={"type": "string", "description": "what to forget"}), forget),
+        Tool("forget_everything", "Delete every remembered fact at once ('forget everything you know about me', "
+             "'delete all your memories'). Contacts, notes and reminders stay.",
+             params(), forget_everything,
+             confirm="Delete everything I remember about you? Your contacts, notes and reminders stay."),
+        Tool("save_nickname", "What the owner calls a WhatsApp chat: 'when I say Mummy I mean the chat Amma Jio', "
+             "'remember that boss means this chat'. Used whenever that name is said for WhatsApp.",
+             params(["nickname", "chat"], nickname={"type": "string"},
+                    chat={"type": "string", "description": "the chat's name as saved, or 'this chat' for the open one"}),  # noqa: E501
+             save_nickname),
     ]
 
 
@@ -315,6 +362,19 @@ _WHERE_WORDS = (r"on|in|at|under|inside|behind|with|written|saved|stored|kept|no
 _SECRET_VALUE = re.compile(
     rf"\b{_SECRET_WORD}\b[^.?!]*?(?:\b(?:is|was|are)\b|[=:])\s*[\"']?(?!(?:{_WHERE_WORDS})\b)\S+", re.I)
 _SECRET_DIGITS = re.compile(rf"\b{_SECRET_WORD}\b\D{{0,20}}\d{{3,}}", re.I)
+
+
+_SUBJECT = re.compile(r"^(?:remember\s+(?:that\s+)?)?(?:the\s+owner'?s?\s+|my\s+|owner'?s?\s+)?(?P<what>[\w' ]{3,50}?)\s+"  # noqa: E501
+                      r"(?:is|are|was|=)\s+(?:now\s+)?\S", re.I)
+_VAGUE = frozenset("it this that there he she they what who i we you today tomorrow yesterday".split())
+
+
+def _subject(text: str) -> str:
+    """'My project folder is D:\\work' -> 'project folder'; '' when the sentence has no plain "X is Y"."""
+    m = _SUBJECT.match(" ".join((text or "").split()))
+    what = _norm(m["what"]) if m else ""
+    what = re.sub(r"^(?:the|my) ", "", what)
+    return "" if not what or what.split()[0] in _VAGUE else what
 
 
 def holds_secret(text: str) -> bool:

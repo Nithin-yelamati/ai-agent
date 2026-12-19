@@ -321,6 +321,9 @@ class ToolLoopAgent:
             from app.agents import activity
 
             activity.record(self.name, call.name, call.args or {}, result)
+            from app.agents import recent
+
+            recent.note(call.name, call.args or {}, result)  # so "the same to Daddy" means something
         return result
 
     async def _execute_one(self, call: ToolCall) -> dict:

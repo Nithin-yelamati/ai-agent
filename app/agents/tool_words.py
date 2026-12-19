@@ -86,8 +86,9 @@ _H: list[tuple[str, str]] = [
     (r"\b(?:any(?:one|body)|who)\b.*\b(?:call\w*|messages?)\b|\bleave a message\b|missed call|on the call\b|కాల్ చేశారా|किसने.*(?:कॉल|फोन)", "list_messages get_call_result"),
     (r"^\W*(?:\+?\d[\d\s-]{8,}\d)\W*$", "save_contact send_whatsapp place_call"),
     (r"\bcontacts?\b|\b(?:number|nambar)\b|కాంటాక్ట్|నంబర్|నెంబర్|कॉन्टैक्ट|नंबर|नम्बर", "find_contact save_contact delete_contact"),
+    (r"\b(?:when i say|nickname|means|i mean)\b|అంటే|मतलब", "save_nickname remember"),
     # ---- itself
-    (r"\b(?:remember|memory|know about me|forget)\b|గుర్తు పెట్టుకో|మర్చిపో|याद रख|भूल", "remember recall forget"),
+    (r"\b(?:remember|memory|know about me|forget)\b|గుర్తు పెట్టుకో|మర్చిపో|याद रख|भूल", "remember recall forget forget_everything"),
     (r"\b(?:routines?|every (?:day|night|morning|evening|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|automatically|at \d+.*(?:call|ask))\b|రొటీన్|ప్రతి రోజ|రోజూ|रूटीन|रोज़?\b|हर रोज", "create_routine list_routines delete_routine suggest_routines run_routine"),
     (r"what did you do|did you (?:send|do|call|open)|activity|ఏం చేశావ్|ఏం చేశావు|పంపావా|क्या किया|भेजा क्या", "recent_activity"),
     (r"\b(?:went wrong|report|log|failed)\b|లాగ్|లాగ్స్|लॉग", "what_went_wrong open_jarvis_log recent_activity"),

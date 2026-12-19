@@ -20,6 +20,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from app.agents import recent
 from app.agents.base import LLM, LLMMessage, Tool, ToolCall, params
 from app.agents.tool_words import LONG_JOB, guides, hinted
 
@@ -151,6 +152,8 @@ def choose(declarations: list[dict], messages: list[LLMMessage], index: ToolInde
     said = _request_text(messages)
     hints = [n for n in hinted(said, _working_in(messages)) if n in index.tools][:HINTED]
     used = _used_or_found(messages)
+    if recent.points_back(said):  # "do the same for Ravi", "make it 7": the tools of just now
+        used |= set(recent.tools())
     keep = set(CORE_TOOLS) | set(hints) | set(index.search(said, MATCHED, MATCH_SCORE)) | used
     if LONG_JOB.search(said):
         keep |= index.spare

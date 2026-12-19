@@ -51,11 +51,11 @@ NO_MEDIA = {"error": "No video or music app is open (a browser, VLC, Media Playe
                     "the laptop's volume."}
 
 
-def level_changed(what: str) -> None:
+def level_changed(what: str, by: int = 0, value: int | None = None) -> None:
     """So "increase it to 80%" right after is about this (app/desktop/plainly.py)."""
     from app.desktop import plainly
 
-    plainly.level_changed(what)
+    plainly.level_changed(what, by=by, value=value)
 
 
 async def set_volume(level: int, target: str = "") -> dict:
@@ -65,9 +65,9 @@ async def set_volume(level: int, target: str = "") -> dict:
     if target == "video":  # "the video's volume": only the browser / player, never the laptop
         app = await _playing_app("set_media", level)
         if app:
-            level_changed("video volume")
+            level_changed("video volume", value=level)
         return {"volume": app["volume"], "app": ", ".join(app["apps"])} if app else NO_MEDIA
-    level_changed("volume")
+    level_changed("volume", value=level)
     app = await _playing_app("set_playing", level) if target != "laptop" else None
     if app:
         return {"volume": app["volume"], "app": ", ".join(app["apps"])}
@@ -85,12 +85,12 @@ async def change_volume(by: int, target: str = "") -> dict:
         app = await _playing_app("change_media", by)
         if not app:
             return NO_MEDIA
-        level_changed("video volume")
+        level_changed("video volume", by=by)
         if app["at_max"] and by > 0:  # the video is at 100% already: louder can only come from the laptop
             await asyncio.to_thread(_press, VK_VOLUME_UP, max(by // VOLUME_STEP, 1))
             return {"changed_by": by, "volume": 100, "app": ", ".join(app["apps"]), "laptop_up": True}
         return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])}
-    level_changed("volume")
+    level_changed("volume", by=by)
     app = await _playing_app("change_playing", by) if target != "laptop" else None
     if app and not app["at_max"]:  # already at 100% and asked for louder: the laptop's volume goes up instead
         return {"changed_by": by, "volume": app["volume"], "app": ", ".join(app["apps"])}
@@ -119,7 +119,7 @@ async def set_brightness(level: int) -> dict:
     out = await powershell(script, level=str(level))
     if "ok" not in out.stdout:
         return {"error": "This screen's brightness can't be changed from here (external monitor?)."}
-    level_changed("brightness")
+    level_changed("brightness", value=level)
     return {"brightness": level}
 
 
@@ -148,7 +148,7 @@ async def change_brightness(by: int) -> dict:
     level = out.stdout.strip()
     if not level.isdigit():
         return {"error": "This screen's brightness can't be changed from here (external monitor?)."}
-    level_changed("brightness")
+    level_changed("brightness", by=by)
     return {"brightness": int(level)}
 
 

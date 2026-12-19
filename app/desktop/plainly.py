@@ -55,12 +55,30 @@ _LEVEL = re.compile(
     r"(\d{1,3})\s*(?:%|percent|పర్సెంట్|परसेंट|प्रतिशत)", _I)
 
 LEVEL_FOR = 90.0  # seconds "increase it to 80%" still means what was changed last
-_level = {"what": "", "at": float("-inf")}
+_level = {"what": "", "at": float("-inf"), "by": 0, "before": None}
+_values: dict[str, int] = {}  # what each was last set to, as far as it's known
 
 
-def level_changed(what: str, clock=time.monotonic) -> None:
-    """'volume', 'video volume' or 'brightness' was just changed (app/tools/system.py)."""
-    _level.update(what=what, at=clock())
+def level_changed(what: str, clock=time.monotonic, *, by: int = 0, value: int | None = None) -> None:
+    """'volume', 'video volume' or 'brightness' was just changed by so much, or to so much (app/tools/system.py)."""
+    _level.update(what=what, at=clock(), by=by, before=_values.get(what))
+    if value is None:
+        _values.pop(what, None)
+    else:
+        _values[what] = value
+
+
+def put_back() -> tuple[str, float] | None:
+    """(the command that takes the last change back, when that change was); '' when it isn't known what it was before."""
+    what, at = _level["what"], _level["at"]
+    if not what or time.monotonic() - at > LEVEL_FOR:
+        return None
+    if by := _level.get("by"):
+        if what == "brightness":
+            return ("dimmer" if by > 0 else "brighter"), at
+        return f"{what} {'down' if by > 0 else 'up'}", at
+    before = _level.get("before")
+    return (f"{what} to {before}" if before is not None else ""), at
 
 
 def last_level(clock=time.monotonic) -> str:

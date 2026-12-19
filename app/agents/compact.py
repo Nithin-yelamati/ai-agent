@@ -60,6 +60,10 @@ def _tools(tools: list[dict], messages: list[LLMMessage]) -> list[dict]:
 
     here = {t["name"] for t in tools}
     pointed = [n for n in hinted(_request_text(messages)) if n in here][:TOOLS]
+    from app.agents import recent
+
+    if recent.points_back(_request_text(messages)):
+        used |= set(recent.tools())
     ranked = sorted((t for t in tools if not is_agent(t["name"])), key=lambda t: -score(t))
     wanted = ({t["name"] for t in ranked[:max(2, TOOLS - len(pointed))] if score(t) >= 2} | set(pointed) | used
               | set(ALWAYS))
