@@ -30,8 +30,9 @@ COMMON_KEYTERMS = [
 
 
 def static_keyterms(settings: Settings) -> list[str]:
+    """The owner's own words (LOCAL_KEYTERMS), then the common ones; misheard.hint_words() puts the commands between."""
     extra = [t.strip() for t in settings.local_keyterms.split(",") if t.strip()]
-    return [settings.owner_name, *extra, *COMMON_KEYTERMS]
+    return list(dict.fromkeys([settings.owner_name, *extra, *COMMON_KEYTERMS]))
 
 
 def _unwrap(brain):

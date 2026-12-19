@@ -312,7 +312,8 @@ def test_a_half_heard_name_is_asked_about_never_guessed(chat_open):
     assert say("Open meeting home chat. Open meeting home chat.").strip() == "There's no chat called meeting home. Did you mean Nithin home?"
     assert len(brain_sent) == 1  # said twice, done once
     assert say("yes") == "Opened the chat with Nithin home."
-    say("open meeting home chat")
+    assert say("open meeting home chat") == "Did you mean: open nithin home chat?"  # known by now: asked at once
+    assert say("no").strip().startswith("There's no chat called meeting home")  # looked for exactly that
     assert say("no") == "Okay. Say the name again."
 
 

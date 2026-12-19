@@ -90,7 +90,8 @@ def test_wake_listen_reply_followup_then_idle():
         a, stt, tts, out, store, events = make(followup_seconds=1.0)
         await a.on_wake()
         assert a.state is State.LISTENING
-        assert stt.open_kwargs == {"encoding": "linear16", "sample_rate": 16000, "keyterms": []}
+        assert stt.open_kwargs == {"encoding": "linear16", "sample_rate": 16000,
+                                   "keyterms": a.keyterms()}
         assert out.played[0] == a._beep_on
 
         await a.on_audio(FRAME)  # during the beep: ignored so it doesn't hear itself
@@ -382,7 +383,8 @@ def test_contact_names_are_sent_to_speech_to_text():
         a, stt, *_ = make(keyterm_source=contacts, keyterms=["Nithin", "VS Code"], beeps=False)
         await a.start()
         await a.on_wake()
-        assert stt.open_kwargs["keyterms"] == ["Nithin", "VS Code", "Hemanth", "Jai Surya", "Amma"]
+        terms = stt.open_kwargs["keyterms"]
+        assert terms[:3] == ["Hemanth", "Jai Surya", "Amma"] and "switch tab" in terms and "Nithin" in terms
         await a.close()
 
     asyncio.run(scenario())
@@ -397,7 +399,7 @@ def test_broken_contact_lookup_never_blocks_listening():
         await a.start()
         await a.on_wake()
         assert a.state is State.LISTENING
-        assert stt.open_kwargs["keyterms"] == ["Nithin"]
+        assert "Nithin" in stt.open_kwargs["keyterms"] and "switch tab" in stt.open_kwargs["keyterms"]
         await a.close()
 
     asyncio.run(scenario())

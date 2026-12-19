@@ -954,6 +954,14 @@ NO_SENDING = {
 }
 
 
+def _there_is(name: str) -> bool:
+    """Is there really an app, a site or a folder called this?"""
+    from app.tools import browser
+
+    return bool(known_folder(name) or browser.known_site(name) or apps.KNOWN_APPS.get(apps.normalize(name))
+                or apps.find_app(name))
+
+
 CONFIRM_WITHIN = 60.0  # seconds "Close this tab?" waits for its yes
 BETWEEN_STEPS = 1.0  # between two commands said together
 NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చేయలేకపోయాను.", "hi-IN": "वह हिस्सा नहीं कर पाया।"}
@@ -976,6 +984,7 @@ class OfflineFallbackBrain:
         self._whatsapp = None
         from app.desktop.workplace import Workplace
 
+        self._guessed: dict[str, tuple[str, float, str]] = {}  # "Did you mean ...?", when, what was heard
         self.place = Workplace()  # the window the owner works in
         self._ask_words: dict[str, float] = {}  # conversation -> when "What should I type?" was asked
         self._closing: dict[str, float] = {}  # conversation -> when "Close this tab?" was asked
@@ -1162,6 +1171,48 @@ class OfflineFallbackBrain:
         # "open downloads folder in File Explorer" opened File Explorer only
         return re.sub(r"(\bfolder) in (?:the |my )?(?:file |windows )?explorer\b", r"\1", text, flags=re.I)
 
+    def _makes_sense(self, text: str) -> bool:
+        """Does this mean something to Jarvis as it is?"""
+        from app.agents.tool_words import hinted
+        from app.desktop import workplace
+
+        return bool(self._knows(text) or understands(clean(text)) or hinted(text) or _ONLY_OKAY.match(text.strip())
+                    or _ONLY_NO.match(text.strip()) or _JUST_OK.match(text.strip())
+                    or workplace.parse(text, chat=self.place.chat, typed=self.place.typed))
+
+    def _as_heard(self, ctx: CallContext, history: list[Turn], text: str) -> tuple[str, str | None]:
+        """(the request, None), with a command that was heard wrong put right; or (text, "Did you mean ...?")."""
+        from app.agents.coordinator import clear_answer
+        from app.desktop import misheard
+        from app.tools import whatsapp
+
+        guess, at, as_said = self._guessed.pop(ctx.call_id, ("", 0.0, ""))
+        last = next((t.text for t in reversed(history) if t.role == "assistant"), "").rstrip()
+        if guess and time.monotonic() - at <= CONFIRM_WITHIN:
+            said = clear_answer(text)
+            if said:
+                return guess, None
+            if said is False:  # a chat we don't know yet may really be called that
+                return (as_said, None) if guess.endswith(" chat") else (text, misheard.say("again", ctx.language))
+        if last.endswith(("?", "？")) or self._ai_waits(ctx):
+            return text, None  # an answer, a name...: theirs to say as they like
+        opens = re.match(r"\W*(?:(?:ok|okay|now|please|jarvis)\W+)*open\b", text, re.I)
+        if not misheard.known_slip(text) and not opens and self._makes_sense(text):
+            return text, None
+        try:
+            chats = [*dict.fromkeys([*whatsapp.known_chats(), *whatsapp.NAMES.values()])]
+            found = misheard.meant(text, chats, _there_is)
+        except Exception:
+            log.debug("guessing a misheard command failed", exc_info=True)
+            return text, None
+        if found is None:
+            return text, None
+        log.info("heard %r, taken for %r%s", text, found.phrase, "" if found.sure else ": asking")
+        if found.sure:
+            return found.phrase, None
+        self._guessed[ctx.call_id] = (found.phrase, time.monotonic(), text)
+        return text, misheard.say("ask", ctx.language, phrase=found.phrase)
+
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         """_respond, in the window the owner works in (it stays the one until they say otherwise)."""
         if ctx.direction != "local" or await _locked_laptop(ctx):
@@ -1172,6 +1223,10 @@ class OfflineFallbackBrain:
 
         await self.place.hold(user_text)
         user_text = self._as_meant(user_text)
+        user_text, question = await asyncio.to_thread(self._as_heard, ctx, history, user_text)
+        if question:
+            yield question
+            return
         WORKING_IN.set(self.place.describe())
         try:
             async for out in self._respond(ctx, history, user_text):

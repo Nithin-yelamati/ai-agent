@@ -472,7 +472,14 @@ class LocalAssistant:
         self._status("state", self.state.value)
 
     def keyterms(self) -> list[str]:
-        return [*self.opts.keyterms, *self._dynamic_terms]
+        from app.desktop.misheard import hint_words
+        from app.tools.whatsapp import known_chats
+
+        try:
+            chats = known_chats()
+        except Exception:
+            chats = []
+        return hint_words(self._dynamic_terms, self.opts.keyterms, chats)
 
     async def _refresh_keyterms(self) -> None:
         """Names from the brain's contacts etc. Never blocks a reply for long, never fails it."""
