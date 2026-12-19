@@ -14,6 +14,7 @@ from app.tools import (
     ai_sites,
     apps,
     browser,
+    diagnostics,
     dialogs,
     documents,
     downloads,
@@ -145,6 +146,9 @@ Rules:
   When a drive is nearly full, offer largest_files (Downloads first) and recycle_bin, and delete only
   what the owner names (delete_file / empty_recycle_bin ask first). Never close apps to free memory
   unless the owner says which.
+- "Check my laptop", "any virus?", "is my mic / sound / Command Prompt ok?", "any problem with my apps or
+  folders?": check_laptop (the part, or all). Say the problems first, plainly, with what to do; it fixes
+  nothing itself. "Scan for viruses" is scan_for_viruses. A settings page: open_settings.
 - "Check yourself", "are you working?", "why can't you hear me?": self_check.
 - "Read the reviews / comments / messages / this page": read_aloud (what, pages), then read the text out
   faithfully: the person, the rating, their words, one after another. Summarise only when asked. If they
@@ -168,7 +172,7 @@ def laptop_tools() -> list[Tool]:
     return (apps.get_tools() + system.get_tools() + files.get_tools() + screen.get_tools()
             + keyboard.get_tools() + browser.get_tools() + forms.get_tools() + ai_sites.get_tools()
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
-            + when_done.get_tools() + activity.get_tools() + health.get_tools()
+            + when_done.get_tools() + activity.get_tools() + health.get_tools() + diagnostics.get_tools()
             + dialogs.get_tools() + jarvis_self.get_tools())
 
 

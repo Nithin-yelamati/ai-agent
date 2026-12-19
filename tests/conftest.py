@@ -97,6 +97,7 @@ def no_watchers(monkeypatch):
     monkeypatch.setattr("app.tools.files.fixed_drives", lambda: [])  # a folder by name: never walk the real drives
     for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front
         monkeypatch.setattr(f"{where}.bring_to_front", lambda process="", title="": "")
+    monkeypatch.setattr("app.tools.diagnostics._scanner", lambda: None)  # never a real virus scan
     monkeypatch.setenv("OFFLINE_CHAT", "off")  # never the laptop's chat model, nor its 800 MB download
     monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test
     monkeypatch.setenv("BACKUP_LLM", "off")  # never a real online provider (test_backup_llm uses a fake one)

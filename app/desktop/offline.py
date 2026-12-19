@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from app.contracts import BrainOutput, CallContext, CallResult, Turn
+from app.desktop import laptop_words
 from app.tools import apps, files, notes, reminders, screen, social, system
 from app.tools._shell import known_folder
 
@@ -277,6 +278,50 @@ async def _self_check(m: re.Match) -> str:
     return (await self_check())["summary"]
 
 
+_PARTS = [  # what's said -> the part of diagnostics.check_laptop
+    (r"virus|malware|security|antivirus|firewall|hack", "security"),
+    (r"audio|sound|speaker|headphone|headset|mic|input|output", "audio"),
+    (r"app|program|software", "apps"), (r"command prompt|cmd|powershell|terminal", "command prompt"),
+    (r"file|folder|disk|drive|storage", "files"), (r"device|driver|hardware", "devices"),
+    (r"update", "updates"), (r"internet|network|wi-?fi", "internet")]
+
+
+async def _check_laptop(m: re.Match) -> str:
+    """'check my laptop', 'any problem with my audio': Windows is asked, no AI needed."""
+    from app.tools import diagnostics
+
+    part = next((p for words, p in _PARTS if m["part"] and re.search(words, m["part"], re.I)), "all")
+    out = await diagnostics.check_laptop(part)
+    return out.get("summary") or out["error"]
+
+
+async def _virus_scan(m: re.Match) -> str:
+    from app.tools import diagnostics
+
+    out = await diagnostics.scan_for_viruses((m["folder"] or "").lower())
+    return out.get("summary") or out["error"]
+
+
+async def _settings(m: re.Match) -> str | None:
+    """'open bluetooth settings'. Not one of Windows' pages ('open whatsapp settings'): the AI's."""
+    from app.tools import _shell, diagnostics
+
+    if diagnostics.settings_page(m["page"] or m["tool"] or "") is None:
+        return None
+    if await asyncio.to_thread(_shell.session_locked):
+        return "The laptop is locked. Unlock it first."
+    return _done(out := await diagnostics.open_settings(m["page"] or m["tool"] or ""), f"Opening {out.get('opened')}.")
+
+
+# Takes some seconds: this is said first, so it doesn't seem deaf.
+_TAKES_TIME = {_check_laptop: "Checking. This takes a few seconds."}
+
+
+def said_first(text: str) -> str | None:
+    t = clean(text)
+    return next((_TAKES_TIME.get(handler) for pattern, handler in COMMANDS if pattern.match(t)), None)
+
+
 async def _went_wrong(m: re.Match) -> str:
     """'what went wrong today': read from the log, no AI needed (and it works when the AI is the thing that went
     wrong). 'show me today's report' also opens the full report."""
@@ -466,6 +511,12 @@ def _p(pattern: str) -> re.Pattern:
 
 # Order matters: the first match wins.
 COMMANDS: list[tuple[re.Pattern, Handler]] = [
+    (_p(laptop_words.CHECK_ALL), _check_laptop),
+    (_p(laptop_words.CHECK_PART), _check_laptop),
+    (_p(laptop_words.ANY_PROBLEM), _check_laptop),
+    (_p(laptop_words.ANY_VIRUS), _check_laptop),
+    (_p(laptop_words.SCAN), _virus_scan),
+    (_p(laptop_words.SETTINGS), _settings),
     (_p(r"(?:now )?(?:open|launch|start) (?:the |my )?(?:what'?s ?app|what'?s ?up|what is up|what'?s|water)"
         r"(?: app)?(?: now)?"), _whatsapp),
     (_p(r"what(?:'s| is) the time(?: now)?|what time is it(?: now)?|time"), _time),
@@ -588,6 +639,7 @@ FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quie
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
                              _self_check, _went_wrong, _whatsapp, _submit,
+                             _check_laptop, _virus_scan, _settings,
                              _screenshots, _count_files, _play_nth, _video_mute})
 
 
@@ -923,6 +975,8 @@ class OfflineFallbackBrain:
                 stop_running(ctx.call_id)  # a request running in the background stops too
             yield STOPPED.get(ctx.language, STOPPED["en-IN"])
             return
+        if first := said_first(user_text):
+            yield first + " "
         fast = await handle(user_text, fast_only=True)  # "volume up", "go back": no AI call needed
         english = None if fast is not None else spoken_fast(user_text)  # "వాల్యూమ్ పెంచు", "अगला गाना"
         if english == "battery" and ctx.language in DONE_IN:  # the number, in their language

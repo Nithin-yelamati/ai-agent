@@ -348,6 +348,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         if hasattr(brain, "offline_announce"):  # "the AI is down" for a background request: do it offline if we can
             announce = brain.offline_announce(announce)
         real_brain.announce = announce
+        from app.tools import diagnostics
+
+        diagnostics.ANNOUNCE["say"] = announce  # "the virus scan is done: nothing found"
     watching = None
     from app.desktop import watchers
 
