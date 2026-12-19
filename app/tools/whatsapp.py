@@ -21,6 +21,7 @@ from app.tools._shell import NOT_WINDOWS, bring_to_front, foreground_title, is_w
 from app.tools._shell import foreground_exe as foreground_app
 
 VK_RETURN = 0x0D
+VK_ESCAPE = 0x1B
 KEYEVENTF_KEYUP = 0x2
 LOAD_SECONDS = 4.0  # WhatsApp needs a moment to open the chat
 WAIT_FOR_FRONT = 15.0  # seconds to wait for WhatsApp to start and come to the front
@@ -63,6 +64,13 @@ def _press_enter() -> None:
 
     ctypes.windll.user32.keybd_event(VK_RETURN, 0, 0, 0)
     ctypes.windll.user32.keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0)
+
+
+def _press_escape() -> None:
+    import ctypes
+
+    ctypes.windll.user32.keybd_event(VK_ESCAPE, 0, 0, 0)
+    ctypes.windll.user32.keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0)
 
 
 async def _open_chat(phone: str, text: str) -> dict | None:
@@ -124,6 +132,8 @@ async def open_whatsapp_chat(phone: str) -> dict:
 WEB_READY_SECONDS = 30.0  # WhatsApp Web can take a while to load the chats
 SEARCH_SETTLE = 1.5  # the results list updates as the name is typed
 OPEN_SETTLE = 1.2
+SEARCH_BOX_WAIT = 5.0  # seconds to look for the app's search box (still drawing, or an old search in it)
+SEARCH_BOX_POLL = 0.4
 LOGGED_OUT = ("scan the qr", "scan to log in", "steps to log in", "log in with phone", "link with phone",
               "use whatsapp on your computer", "log into whatsapp")
 SEARCH_LABELS = ("search or start a new chat", "search or start new chat", "search input textbox", "search")
@@ -226,22 +236,64 @@ def screen_lines(words: list[dict]) -> str:
 
 
 async def _app_search_box() -> int | dict:
-    """WhatsApp Desktop: click the search box above the chat list (read off the screen). Returns its y."""
+    """WhatsApp Desktop: click the search box above the chat list. Returns its y (the results are below it).
+
+    It's found by its grey "Search..." words, which are gone while an earlier search is still typed in it (19 Dec:
+    "Nithin" was left there, and every chat after that got "I can't see WhatsApp's search box"). So: ask Windows
+    for the box by name too, clear the old search with Esc, and keep looking for a few seconds."""
     from app.tools import screen
 
-    words = await _whatsapp_words("")
-    if isinstance(words, dict):
-        return words
-    if _logged_out(" ".join(w["text"] for w in words)):
-        return {"error": "WhatsApp isn't logged in on this laptop. Link it to your phone once "
-                         "(WhatsApp > Linked devices), then ask again."}
-    for label in SEARCH_LABELS:
-        found = sorted(screen.find_text(words, label), key=lambda m: (m["y"], m["x"]))
-        if found:
-            if problem := await _click_in_whatsapp(found[0]["x"], found[0]["y"], ""):
+    loop = asyncio.get_running_loop()
+    start, cleared = loop.time(), False
+    while True:
+        words = await _whatsapp_words("")
+        if isinstance(words, dict):
+            return words
+        if _logged_out(" ".join(w["text"] for w in words)):
+            return {"error": "WhatsApp isn't logged in on this laptop. Link it to your phone once "
+                             "(WhatsApp > Linked devices), then ask again."}
+        for label in SEARCH_LABELS:
+            found = sorted(screen.find_text(words, label), key=lambda m: (m["y"], m["x"]))
+            if found:
+                if problem := await _click_in_whatsapp(found[0]["x"], found[0]["y"], ""):
+                    return problem
+                return found[0]["y"]
+        below = await _named_search_box()
+        if below is not None:
+            return below
+        if loop.time() - start >= SEARCH_BOX_WAIT:
+            return {"error": "I can't see WhatsApp's search box. Is WhatsApp open and showing the chats?"}
+        if not cleared:
+            cleared = True
+            if problem := await _clear_search():
                 return problem
-            return found[0]["y"]
-    return {"error": "I can't see WhatsApp's search box. Is WhatsApp open and showing the chats?"}
+        await asyncio.sleep(SEARCH_BOX_POLL)
+
+
+async def _named_search_box() -> int | dict | None:
+    """The search box as Windows knows it (also when it has text in it), clicked: its lower edge, or None."""
+    from app.tools import uia
+
+    got = await uia.window_elements()
+    if isinstance(got, dict):
+        return None
+    boxes = [e for e in got[1] if e.type in ("Edit", "ComboBox") and e.on_screen
+             and any(label in e.name.lower() for label in SEARCH_LABELS)]
+    if not boxes:
+        return None
+    if not await _still_whatsapp(""):
+        return {"error": AWAY}
+    box = min(boxes, key=lambda e: e.y)
+    await uia.click(box)
+    return box.y + box.h
+
+
+async def _clear_search() -> dict | None:
+    """Esc, only while WhatsApp is in front: no old search is left for the next request."""
+    if not await _still_whatsapp(""):
+        return {"error": AWAY}
+    await asyncio.to_thread(_press_escape)
+    return None
 
 
 async def _open_whatsapp(browser: str) -> dict | None:
@@ -308,10 +360,12 @@ async def whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
     if isinstance(words, dict):
         return words
     chat = pick_chat(words, name, below)
+    if not isinstance(chat, dict) and not browser:
+        await _clear_search()
     if chat is None:
         return {"error": f"There's no WhatsApp chat called {name!r}. Say the name as it is saved, or the number."}
-    if isinstance(chat, list):
-        return {"error": f"Several chats match {name!r}. Which one?", "chats": chat}
+    if isinstance(chat, list):  # the names are in the sentence: the AI once asked only "Which Nithin chat?"
+        return {"error": f"Several chats match {name!r}: {', '.join(chat)}. Which one?", "chats": chat}
     if problem := await _click_in_whatsapp(chat["x"], chat["y"], browser):
         return problem
     await asyncio.sleep(OPEN_SETTLE)
@@ -347,7 +401,8 @@ async def read_whatsapp(name: str, browser: str = "") -> dict:
 
 def get_tools() -> list[Tool]:
     phone = {"type": "string", "description": "number with country code, e.g. +919876543210"}
-    chat_name = {"type": "string", "description": "the name as saved in WhatsApp"}
+    chat_name = {"type": "string", "description": "the whole name exactly as the owner said it, every word: "
+                                                  "'Nithin home' is 'Nithin home', never just 'Nithin'"}
     in_browser = {"type": "string", "description": "only if the owner named a browser (chrome, edge, brave, "
                                                    "firefox); leave out for the WhatsApp app"}
     return [

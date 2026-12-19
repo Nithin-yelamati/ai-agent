@@ -937,7 +937,9 @@ class OfflineFallbackBrain:
             done = await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)  # "yes" to "Should I send...?"
             chat = whatsapp_local.parse(user_text)
             if done is None and chat is not None and chat.kind == "open":  # "open daddy chat": no AI needed
-                done = await self.whatsapp().open(chat, ctx.language)
+                done = await self.whatsapp().open(ctx.call_id, chat, ctx.language)
+            elif done is None and chat is not None and chat.sure:  # read back; sent on a yes
+                done = self.whatsapp().ask(ctx.call_id, chat, ctx.language)
             if done is not None:
                 yield done
                 return

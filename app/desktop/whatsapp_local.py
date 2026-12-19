@@ -4,7 +4,8 @@
 find an app called 'daddy chat'" and "I cannot access your WhatsApp". Neither needs an AI: the words say it all.
 
 - Opening a chat is done at once, always (no AI call, so it's also faster when the AI is fine).
-- A message is only handled here when no AI can, and it is always read back and needs a "yes" first.
+- A message is handled here when WhatsApp (or "chat") was said, or when no AI can; it is always read back and
+  needs a "yes" first.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ class Request:
     kind: str  # "open" | "send"
     name: str
     text: str = ""
+    then_send: bool = False  # "open Nithin chat and send a message": opened, then "What should I send?"
+    sure: bool = False  # they said WhatsApp / chat: not an SMS or Telegram message, so no AI is needed
 
 
 @dataclass
@@ -32,7 +35,7 @@ class Waiting:
     asked_at: float = field(default_factory=time.monotonic)
 
 
-_LEAD = re.compile(r"^(?:(?:ok|okay|now|so|and|please|hey|jarvis|can you|could you)\b[,.!? ]*)+", re.I)
+_LEAD = re.compile(r"^(?:(?:ok|okay|no|now|so|and|please|hey|jarvis|can you|could you)\b[,.!? ]*)+", re.I)
 _LEAD_LOCAL = re.compile(r"^(?:(?:ఇప్పుడు|ఓకే|సరే|జార్విస్|अब|ठीक है|जार्विस)[,.!? ]+)+")
 _TAIL = re.compile(r"[,.!? ]+(?:please|now|jarvis)$", re.I)
 _ON = r"(?:\s+(?:in|on)\s+(?:the\s+|my\s+)?whats\s?app)"
@@ -50,11 +53,21 @@ _OPEN = [re.compile(rf"^(?:{p})$", re.I) for p in (
 _SEND = [re.compile(rf"^(?:{p})$", re.I | re.S) for p in (
     rf"send\s+(?:a\s+)?(?:whats\s?app\s+)?message\s+to\s+{_NAME}{_ON}?[,:]?\s+(?:saying|that|as)\s+(?P<text>.+?){_ON}?",
     rf"(?:message|whats\s?app|text)\s+{_NAME}{_ON}?[,:]?\s+(?:saying|that)\s+(?P<text>.+?){_ON}?",
+    rf"send\s+(?:to\s+)?{_NAME}{_ON}?[.:]\s+(?P<text>.+)",  # "Send Nithin home. I will come at 2PM."
     rf"send\s+(?:the\s+message\s+)?(?P<text>.+?)\s+to\s+{_NAME}{_ON}",
     rf"(?:{_WA}\s?(?:లో|లొ)\s+)?(?P<name>\S+(?:\s+\S+)?)\s?(?:కి|కు)\s+(?P<text>.+?)\s+అని\s+(?:{_WA}\s+)?"
     rf"(?:(?:మెసేజ్|మెస్సేజ్)\s+)?{_TE_SEND}",
     rf"(?:{_WA}\s+(?:में|पर)\s+)?{_NAME}\s+को\s+(?P<text>.+?)\s+(?:(?:मैसेज|मेसेज)\s+)?(?:भेजो|भेज\s+दो|भेजिए)",
 )]
+# "open Nithin chat and send a message" / "... and say I will come at 2"
+_AND_SEND = re.compile(r"^(?P<open>(?:open|show)\b.+?\bchat" + _ON + r"?)[,.]?\s+(?:and|then)[,.]?(?:\s+then)?\s+"
+                       r"(?:(?:send|type|write)(?:\s+(?:him|her|them))?(?:\s+(?:a|the|this))?(?:\s+message)?|"
+                       r"say|tell\s+(?:him|her|them))(?:\s+(?:saying|that))?(?:[,:.]?\s+(?P<text>.+))?$", re.I | re.S)
+_WHATSAPP_SAID = re.compile(_WA, re.I)
+_DROP_IT = re.compile(r"^(?:nothing|never ?mind|forget it|leave it|cancel(?: it)?|no(?:thing)?(?: thanks| thank you)?|"
+                      r"ఏమీ లేదు|ఏం వద్దు|कुछ नहीं)[.!]*$", re.I)
+_SEND_IT = re.compile(rf"^(?:yes[, ]+)?(?:send(?: it| this| the message| this message)?|"
+                      rf"{_TE_SEND}|भेजो|भेज दो)[.!]*$", re.I)
 # "open new chat", "open ChatGPT chat", "open this chat": not someone's WhatsApp chat.
 _NOT_A_NAME = re.compile(r"^(?:(?:a|the|this|that|it|my|new|last|next|live|old|group|me|him|her|them|gpt|chatgpt|"
                          r"gemini|claude|copilot|jarvis|whats\s?app|ai|window|box|ఈ|ఆ|కొత్త|यह|नई)\b\s*)+$", re.I)
@@ -76,6 +89,12 @@ def parse(text: str) -> Request | None:
     """What the words ask of WhatsApp, or None."""
     t = _LEAD_LOCAL.sub("", _LEAD.sub("", (text or "").strip().rstrip(".!? ।")).strip())
     t = re.sub(r"^(open|show),\s*", r"\1 ", _TAIL.sub("", t).strip(), flags=re.I)  # "open, Nithin Home chat"
+    if m := _AND_SEND.match(t):
+        chat = parse(m["open"])
+        if chat is None or chat.kind != "open":
+            return None
+        words = (m["text"] or "").strip(" \"'")
+        return Request("send", chat.name, words, sure=True) if words else Request("open", chat.name, then_send=True)
     for kind, patterns in (("open", _OPEN), ("send", _SEND)):
         for pattern in patterns:
             if not (m := pattern.match(t)):
@@ -85,12 +104,16 @@ def parse(text: str) -> Request | None:
                 return None
             if kind == "open" and _NOT_ONE_CHAT.search(t):
                 return None  # more than one step, or another app: the AI's
-            return Request(kind, name, m["text"].strip(" \"'") if kind == "send" else "")
+            if kind == "open":
+                return Request("open", name)
+            return Request("send", name, m["text"].strip(" \"'"), sure=bool(_WHATSAPP_SAID.search(t)))
     return None
 
 
 SAY = {  # en, te, hi
     "opened": ("Opened the chat with {name}.", "{name} చాట్ ఓపెన్ చేశాను.", "{name} की चैट खोल दी।"),
+    "what": ("Opened the chat with {name}. What should I send?", "{name} చాట్ ఓపెన్ చేశాను. ఏం పంపమంటారు?",
+             "{name} की चैट खोल दी। क्या भेजूँ?"),
     "ask": ('Should I send "{text}" to {name} on WhatsApp?', '{name}కి వాట్సాప్‌లో "{text}" అని పంపమంటారా?',
             '{name} को व्हाट्सएप पर "{text}" भेज दूँ?'),
     "sent": ("Sent it to {name}.", "{name}కి పంపాను.", "{name} को भेज दिया।"),
@@ -133,14 +156,19 @@ class LocalWhatsApp:
             return None
         return await runner._execute(ToolCall(id="whatsapp-local", name=tool, args=args))
 
-    async def open(self, request: Request, language: str) -> str | None:
+    async def open(self, call_id: str, request: Request, language: str) -> str | None:
         number = await self._number(request.name)
         out = (await self._run("open_whatsapp_chat", phone=number) if number
                else await self._run("read_whatsapp", name=request.name))
         if out is None:
             return None
         log.info("WhatsApp chat without AI: %s", request.name)
-        return _problem(out) or say("opened", language, request)
+        if problem := _problem(out):
+            return problem
+        if request.then_send:
+            self._waiting[call_id] = Waiting(request, self.clock())
+            return say("what", language, request)
+        return say("opened", language, request)
 
     def ask(self, call_id: str, request: Request, language: str) -> str:
         self._waiting[call_id] = Waiting(request, self.clock())
@@ -153,8 +181,16 @@ class LocalWhatsApp:
             return None
         from app.agents.coordinator import clear_answer
 
+        if waiting.request.then_send:  # "What should I send?": these are the words, unless it's something else
+            from app.desktop.offline import spoken_fast, understands
+
+            if _DROP_IT.match(text.strip()) or clear_answer(text) is False:
+                return say("no", language, waiting.request)
+            if parse(text) or understands(text) or spoken_fast(text) or clear_answer(text):
+                return None
+            return self.ask(call_id, Request("send", waiting.request.name, text.strip(), sure=True), language)
         said, request = clear_answer(text), waiting.request
-        if said is None and re.match(rf"^(?:yes[, ]+)?(?:send(?: it)?|{_TE_SEND}|भेजो|भेज दो)[.!]*$", text.strip(), re.I):
+        if said is None and _SEND_IT.match(text.strip()):
             said = True
         if said is None:
             return None
@@ -169,7 +205,4 @@ class LocalWhatsApp:
 
 
 def _problem(out: dict) -> str | None:
-    if not out.get("error"):
-        return None
-    chats = [str(c) for c in out.get("chats") or []][:4]
-    return f"{out['error']}" + (f" {', '.join(chats)}." if chats else "")
+    return str(out["error"]) if out.get("error") else None

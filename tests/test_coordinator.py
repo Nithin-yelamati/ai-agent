@@ -705,7 +705,7 @@ def test_slow_request_says_on_it_then_announces_the_result():
 
 def test_background_reply_in_telugu_and_phone_calls_never_background():
     async def scenario():
-        b = brain(SlowLLM(0.1, say("సరే"), say("ok")))
+        b = brain(SlowLLM(0.1, say("మూడు రైళ్లు ఉన్నాయి."), say("ok")))  # not a bare "సరే": that is asked again
         b.quick_seconds = 0.01
         b.announce = lambda text, lang: None
         out = [x async for x in b.respond(local(language="te-IN"), [], "ట్రైన్ వెతుకు")]
