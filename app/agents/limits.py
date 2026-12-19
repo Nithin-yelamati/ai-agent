@@ -17,6 +17,7 @@ from collections import deque
 # Tool -> what kind of send it is.
 KINDS = {
     "send_sms": "messages", "send_whatsapp": "messages", "send_whatsapp_to": "messages",
+    "send_whatsapp_file": "messages",
     "send_email": "messages", "reply_email": "messages", "send_written_email": "messages",
     "send_now": "messages",
     "place_call": "calls",

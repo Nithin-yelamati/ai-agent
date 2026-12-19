@@ -211,7 +211,7 @@ def test_the_ai_has_them_and_they_only_look():
     from app.agents.locked import LOCKED_OK
 
     names = {t.name for t in d.get_tools()}
-    assert names == {"check_laptop", "scan_for_viruses", "open_settings"} and names <= FAST_TOOLS and not names & LOCKED_OK
+    assert names == {"check_laptop", "fix_laptop", "scan_for_viruses", "open_settings"} and names <= FAST_TOOLS and not names & LOCKED_OK
     scripts = " ".join((d._SECURITY, d._APPS, d._AUDIO, d._FILES, d._DEVICES, d._UPDATES))
     for word in ("Set-", "Remove-", "Stop-", "Start-", "Repair-", "Disable-", "Invoke-", "Clear-"):
         assert word not in scripts, word

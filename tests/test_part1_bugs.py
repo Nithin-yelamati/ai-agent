@@ -309,7 +309,7 @@ def test_scroll_is_for_the_window_in_front(laptop, monkeypatch):
     assert laptop.say(laptop.make()[0], "Open downloads. Scroll.") == "Opened Downloads. Scrolled." and asked == ["down"]
 
 
-@pytest.mark.parametrize("answer, want", [("0 25.5", {"scrolled": "down", "percent": 25.5}), ("100 100", "bottom already"), ("NOTHING", "nothing to scroll")])
+@pytest.mark.parametrize("answer, want", [("0 25.5", {"scrolled": "down", "percent": 25.5}), ("100 100", "bottom already"), ("NOTHING", "bottom already")])
 def test_scroll_window_checks_it_moved(monkeypatch, answer, want):
     monkeypatch.setattr(windows, "scroll_window", REAL_SCROLL)
     async def powershell(script, timeout=15, **args):
@@ -317,6 +317,8 @@ def test_scroll_window_checks_it_moved(monkeypatch, answer, want):
         return types.SimpleNamespace(stdout=answer)
 
     monkeypatch.setattr(windows, "is_windows", lambda: True)
+    monkeypatch.setattr(windows, "WHEEL_SETTLE", 0)
+    monkeypatch.setattr("app.tools.screen._window_box", lambda: (0, 0, 100, 100))  # (the wheel: test_no_false_wakes.py)
     monkeypatch.setattr("app.tools._shell.powershell", powershell)
     out = run(windows.scroll_window())
     assert out == want if isinstance(want, dict) else want in out["error"]

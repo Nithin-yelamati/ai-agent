@@ -229,10 +229,11 @@ async def _scroll(m: re.Match) -> str:
         return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
     action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
     if await asyncio.to_thread(browser._foreground_browser) is None:  # "open downloads. scroll": that window
+        from app.agents.coordinator import WORKING_IN
         from app.tools import windows
 
         out = await windows.scroll_window("up" if " up" in said else "down")
-        if "nothing to scroll" not in out.get("error", ""):
+        if "nothing to scroll" not in out.get("error", "") or WORKING_IN.get():  # never off to the browser (19 Dec)
             return out.get("error") or "Scrolled."
     return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
 
@@ -320,12 +321,17 @@ async def _settings(m: re.Match) -> str | None:
 
 
 # Takes some seconds: this is said first, so it doesn't seem deaf.
-_TAKES_TIME = {_check_laptop: "Checking. This takes a few seconds."}
+_TAKES_TIME = {_check_laptop: "checking"}
 
 
 def said_first(text: str) -> str | None:
+    from app.tools import doctor
+
+    if (asked := laptop_words.local(text)) and asked[0] == "check":
+        return doctor.text("checking")
     t = clean(text)
-    return next((_TAKES_TIME.get(handler) for pattern, handler in COMMANDS if pattern.match(t)), None)
+    key = next((_TAKES_TIME.get(handler) for pattern, handler in COMMANDS if pattern.match(t)), None)
+    return doctor.text(key) if key else None
 
 
 async def _went_wrong(m: re.Match) -> str:
@@ -557,7 +563,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
         r"skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
-    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:down|up))?(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:it|this|that|more|again|a (?:bit|little)))*(?: (?:down|up))?(?: (?:more|again|a (?:bit|little)))*"  # noqa: E501
+        r"(?: (?:in |on )?(?:the |this |that |my )?(?:page|whats ?app(?: window| chat)?|window|chats?|screen|list))*(?: (?:down|up))?|"  # noqa: E501
+        r"keep scrolling|stop scrolling"), _scroll),
     (_p(r"(?:rewind|fast forward|forward)(?: (?:it|the video|this|that))?(?:(?: by)? (?P<n>\d+|five|ten|fifteen|"
         r"twenty|thirty|forty|fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))?|"
         r"(?:go|skip|jump|move) (?:back|ahead|forward)(?: (?:by )?(?P<n2>\d+|five|ten|fifteen|twenty|thirty|forty|"
@@ -611,7 +619,7 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?: karo| kar do| cheyyi| chey)?"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
-    (_p(r"(?:take a )?screen ?shot of (?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
+    (_p(r"(?:take a )?screen ?shot (?:of )?(?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
      _window_screenshot),
     (_p(r"(?:take a )?screen ?shot of (?:a|an|the) (?:area|part|region|selection)(?: of the screen)?|"
         r"snip(?: the screen)?|(?:take a )?snip"), _snip),
@@ -829,7 +837,7 @@ def spoken_fast(text: str) -> str | None:
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
     for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
-        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you|will you)[,.!? ]+", "", t,
+        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|now|please|can you|could you|will you)[,.!? ]+", "", t,
                    flags=re.I)
     for _ in range(2):  # "go back, Jarvis, please" -> "go back"
         t = re.sub(r"[,.!? ]+(?:please|jarvis)$", "", t, flags=re.I)
@@ -946,12 +954,22 @@ NO_SENDING = {
 }
 
 
+def _there_is(name: str) -> bool:
+    """Is there really an app, a site or a folder called this?"""
+    from app.tools import browser
+
+    return bool(known_folder(name) or browser.known_site(name) or apps.KNOWN_APPS.get(apps.normalize(name))
+                or apps.find_app(name))
+
+
 CONFIRM_WITHIN = 60.0  # seconds "Close this tab?" waits for its yes
 BETWEEN_STEPS = 1.0  # between two commands said together
 NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చేయలేకపోయాను.", "hi-IN": "वह हिस्सा नहीं कर पाया।"}
 # Nothing to do, and nothing for an AI: "Okay." after "No." (19 Dec: the chat model answered "Hello there").
 _JUST_OK = re.compile(r"^(?:ok(?:ay)?|no|nope|yes|yeah|fine|alright|sure|thanks?(?: you)?|thank you|stop|never ?mind|leave it|"  # noqa: E501
                       r"సరే|ఓకే|వద్దు|అవును|కాదు|థాంక్స్|ఆపు|ठीक है|नहीं|हाँ|हां|शुक्रिया|रुको)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+_ONLY_NO = re.compile(r"^(?:no|nope|not that|no,? not that|వద్దు|కాదు|అది కాదు|नहीं|वो नहीं)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+_ONLY_OKAY = re.compile(r"^(?:ok(?:ay)?|alright|fine|సరే|ఓకే|ठीक है|ओके)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)
 OKAY = {"en-IN": "Okay.", "te-IN": "సరే.", "hi-IN": "ठीक है।"}
 
 
@@ -964,6 +982,11 @@ class OfflineFallbackBrain:
         self.ai_down = _ai_down_messages()
         self._last_text = ""  # the latest request, for offline_announce
         self._whatsapp = None
+        from app.desktop.workplace import Workplace
+
+        self._guessed: dict[str, tuple[str, float, str]] = {}  # "Did you mean ...?", when, what was heard
+        self.place = Workplace()  # the window the owner works in
+        self._ask_words: dict[str, float] = {}  # conversation -> when "What should I type?" was asked
         self._closing: dict[str, float] = {}  # conversation -> when "Close this tab?" was asked
 
     # ---- what the laptop does by itself, one command at a time ------------------------------------------
@@ -973,6 +996,8 @@ class OfflineFallbackBrain:
         from app.desktop import whatsapp_local, window_words
 
         t = clean(text)
+        if laptop_words.local(text):
+            return True
         if window_words.window_command(text) or spoken_fast(text):
             return True
         if any(pattern.match(t) and handler in FAST for pattern, handler in COMMANDS):
@@ -987,6 +1012,11 @@ class OfflineFallbackBrain:
         from app.desktop import whatsapp_local, window_words
 
         local = ctx.direction == "local"
+        if local and (asked := laptop_words.local(text)):
+            if locked:
+                return LOCKED_HELP
+            if (told := await self._doctor(*asked)) is not None:
+                return told
         if local and (found := window_words.window_command(text)):
             if locked:
                 return LOCKED_HELP
@@ -1018,6 +1048,43 @@ class OfflineFallbackBrain:
             return await self.whatsapp().open(ctx.call_id, chat, ctx.language)  # "open daddy chat": no AI needed
         now = getattr(self.primary, "now", None)
         return await now(ctx, text) if callable(now) and not locked else None
+
+    async def _doctor(self, what: str, part: str) -> str | None:
+        """The System Doctor (app/tools/doctor.py), asked in any of the three languages."""
+        from app.tools import diagnostics, doctor
+
+        if what == "scan":
+            out = await diagnostics.scan_for_viruses()
+            if out.get("scanning") and doctor.index():
+                return doctor.FIXES["old_scan"].done[doctor.index()] + "."
+            return out.get("summary") or out["error"]
+        if what == "fix":
+            if question := doctor.ask_again():
+                return question
+            if part == "it":
+                return None  # nothing was checked lately: "it" is something else
+        out = await diagnostics.check_laptop(part)
+        return out.get("summary") or out["error"]
+
+    async def _answer_to_fix(self, ctx: CallContext, history: list[Turn], text: str) -> AsyncIterator[str]:
+        """The yes or no to "I can unmute the sound. Shall I?"."""
+        from app.agents.coordinator import clear_answer
+        from app.tools import doctor
+
+        last = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+        if not doctor.waiting(last) or self._ai_waits(ctx):
+            return
+        said = clear_answer(text)
+        if said is None and (laptop_words.local(text) or ("",))[0] == "fix":
+            said = True  # "fix it"
+        if said is None:
+            return
+        if not said:
+            doctor.WAITING.update(at=0.0, asked="", fixes=[])
+            yield doctor.text("left")
+            return
+        yield doctor.text("fixing") + " "
+        yield (await doctor.fix())["summary"]
 
     async def _answer_to_close(self, ctx: CallContext, text: str) -> str | None:
         """The yes or no to "Close this tab?"; None if nothing waits or it's something else."""
@@ -1053,8 +1120,125 @@ class OfflineFallbackBrain:
     def opening(self, ctx: CallContext) -> AsyncIterator[BrainOutput]:
         return self.primary.opening(ctx)
 
+    def _ai_waits(self, ctx: CallContext) -> bool:
+        """The AI's own question ("Close Chrome?") is waiting for an answer."""
+        get_pending = getattr(self.primary, "_get_pending", None)
+        return bool(callable(get_pending) and get_pending(ctx.call_id))
+
+    async def _here(self, ctx: CallContext, text: str) -> str | None:
+        """What is said about the window in front: typing, sending or removing it (app/desktop/workplace.py)."""
+        from app.desktop import whatsapp_local, window_words, workplace
+        from app.tools import share, whatsapp
+
+        asked = self._ask_words.pop(ctx.call_id, None)
+        here = workplace.parse(text, chat=self.place.chat, typed=self.place.typed)
+        if here is None and asked is not None and time.monotonic() - asked <= workplace.ASK_WITHIN:
+            if whatsapp_local._DROP_IT.match(text.strip()):
+                return workplace.say("left", ctx.language)
+            if not (understands(clean(text)) or spoken_fast(text) or window_words.window_command(text)
+                    or whatsapp_local.parse(text)):
+                here = workplace.Here("type", text.strip())  # the answer to "What should I type?"
+        if (file := share.parse(text)) is not None and (here is None or here.kind not in ("clear", "unsend", "type")):
+            said, who = file
+            in_chat = self.place.in_whatsapp or re.search(r"whats\s?app|\bchat\b|వాట్సాప్|व्हाट्सएप", text, re.I)
+            giving = not re.search(r"\b(?:paste|attach)\b", text, re.I)  # "paste that photo" in Word is Word's
+            if (who or whatsapp.opened["chat"]) and (in_chat or giving):
+                if not await self.is_online():
+                    return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
+                log.info("a file for WhatsApp, no AI call: %s -> %r", text, said)
+                return await self.whatsapp().ask_file(ctx.call_id, said, who or whatsapp.opened["chat"], ctx.language)
+        if here is None or (here.kind != "what_to_type" and whatsapp_local.parse(text)):
+            return None
+        log.info("in %s, no AI call: %s -> %s", self.place.describe() or "the window in front", text, here.kind)
+        if here.kind == "what_to_type":
+            self._ask_words[ctx.call_id] = time.monotonic()
+            return workplace.say("what_to_type", ctx.language)
+        sends = here.kind in ("say", "what_to_say", "send_typed")
+        if sends and not await self.is_online():  # offline, nothing is ever sent
+            return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
+        if here.kind in ("say", "what_to_say"):
+            request = whatsapp_local.Request("send", self.place.chat, here.text, sure=True)
+            ask = self.whatsapp().ask_what if here.kind == "what_to_say" else self.whatsapp().ask
+            return ask(ctx.call_id, request, ctx.language)
+        return await workplace.do(here, self.place, ctx.language)
+
+    def _as_meant(self, text: str) -> str:
+        """Small things the speech-to-text gets wrong in a way that only has one meaning here."""
+        text = re.sub(r"\b(?:[a-z] ){2,}[a-z]\b", lambda m: m[0].replace(" ", ""), text, flags=re.I)  # "m u m m y"
+        text = re.sub(r"[.,]\s*((?:in|on) whats\s?app)\b", r" \1", text, flags=re.I)  # "Open X chat. In WhatsApp."
+        if self.place.in_whatsapp or re.search(r"whats\s?app", text, re.I):
+            text = re.sub(r"\bchart\b", "chat", text, flags=re.I)
+        # "open downloads folder in File Explorer" opened File Explorer only
+        return re.sub(r"(\bfolder) in (?:the |my )?(?:file |windows )?explorer\b", r"\1", text, flags=re.I)
+
+    def _makes_sense(self, text: str) -> bool:
+        """Does this mean something to Jarvis as it is?"""
+        from app.agents.tool_words import hinted
+        from app.desktop import workplace
+
+        return bool(self._knows(text) or understands(clean(text)) or hinted(text) or _ONLY_OKAY.match(text.strip())
+                    or _ONLY_NO.match(text.strip()) or _JUST_OK.match(text.strip())
+                    or workplace.parse(text, chat=self.place.chat, typed=self.place.typed))
+
+    def _as_heard(self, ctx: CallContext, history: list[Turn], text: str) -> tuple[str, str | None]:
+        """(the request, None), with a command that was heard wrong put right; or (text, "Did you mean ...?")."""
+        from app.agents.coordinator import clear_answer
+        from app.desktop import misheard
+        from app.tools import whatsapp
+
+        guess, at, as_said = self._guessed.pop(ctx.call_id, ("", 0.0, ""))
+        last = next((t.text for t in reversed(history) if t.role == "assistant"), "").rstrip()
+        if guess and time.monotonic() - at <= CONFIRM_WITHIN:
+            said = clear_answer(text)
+            if said:
+                return guess, None
+            if said is False:  # a chat we don't know yet may really be called that
+                return (as_said, None) if guess.endswith(" chat") else (text, misheard.say("again", ctx.language))
+        if last.endswith(("?", "？")) or self._ai_waits(ctx):
+            return text, None  # an answer, a name...: theirs to say as they like
+        opens = re.match(r"\W*(?:(?:ok|okay|now|please|jarvis)\W+)*open\b", text, re.I)
+        if not misheard.known_slip(text) and not opens and self._makes_sense(text):
+            return text, None
+        try:
+            chats = [*dict.fromkeys([*whatsapp.known_chats(), *whatsapp.NAMES.values()])]
+            found = misheard.meant(text, chats, _there_is)
+        except Exception:
+            log.debug("guessing a misheard command failed", exc_info=True)
+            return text, None
+        if found is None:
+            return text, None
+        log.info("heard %r, taken for %r%s", text, found.phrase, "" if found.sure else ": asking")
+        if found.sure:
+            return found.phrase, None
+        self._guessed[ctx.call_id] = (found.phrase, time.monotonic(), text)
+        return text, misheard.say("ask", ctx.language, phrase=found.phrase)
+
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
+        """_respond, in the window the owner works in (it stays the one until they say otherwise)."""
+        if ctx.direction != "local" or await _locked_laptop(ctx):
+            async for out in self._respond(ctx, history, user_text):
+                yield out
+            return
+        from app.agents.coordinator import WORKING_IN
+
+        await self.place.hold(user_text)
+        user_text = self._as_meant(user_text)
+        user_text, question = await asyncio.to_thread(self._as_heard, ctx, history, user_text)
+        if question:
+            yield question
+            return
+        WORKING_IN.set(self.place.describe())
+        try:
+            async for out in self._respond(ctx, history, user_text):
+                yield out
+        finally:
+            await self.place.settle(user_text)
+
+    async def _respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         self._last_text = user_text
+        from app.tools import doctor
+
+        doctor.LANGUAGE.set(ctx.language or "en-IN")  # what the doctor finds is said in it
         if _stops_what_we_started(user_text):  # "stop" while it scrolls: stop that, at once, no AI call
             stop_running = getattr(self.primary, "stop_background", None)
             if callable(stop_running):
@@ -1066,12 +1250,33 @@ class OfflineFallbackBrain:
 
         chat = None
         if ctx.direction == "local" and not locked:  # a "yes" to what this brain asked itself
+            fixed = False
+            async for said in self._answer_to_fix(ctx, history, user_text):
+                fixed = True
+                yield said
+            if fixed:
+                return
             done = await self._answer_to_close(ctx, user_text)
             done = done or await self.whatsapp().answer(ctx.call_id, user_text, ctx.language)
             if done is not None:
                 yield done
                 return
             chat = whatsapp_local.parse(user_text)
+            if not self._ai_waits(ctx):
+                last = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+                if _ONLY_OKAY.match(user_text.strip()) and not last.rstrip().endswith(("?", "？")):
+                    yield OKAY.get(ctx.language, OKAY["en-IN"])  # 19 Dec: the AI was asked for a "Sure, sir."
+                    return
+                if _ONLY_NO.match(user_text.strip()) and last and not last.rstrip().endswith(("?", "？")):
+                    from app.desktop import workplace  # 19 Dec: "No." made the AI open another folder
+
+                    yield workplace.say("instead", ctx.language)
+                    return
+                if chat is not None and chat.kind == "send" and self.place.in_whatsapp:
+                    chat.sure = True  # WhatsApp is in front: it's a WhatsApp message
+                if (done := await self._here(ctx, user_text)) is not None:
+                    yield done
+                    return
         steps = compound.split(user_text, self._knows) if ctx.direction == "local" else []
         if steps:  # "open downloads. scroll": one after the other
             log.info("%d commands in one: %s", len(steps), " | ".join(steps))

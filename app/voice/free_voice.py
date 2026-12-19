@@ -9,11 +9,17 @@ while, so every sentence doesn't wait for another "401" first.
 
 from __future__ import annotations
 
+import array
+import asyncio
+import hashlib
 import logging
+import re
 import time
+from collections import OrderedDict
 
 log = logging.getLogger(__name__)
 
+PREPARE_EVERY = 1.0  # seconds between the sentences fetched in the background
 CHUNK = 4096  # bytes of PCM per piece handed to the speaker
 # Why ElevenLabs last refused (for "Jarvis, check yourself"); empty while it speaks.
 voice_state: dict = {"refused_at": None, "reason": ""}
@@ -29,19 +35,128 @@ def mp3_to_pcm(mp3: bytes, rate: int) -> bytes:
     return decoded.samples.tobytes()
 
 
+QUIET = 200  # 16-bit samples below this are silence
+KEEP_BEFORE, KEEP_AFTER = 0.04, 0.2  # seconds of silence left around a sentence
+
+
+def trim(pcm: bytes, rate: int) -> bytes:
+    """Without the silence the free voice puts around every sentence: 0.15 s before and 0.9-1.3 s after (measured
+    19 Dec), during which Jarvis seemed deaf."""
+    samples = array.array("h", pcm[:len(pcm) // 2 * 2])
+    first = next((i for i, s in enumerate(samples) if abs(s) > QUIET), None)
+    if first is None:
+        return pcm
+    last = next(i for i in range(len(samples) - 1, -1, -1) if abs(samples[i]) > QUIET)
+    return samples[max(0, first - int(rate * KEEP_BEFORE)):last + 1 + int(rate * KEEP_AFTER)].tobytes()
+
+
+START_WITH = 6000  # bytes of mp3 (1 s of speech) before it begins to play
+UNSURE_END = 0.1  # seconds at the end of an unfinished piece that may still change
+REMEMBER, REMEMBER_UP_TO = 150, 90  # sentences kept in memory, and how long (characters) one may be
+
+
+def ready_phrases(language: str) -> list[str]:
+    """Jarvis's own fixed sentences in this language: nothing the owner said, so they may be kept on disk."""
+    from app.agents.instant import DONE
+    from app.desktop import whatsapp_local, window_words, workplace
+
+    i = {"te": 1, "hi": 2}.get(language[:2], 0)
+    said = [entry[i] for table in (workplace.SAY, whatsapp_local.SAY, window_words.SAYS) for entry in table.values()]
+    said += [DONE[language]] if language in DONE else [
+        "Done.", "Okay.", "Turned it up.", "Turned it down.", "Scrolled.", "Opening WhatsApp.", "Opening Chrome.",
+        "Opening YouTube.", "Opening downloads.", "Checking.", "Yes or no?"]
+    sentences = [s for text in said for s in re.split(r"(?<=[.!?।])\s+", text)]  # they are spoken one by one
+    return list(dict.fromkeys(s for s in sentences if "{" not in s))
+
+
 class FreeVoicePCM:
-    """The free voice as PCM for the laptop speaker."""
+    """The free voice as PCM for the laptop speaker. Getting a sentence takes 0.9-2 s, so one said before comes from
+    memory, and Jarvis's fixed ones from disk (fetched once, in the background, after the first reply)."""
 
-    def __init__(self, rate: int, voice=None, decode=mp3_to_pcm) -> None:
+    def __init__(self, rate: int, voice=None, decode=mp3_to_pcm, phrases=None) -> None:
         if voice is None:
-            from app.tools.telegram_voice import EdgeVoice
+            from app.voice.edge_stream import EdgeStream
 
-            voice = EdgeVoice()
-        self.rate, self.voice, self.decode = rate, voice, decode
+            voice, phrases = EdgeStream(), phrases or ready_phrases
+        self.rate, self.voice, self.decode, self.phrases = rate, voice, decode, phrases
+        self._said: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._prepared: dict[str, asyncio.Task] = {}
+
+    @staticmethod
+    def _file(text: str, language: str):
+        from app.voice.piper_voice import voices_dir
+
+        return voices_dir() / "phrases" / f"{language}-{hashlib.sha256(text.encode()).hexdigest()[:20]}.mp3"
+
+    def _ready(self, text: str, language: str) -> bytes:
+        if (text, language) in self._said:
+            self._said.move_to_end((text, language))
+            return self._said[text, language]
+        if self.phrases is not None and text in self.phrases(language):
+            try:
+                return self._file(text, language).read_bytes()
+            except OSError:
+                pass
+        return b""
+
+    def _beginning(self, mp3: bytes) -> bytes:
+        """The sound so far, from the first loud moment, without its last bit (a frame that isn't whole yet). The same
+        bytes the whole sentence begins with, so what follows joins without a click."""
+        try:
+            pcm = self.decode(mp3, self.rate)
+        except Exception:  # cut in an unlucky place: wait for all of it
+            return b""
+        samples = array.array("h", pcm[:len(pcm) // 2 * 2])
+        first = next((i for i, s in enumerate(samples) if abs(s) > QUIET), None)
+        if first is None:
+            return b""
+        return samples[max(0, first - int(self.rate * KEEP_BEFORE)):len(samples) - int(self.rate * UNSURE_END)
+                       ].tobytes()
+
+    async def _fetch(self, text: str, language: str) -> bytes:
+        return b"".join([chunk async for chunk in self.voice.stream(text, language)])
+
+    async def _prepare(self, language: str) -> None:
+        for text in self.phrases(language):
+            path = self._file(text, language)
+            if path.exists():
+                continue
+            try:
+                await asyncio.sleep(PREPARE_EVERY)
+                if mp3 := await self._fetch(text, language):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    part = path.with_suffix(".part")
+                    part.write_bytes(mp3)
+                    part.replace(path)
+            except Exception as exc:  # offline, or the service is busy: after the next start
+                log.debug("voice: couldn't prepare a sentence: %s", exc)
+                return
+
+    def warm(self) -> None:
+        """Get the connection ready: a sentence is coming soon."""
+        ready = getattr(self.voice, "warm", None)
+        if callable(ready):
+            ready()
 
     async def stream(self, text: str, language: str):
-        mp3 = b"".join([chunk async for chunk in self.voice.stream(text, language)])
-        pcm = self.decode(mp3, self.rate)
+        mp3, out = self._ready(text, language), 0
+        if not mp3:
+            got = bytearray()
+            async for chunk in self.voice.stream(text, language):
+                got += chunk
+                if not out and len(got) >= START_WITH:  # enough to begin; the rest comes faster than it plays
+                    begin = self._beginning(bytes(got))
+                    out = len(begin)
+                    for i in range(0, out, CHUNK):
+                        yield begin[i:i + CHUNK]
+            mp3 = bytes(got)
+        pcm = trim(self.decode(mp3, self.rate), self.rate)[out:]
+        if len(text) <= REMEMBER_UP_TO:
+            self._said[text, language] = mp3
+            while len(self._said) > REMEMBER:
+                self._said.popitem(last=False)
+        if self.phrases is not None and language not in self._prepared:
+            self._prepared[language] = asyncio.create_task(self._prepare(language))
         for i in range(0, len(pcm), CHUNK):
             yield pcm[i:i + CHUNK]
 
@@ -58,6 +173,13 @@ class LaptopVoice:
         self.primary, self.backup, self.clock = primary, backup, clock
         self.name, self.skip, self.retries = name, skip, retries
         self._skip_until = 0.0
+
+    def warm(self) -> None:
+        """Get the voice that will speak ready (only the free one has something to prepare)."""
+        voice = self.backup if self.primary is None or self.clock() < self._skip_until else self.primary
+        ready = getattr(type(voice), "warm", None)
+        if ready is not None:
+            ready(voice)
 
     def __getattr__(self, name):  # anything else the assistant asks the voice (e.g. languages)
         return getattr(self.primary, name)

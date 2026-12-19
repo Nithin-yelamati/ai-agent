@@ -239,4 +239,8 @@ def test_coordinator_opens_browser_profiles_itself():
     import app.agents.coordinator as coord
 
     assert {"open_browser_profile", "list_browser_profiles"} <= coord.FAST_TOOLS
-    assert "open_browser_profile" in coord.COORDINATOR_INSTRUCTIONS
+    b, llm, *_ = setup(say("ok"))
+    from app.agents.tool_words import guides, hinted
+
+    assert hinted("open chrome with the surya profile")[0] == "open_browser_profile"
+    assert "never open_app or open_website" in guides({"open_browser_profile"}) and guides({"open_app"}) == ""

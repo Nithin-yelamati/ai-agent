@@ -101,6 +101,24 @@ def no_watchers(monkeypatch):
 
     monkeypatch.setattr(keyboard, "_send", lambda events: None)  # (tests of the keys put their own recorder here)
     monkeypatch.setattr(windows, "_front", lambda: windows.Front(1, "A window", "Window"))
+    from app.desktop import workplace
+    from app.tools import whatsapp
+
+    monkeypatch.setattr(workplace, "_front", lambda: None)  # never the owner's real windows
+    monkeypatch.setattr(workplace, "_bring_back", lambda window: True)
+    monkeypatch.setattr(workplace, "SETTLE", 0)
+    async def seen(text, browser=""):
+        return True
+
+    monkeypatch.setattr(whatsapp, "_seen_in_chat", seen)  # (test_sent_is_seen.py tests the real one)
+    async def no_clipboard(path):
+        return True
+
+    monkeypatch.setattr("app.tools.files._to_windows_clipboard", no_clipboard)  # never the owner's clipboard
+    monkeypatch.setattr("app.tools.share.to_clipboard", no_clipboard)
+    monkeypatch.setattr(whatsapp, "NAMES", {})
+    monkeypatch.setattr(whatsapp, "opened", {"chat": ""})
+    monkeypatch.setattr(keyboard, "_typed", {"hwnd": 0, "text": ""})
     monkeypatch.setattr(windows, "_show", lambda hwnd, how: None)
     monkeypatch.setattr(windows, "_others", lambda front: [])
     monkeypatch.setattr(windows, "CHANGE_WITHIN", 0.0)
@@ -109,9 +127,33 @@ def no_watchers(monkeypatch):
         return {"error": "There's nothing to scroll in this window."}
 
     monkeypatch.setattr(windows, "scroll_window", nothing)
+    import types
+
+    async def no_shell(script, timeout=15, **args):
+        return types.SimpleNamespace(stdout="", stderr="", returncode=1)
+
+    monkeypatch.setattr("app.tools.apps.powershell", no_shell)  # never switch to, close or list the owner's real apps
+    monkeypatch.setattr("app.tools._shell._bring_up", lambda window, name: "")
+    monkeypatch.setattr(windows, "_wheel", lambda box, across, notches: None)  # never the owner's real mouse
+    monkeypatch.setattr(windows, "_picture", lambda box, across: b"same")
+    from app.tools import doctor
+
+    async def no_powershell(script, timeout=60, **args):
+        return ""
+
+    monkeypatch.setattr("app.desktop.audio.speaker_works", lambda: True)
+    monkeypatch.setattr("app.desktop.audio.speaker_state", lambda: "ok")
+    monkeypatch.setattr("app.desktop.sound_repair.ask_on_screen", lambda text="": False)  # never a real box
+    monkeypatch.setattr(doctor, "SPEAKER_SETTLE", 0)
+    monkeypatch.setattr(doctor, "_powershell", no_powershell)  # no test changes this laptop
+    monkeypatch.setattr(doctor, "_set_level", lambda key, level: None)
+    monkeypatch.setattr(doctor, "old_temp", lambda delete=False, folder=None, now=None: 0)
+    monkeypatch.setattr(doctor, "FOUND", {"at": 0.0, "problems": []})
+    monkeypatch.setattr(doctor, "WAITING", {"at": 0.0, "asked": "", "fixes": []})
     monkeypatch.setattr("app.tools.diagnostics._scanner", lambda: None)  # never a real virus scan
     monkeypatch.setenv("OFFLINE_CHAT", "off")  # never the laptop's chat model, nor its 800 MB download
     monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test
+    monkeypatch.setenv("FAST_LLM", "off")
     monkeypatch.setenv("BACKUP_LLM", "off")  # never a real online provider (test_backup_llm uses a fake one)
 
     async def no_page_text(limit=60000):
@@ -128,6 +170,18 @@ def no_search_index(monkeypatch):
     """find_file tests search their own temp folders, not the laptop's Windows Search index (test_files_index
     tests the index part itself)."""
     monkeypatch.setattr("app.tools.files.index_search", lambda words, roots: None)
+
+
+@pytest.fixture(autouse=True)
+def nothing_said_before():
+    """What one test's owner said, or the window they worked in, never reaches the next test."""
+    from app.agents.base import ANSWERING, SAID, SENDS
+    from app.agents.coordinator import WORKING_IN
+    from app.tools.doctor import LANGUAGE
+
+    for var, value in ((SAID, ""), (ANSWERING, False), (SENDS, None), (WORKING_IN, ""), (LANGUAGE, "en-IN")):
+        var.set(value)
+    yield
 
 
 @pytest.fixture(autouse=True)

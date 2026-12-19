@@ -6,9 +6,8 @@
     "scan for viruses"           a Windows Defender quick scan in the background; the result is said when it's done
     "open bluetooth settings"    any page of Windows Settings, Device Manager, Windows Security...
 
-The checks only read. They never fix, delete, install or run what somebody says: a misheard word must not change the
-laptop. No administrator rights are needed (a few deeper checks, like repairing system files, do need them: for those
-the answer says what to open).
+The checks only read, and need no administrator rights. They never run what somebody says: a misheard word must not
+change the laptop. What is found is worded, and fixed after a yes, by app/tools/doctor.py.
 """
 
 from __future__ import annotations
@@ -24,7 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.agents.base import Tool, params
+from app.tools import doctor
 from app.tools._shell import NOT_WINDOWS, is_windows, known_folder, powershell
+from app.tools.doctor import Problem as P
 
 log = logging.getLogger(__name__)
 
@@ -79,25 +80,24 @@ async def security() -> Part:
     part = Part("virus protection", details=await _ask(_SECURITY))
     d = part.details
     if not d or d.get("on") is None:
-        part.notes.append("I couldn't read Windows Defender's status")
+        part.notes.append(P("no_defender"))
         return part
     passive = "passive" in str(d.get("mode")).lower()  # another antivirus does the watching
     if not d["on"] and not passive:
-        part.problems.append("virus protection is off: open Windows Security and turn on real-time protection")
+        part.problems.append(P("protection_off"))
     if (d.get("signatures") or 0) > OLD_SIGNATURES_DAYS and not passive:
-        part.problems.append(f"the virus definitions are {d['signatures']} days old: run Windows Update")
+        part.problems.append(P("signatures", days=d["signatures"]))
     if _list(d.get("firewall_off")):
-        part.problems.append("the firewall is off: open Windows Security and turn it on")
+        part.problems.append(P("firewall"))
     for threat in _list(d.get("found")):
         name = threat.get("name") or "something harmful"
         if threat.get("fixed"):
-            part.notes.append(f"Defender already dealt with {name} this month")
+            part.notes.append(P("threat_fixed", name=name))
         else:
-            part.problems.append(f"Defender found {name} and it isn't fixed: open Windows Security")
+            part.problems.append(P("threat", name=name))
     age = d.get("scan")
     if age is not None and age > OLD_SCAN_DAYS and not passive:
-        part.notes.append("the last virus scan was " + (f"{age:.0f} days ago" if age < 3650 else "never finished")
-                          + ": say 'scan for viruses'")
+        part.notes.append(P("old_scan", days=round(age)) if age < 3650 else P("never_scanned"))
     return part
 
 
@@ -124,21 +124,21 @@ async def apps() -> Part:
     for crash in _list(d.get("crashes")):
         if crash["times"] >= CRASHES:
             name = re.sub(r"\.exe$", "", crash["name"], flags=re.I)
-            part.problems.append(f"{name} crashed {_times(crash['times'])} this week: update or reinstall it")
+            part.problems.append(P("crash", name=name, times=_times(crash["times"]), n=crash["times"]))
     stuck = sorted({n for n in _list(d.get("stuck")) if n.lower() not in _SLEEPING})
     if stuck:
-        part.problems.append(f"{' and '.join(stuck[:3])} {'is' if len(stuck) == 1 else 'are'} not responding right now")
+        part.problems.append(P("stuck", names=" and ".join(stuck[:3]), are="is" if len(stuck) == 1 else "are",
+                              list=stuck[:3]))
     blue, sudden = d.get("blue") or 0, d.get("sudden") or 0
     if blue:
-        part.problems.append(f"Windows crashed with a blue screen {_times(blue)} in the last month: install Windows and "
-                             "driver updates, and tell me if it happens again")
+        part.problems.append(P("blue", times=_times(blue), n=blue))
     elif sudden:
-        part.notes.append(f"the laptop switched off suddenly {_times(sudden)} in the last month")
+        part.notes.append(P("sudden", times=_times(sudden), n=sudden))
     memory = d.get("memory") or 0
     if memory >= 90:
         top = _list(d.get("biggest"))
         most = f" ({top[0]['name']} uses the most)" if top else ""
-        part.problems.append(f"memory is {memory}% full{most}: close what you don't need")
+        part.problems.append(P("memory", percent=memory, most=most))
     return part
 
 
@@ -174,33 +174,37 @@ def _levels() -> dict:
 
 
 async def audio() -> Part:
+    from app.desktop.audio import speaker_works
     from app.tools import health
 
-    devices, levels, heard = await asyncio.gather(_ask(_AUDIO), asyncio.to_thread(_levels), health._microphone(),
-                                                  return_exceptions=True)
+    devices, levels, heard, plays = await asyncio.gather(
+        _ask(_AUDIO), asyncio.to_thread(_levels), health._microphone(), asyncio.to_thread(speaker_works),
+        return_exceptions=True)
     part = Part("audio", details={**(devices if isinstance(devices, dict) else {}),
                                   **(levels if isinstance(levels, dict) else {})})
     d = part.details
     for name in _list(d.get("stopped")):
-        part.problems.append(f"the Windows service '{name}' isn't running: restart the laptop")
+        part.problems.append(P("audio_service", name=name))
     for name in _list(d.get("broken")):
-        part.problems.append(f"{name} has a driver problem: open Device Manager")
+        part.problems.append(P("audio_driver", name=name))
     speaker, mic = d.get("speaker"), d.get("microphone")
     if isinstance(levels, dict):
         if speaker is None:
-            part.problems.append("there's no speaker or headphone to play sound on")
+            part.problems.append(P("no_speaker"))
+        elif plays is False and not _list(d.get("stopped")):
+            part.problems.append(P("speaker_dead"))
         elif speaker["muted"]:
-            part.problems.append("the sound is muted: say 'unmute'")
+            part.problems.append(P("muted"))
         elif speaker["level"] <= 5:
-            part.problems.append(f"the volume is only {speaker['level']}")
+            part.problems.append(P("quiet", level=speaker["level"]))
         if mic is None:
-            part.problems.append("there's no microphone")
+            part.problems.append(P("no_mic"))
         elif mic["muted"]:
-            part.problems.append("the microphone is muted: open sound settings")
+            part.problems.append(P("mic_muted"))
         elif mic["level"] <= 10:
-            part.problems.append(f"the microphone level is only {mic['level']}: open sound settings")
+            part.problems.append(P("mic_low", level=mic["level"]))
     if isinstance(heard, tuple) and heard[1] is False:
-        part.problems.append(heard[2])
+        part.problems.append(P("mic_silent", why=heard[2]))
     return part
 
 
@@ -223,9 +227,9 @@ def _folder_problems() -> list[str]:
             with os.scandir(path) as entries:
                 next(entries, None)
         except FileNotFoundError:
-            out.append(f"your {name.title()} folder is missing ({path})")
+            out.append(P("folder_missing", name=name.title(), path=path))
         except OSError:
-            out.append(f"your {name.title()} folder can't be opened ({path})")
+            out.append(P("folder_closed", name=name.title(), path=path))
     return out
 
 
@@ -235,16 +239,18 @@ async def files_and_drives() -> Part:
     d = part.details
     for disk in _list(d.get("disks")):
         if disk["health"] not in ("Healthy", "Unknown", ""):
-            part.problems.append(f"the disk {disk['name']} reports '{disk['health']}': back up your files now")
+            part.problems.append(P("disk", name=disk["name"], health=disk["health"]))
     for drive in _list(d.get("drives")):
         if drive["health"] not in ("Healthy", "Unknown", ""):
-            part.problems.append(f"drive {drive['letter']} needs checking: open its Properties, Tools, Check")
+            part.problems.append(P("drive", letter=drive["letter"]))
         free, size = drive.get("free") or 0, drive.get("size") or 0
         if size and (free / size < LOW_SPACE or free < LOW_SPACE_GB * 1e9) and size > 20e9:
-            part.problems.append(f"drive {drive['letter']} is nearly full, {free / 1e9:.0f} GB left: ask me for the "
-                                 "largest files")
+            temp = 0.0
+            if drive["letter"].upper() == (os.environ.get("SystemDrive") or "C:")[0].upper():
+                temp = round(await asyncio.to_thread(doctor.old_temp) / 1e9, 1)
+            part.problems.append(P("full", letter=drive["letter"], gb=f"{free / 1e9:.0f}", temp=temp))
     if (d.get("errors") or 0) >= 3:
-        part.problems.append(f"Windows logged {d['errors']} disk errors this month: back up your important files")
+        part.problems.append(P("disk_errors", n=d["errors"]))
     if isinstance(folders, list):
         part.problems += folders
     return part
@@ -257,7 +263,7 @@ _DEVICES = """@{ broken = @(Get-PnpDevice -PresentOnly | ? { $_.Status -ne 'OK' 
 async def devices() -> Part:
     part = Part("devices", details=await _ask(_DEVICES))
     for x in _list(part.details.get("broken"))[:4]:
-        part.problems.append(f"{x.get('name') or x.get('kind') or 'a device'} isn't working properly: open Device Manager")
+        part.problems.append(P("device", name=x.get("name") or x.get("kind") or "a device"))
     return part
 
 
@@ -272,15 +278,15 @@ async def command_prompt() -> Part:
     try:
         out = await asyncio.to_thread(run)
         if "jarvis-ok" not in out.stdout:
-            part.problems.append("Command Prompt starts but doesn't answer")
+            part.problems.append(P("cmd_silent"))
     except (OSError, subprocess.SubprocessError):
-        part.problems.append("Command Prompt doesn't start")
+        part.problems.append(P("cmd_dead"))
     part.details = await _ask("""@{ ok = 'yes'; autorun = @('HKCU','HKLM' | % {
         (Get-ItemProperty "${_}:\\Software\\Microsoft\\Command Processor").AutoRun } | ? { $_ }) } | ConvertTo-Json -Compress""")
     if part.details.get("ok") != "yes":
-        part.problems.append("PowerShell doesn't answer")
+        part.problems.append(P("powershell"))
     if started := _list(part.details.get("autorun")):  # rare, and a place where bad programs hide
-        part.notes.append(f"something runs every time Command Prompt opens: {str(started[0])[:60]}")
+        part.notes.append(P("autorun", what=str(started[0])[:60]))
     return part
 
 
@@ -292,9 +298,9 @@ _UPDATES = """$o = Get-CimInstance Win32_OperatingSystem;
 async def updates() -> Part:
     part = Part("updates", details=await _ask(_UPDATES))
     if part.details.get("restart"):
-        part.problems.append("Windows has updates waiting for a restart")
+        part.problems.append(P("restart"))
     elif (part.details.get("days") or 0) >= LONG_UPTIME_DAYS:
-        part.notes.append(f"the laptop hasn't been restarted for {part.details['days']} days")
+        part.notes.append(P("uptime", days=part.details["days"]))
     return part
 
 
@@ -303,7 +309,7 @@ async def internet() -> Part:
 
     part, got = Part("internet"), await health._internet()
     if got and got[1] is False:
-        part.problems.append(got[2])
+        part.problems.append(P("internet", why=got[2]))
     return part
 
 
@@ -313,25 +319,29 @@ SAY_AT_MOST = 4
 
 
 def _say(parts: list[Part], failed: list[str], everything: bool) -> str:
+    """The result, in the language of the request (doctor.LANGUAGE), with the fixes offered at the end."""
+    t, said = doctor.text, doctor.said
     problems = [p for part in parts for p in part.problems]
     notes = [n for part in parts for n in part.notes]
-    fine = [part.name for part in parts if not part.problems]
+    fine = [doctor.part_name(part.name) for part in parts if not part.problems]
     if not problems:
-        text = ("Your laptop looks fine: " + ", ".join(fine) + "." if everything
-                else f"No problems with {' and '.join(fine)}." if fine else "")
+        out = ("" if not fine else t("fine", what=", ".join(fine)) if everything
+               else t("part_fine", what=doctor.JOIN[doctor.index()].join(fine)))
     else:
         shown = problems[:SAY_AT_MOST]
-        text = ("I found one problem: " if len(problems) == 1 else f"I found {len(problems)} problems. ")
-        text += " ".join(f"{n}: {p}." if len(problems) > 1 else f"{p}." for n, p in enumerate(shown, 1))
+        out = t("one") + " " if len(problems) == 1 else t("many", n=len(problems)) + " "
+        out += " ".join(f"{n}: {said(p)}." if len(problems) > 1 else f"{said(p)}." for n, p in enumerate(shown, 1))
         if len(problems) > len(shown):
-            text += f" And {len(problems) - len(shown)} more: ask me for the rest."
+            out += " " + t("more", n=len(problems) - len(shown))
         if fine and everything:
-            text += f" {', '.join(fine).capitalize()} {'is' if len(fine) == 1 else 'are'} fine."
+            out += " " + t("others_fine", what=", ".join(fine).capitalize() if not doctor.index() else ", ".join(fine),
+                           are="is" if len(fine) == 1 else "are")
     if notes:
-        text += " Also, " + "; ".join(notes[:2]) + "."
+        out += " " + t("also", what="; ".join(said(n) for n in notes[:2]))
     if failed:
-        text += f" I couldn't check {' and '.join(failed)}."
-    return text.strip()
+        out += " " + t("unchecked", what=doctor.JOIN[doctor.index()].join(doctor.part_name(f) for f in failed))
+    question = doctor.ask([*problems, *notes])
+    return f"{out} {question}".strip()
 
 
 async def check_laptop(what: str = "all") -> dict:
@@ -352,7 +362,9 @@ async def check_laptop(what: str = "all") -> dict:
             parts.append(g)
     log.info("diagnostics: %s in %.1f s", name, time.monotonic() - started)
     return {"summary": _say(parts, failed, name == "all"), "problems": [p for x in parts for p in x.problems],
-            "notes": [n for x in parts for n in x.notes], "fine": [x.name for x in parts if not x.problems]}
+            "notes": [n for x in parts for n in x.notes], "fine": [x.name for x in parts if not x.problems],
+            "ok": not any(x.problems for x in parts),
+            "fixes_available": [doctor.FIXES[key].do[0].format(**words) for key, words in doctor.WAITING["fixes"]]}
 
 
 # ---- the virus scan ---------------------------------------------------------------------------------------
@@ -478,9 +490,14 @@ def get_tools() -> list[Tool]:
         Tool("check_laptop",
              "Diagnose this laptop and say what's wrong and what to do: 'check my laptop', 'run diagnostics', 'any viruses?', "
              "'is my audio / microphone working', 'any problem with my apps / files / folders / drives / command prompt'. "
-             "Read-only: it fixes nothing. For Jarvis's own health use self_check.",
+             "Read-only: say its summary as it is; it ends with the fixes it offers. For Jarvis's own health use "
+             "self_check.",
              params(what={"type": "string", "enum": ["all", *PARTS], "description": "one part, or all (default)"}),
              check_laptop, timeout=60),
+        Tool("fix_laptop",
+             "Fix what check_laptop found, after the owner's yes ('fix the problems', 'repair it'): unmute, update virus "
+             "definitions, close a frozen app, refresh the internet, clear old temporary files, turn the firewall on.",
+             params(), doctor.fix_laptop, confirm="Shall I fix what I can on this laptop?", timeout=120),
         Tool("scan_for_viruses",
              "Start a Windows Defender virus scan in the background ('scan for viruses', 'scan my downloads'); Jarvis says "
              "the result when it's finished.",

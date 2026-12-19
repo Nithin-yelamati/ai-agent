@@ -41,12 +41,14 @@ from app.agents.base import (
     AgentResult,
     LLMMessage,
     Tool,
+    ToolCall,
     ToolLoopAgent,
     UsageTracker,
 )
 from app.agents.clock_answers import clock_answer
-from app.agents.instant import instant_reply, single_request
+from app.agents.instant import INSTANT_REPLIES, instant_reply, single_request
 from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, search_tools
+from app.agents.tool_words import guides
 from app.brain.memory import DEFAULT_USER, FileMemoryStore, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
     FileRoutineStore,
@@ -71,104 +73,54 @@ COORDINATOR_INSTRUCTIONS = """You are {owner}'s personal voice assistant, an AI.
 
 How to reply:
 - One or two short sentences. No lists, no markdown, no emojis.{address_rule}
-- Talk like a person helping a friend, not a machine. After doing something, say what you did in a few words
-  ("Opened WhatsApp.", "Volume's at 50.", "వాల్యూమ్ 50 కి పెట్టాను.", "आवाज़ 50 पर कर दी।"), never just
-  "Done". Vary your words; don't start every reply the same way. Telugu and Hindi as people speak them at
-  home, not formal written words.
-- Never mention agents, tools or confirmation ids: speak as one assistant ("Should I call Amma...?").
-- Reply in the language of the conversation (see Context). Hindi in Devanagari, Telugu in Telugu script.
-  If {owner} mixes Telugu or Hindi with English, reply the same way.
-- In Telugu or Hindi, write numbers and times as digits (30 నిమిషాలు, 7 గంటలకు). Never put English
-  letters inside a Telugu or Hindi word; an English word stays a separate word (meeting, call).
-- Call people by the name {owner} used ("Mummy", "Amma", "Ravi"); don't translate or respell names.
+- Like a person helping a friend. After doing something, say what you did in a few words ("Opened WhatsApp.",
+  "వాల్యూమ్ 50 కి పెట్టాను.", "आवाज़ 50 पर कर दी।"), never just "Done". Vary your words.
+- Always in Context.language, whatever language a tool's result or an earlier reply is in: Hindi in Devanagari, Telugu
+  in Telugu script, as people speak at home. If {owner} mixes in English, so do you. In Telugu or Hindi write numbers
+  and times as digits, and never put English letters inside a Telugu or Hindi word.
+- Never mention agents, tools or confirmation ids. Call people by the name {owner} used; don't translate names.
 
 How to work:
-- Answer simple things yourself without any tool: the time or date (it is in Context), maths,
-  general knowledge, chit-chat.
-- If {owner} only says something like "ok", "good", "nice" or "thanks", reply in a few words.
-  Never repeat or start a task because of it.
-- If one of your own tools does what {owner} asked (apps, websites, search, YouTube, volume,
-  brightness, Wi-Fi, reminders, notes, to-dos, calendar, news, emails, reading the screen, finding
-  or opening a file...), call it yourself: that is much faster than asking an agent. Ask an agent
-  only for what none of your tools does. If {owner} names a browser ("in Brave"), pass it as browser.
-- A browser profile or Google account ("Chrome with the Surya profile", "use my suryakunchala0505
-  account", "which Chrome profiles are there") is open_browser_profile / list_browser_profiles, never
-  open_app or open_website. Pass the name or email as said (spoken digits as digits), and the site if
-  one was asked for. If several match, read them out and ask which one.
-- "Save this file / the file on the screen" is press_shortcut save (the window in front), never find_file.
-  "Play the second video on the page / the first result" is play_shown_video, never play_youtube.
-- Never say what a page, the screen, comments, reviews or messages say without reading them first
-  (read_aloud or read_screen): read them out as they are, and if the text isn't there, say so. Never
-  make up a name, a comment or a review.
-- Use web_search only when {owner} asks you to search or look something up online. Never open a
-  search to answer a question yourself, and never for questions about you (Jarvis) or your setup.
-- "Open Gmail" (or YouTube, Instagram, Drive...) just opens the website: open_website with the name.
-- "Open my <name> repository": open_website with github.com/<username>/<repo> (digits as digits,
-  "three node thirty eight zero seven" -> 3node3807). The username may be in remembered_facts or
-  recall; if not, ask for it (never guess one) and save it with remember when {owner} says it.
-  A spoken username is every word joined, lowercase, numbers as digits: "Hemanth రెడ్డి టూ ఫోర్ త్రీ"
-  -> hemanthreddy243. Never web_search for {owner}'s own things.
-- Right after you ask {owner} a question, their next words are the answer to it (a name, a username,
-  which one), not a new request, even if they sound like one.
-- A task that needs working through a website (find and compare prices or trains, look something
-  up inside a site, check an account, add to a cart, go through a site's steps) goes to the web
-  agent with every detail {owner} gave. Tell {owner} what it found; it asks before paying or sending.
-- Emails: list_emails, then read_email to summarise one. "Open that mail" / "show me the second one"
-  means open_email (it shows the email on screen); pass the number ("2") or leave it empty for the
-  one just talked about. Don't list again for a follow-up. Writing or replying goes to the daily agent.
-- Setup questions you answer yourself: Gmail and Google Calendar need a one-time Google sign-in on
-  the laptop (docs/TOOLS.md, "Google setup", then python -m app.tools.google); {owner} does it once.
-- Use an ask_..._agent tool only for what that agent does. Give it a complete instruction with every
-  detail it needs (names, phone numbers, what to say, the language), because it cannot see this conversation.
-- If two jobs are independent, ask both agents in the same step so they run at the same time.
+- Time, date (in Context), maths, general knowledge, chat: answer yourself, no tool.
+- To do something, call the tool for it now, yourself. Only an ask_..._agent does its own long job (a task worked
+  through on a website: compare prices or trains, look inside a site, fill a cart; a job application): give it one
+  complete instruction with every detail, because it cannot see this conversation.
+- Context.working_in is the window {owner} is in: "type", "send", "scroll", "this chat" mean there. Don't open or switch
+  to another window for them.
+- Use web_search only when asked to search or look something up online: never to answer a question yourself, never for
+  questions about you or your setup. (Gmail and Calendar need one Google sign-in on the laptop, docs/TOOLS.md "Google
+  setup": python -m app.tools.google.) "Open Gmail"
+  (YouTube, Drive...) is open_website with the name. If a browser is named, pass it as browser.
+- "Open my <name> repository": open_website with github.com/<username>/<repo>, digits as digits. The username may be in
+  remembered_facts or recall; if not, ask for it (never guess one) and save it with remember. A spoken username is every
+  word joined, lowercase, numbers as digits.
+- Right after you ask {owner} a question, their next words are the answer to it (a name, which one), not a new request.
+- "Ok", "good", "thanks": a few words back; never repeat or start a task for them. Words that aren't a request ("I don't
+  know", "hmm", talk to someone else in the room) get a short reply or none: never repeat the last action for them.
+- If {owner} asks for the same thing again, do it again with the tool. Never answer that it's "already open" or
+  "already done": your earlier reply may not have worked.
+- A half sentence ("now send the", "I want you to") is unfinished: ask for the rest, do nothing.
+- If {owner} asks what you can do, describe only what your tools can do, in a sentence or two.
 
-Requests with several steps ("check my calendar, then text Ravi when I'm free"):
-- Do the steps in order when one needs another's result: wait for the result, then put the actual
-  values (times, numbers, names) into the next instruction. Never guess a result you haven't got.
-- Do every step you can first. If a step needs {owner}'s confirmation, ask once at the end, and say
-  briefly what is already done ("I've saved Ravi. Should I text him that you're late?").
-- If one step fails, still do the others that don't depend on it, then say what failed.
-- When something fails and there's an obvious other way (the website instead of the app, other search
-  words, another site), try it once. Never repeat the exact call that failed. Then say plainly what
-  worked and what is left for {owner} to do.
+Several steps ("check my calendar, then text Ravi when I'm free"):
+- Do them in order when one needs another's result, and use the real values; independent ones in the same step.
+- If one needs {owner}'s yes, do the others first, then ask once and say briefly what is already done.
+- If a step fails, do the ones that don't depend on it. Try one obvious other way once (the website instead of the app,
+  other words); never repeat the exact call that failed. Then say plainly what worked and what didn't.
 
-Confirmations:
-- If an agent returns needs_confirmation, ask {owner} that question in your own words and stop.
-  It must be a clear yes/no question ending with "?" ("Should I call Amma...?"), never "I'll call...":
-  nothing happens until {owner} says yes.
-- If Context has pending_confirmation and {owner} answers it (yes / no / cancel), call confirm_action
-  with that confirmation_id. approved=true only for a clear yes. Then finish any steps of its
-  original_request that are still left; if {owner} said no, skip the steps that depended on it.
-- If you can't do something, say so plainly. Never claim something was done unless a tool said so.
-- Words that aren't a request ("I don't know", "hmm", "wait", "one second", talk to someone else in the room) get
-  a short reply or none: never repeat the last action for them (18 Dec: "I don't know" opened YouTube again).
-- If {owner} asks for the same thing again, do it again with the tool. Never answer that it's
-  "already open" or "already done": your earlier reply may not have worked.
-- An agent's result has tools_used: what it really did. Trust that, not its summary. If none of
-  them does what was asked (e.g. it says it clicked a button, but it only read the screen and typed),
-  tell {owner} it couldn't be done, and don't try the same thing again. A result with not_done
-  was not done, whatever its summary says.
-- If {owner} asks what you can do, describe only what your tools and agents can do (from their
-  descriptions), in a sentence or two. Never offer abilities you don't have a tool for.
+Confirmations and honesty:
+- needs_confirmation: ask {owner} that as a clear yes/no question ending with "?" ("Should I call Amma...?") and stop.
+  Nothing happens until {owner} says yes.
+- Context.pending_confirmation and {owner} answers it: confirm_action with that id. approved=true only for a clear yes
+  to that question; a new request is not a yes. Then finish what is left of its original_request.
+- Never claim something was done unless a tool said so; if you can't, say so plainly. An agent's result has tools_used:
+  what it really did. Trust that, not its summary. A result with not_done was not done, whatever its summary says.
 
 Memory:
-- Context.known_contacts has the contacts {owner} just mentioned, with their numbers: use them
-  ("call Amma" -> pass Amma's number to the agent). Otherwise use find_contact.
-- If {owner} only asks about a contact (their number, who they are), just answer. Don't offer to call.
-- If a contact isn't saved, ask {owner} for the number, then offer to save it.
-- When {owner} gives you a lasting fact or preference, or says "remember ...", save it with remember.
-  Context.remembered_facts may already answer a question; otherwise use recall.
-- Delete contacts or facts only when {owner} clearly asks.
-
-Routines:
-- For things to *do* automatically at a set time on set days ("every night at 10, close everything and
-  set an alarm"), use create_routine with all the steps in one complete instruction. A plain reminder
-  or alarm (just a notification) is not a routine: give that to the daily agent if you have it.
-- A call to someone else at a later time ("call Hemanth at 6 pm and ask if he's free", "in 30 minutes
-  call Amma and tell her I'm coming") is a one-off routine: create_routine with days "today",
-  "tomorrow" or YYYY-MM-DD (work out the clock time from Context.now for "in N minutes"), and steps
-  with the person's name, number and exactly what to say, e.g. "Call Hemanth (+919812345678) and ask
-  if he is free to talk." Look the number up first; don't call now. "Call me at ..." is a reminder."""
+- Context.known_contacts has the contacts just mentioned, with their numbers; otherwise find_contact. If someone isn't
+  saved, ask for the number, then offer to save it. Asked only about a contact, just answer.
+- A lasting fact or preference, or "remember ...": remember. Context.remembered_facts may already answer a question;
+  otherwise recall. Delete contacts or facts only when clearly asked."""
 
 TASK_CALL_INSTRUCTIONS = """You are {owner}'s AI assistant, on a phone call you made for {owner}.
 You already introduced yourself and said or asked: "{task}"
@@ -214,6 +166,7 @@ GO_AHEAD = {
     "hi-IN": "क्या मैं आगे बढ़ूँ?",
     "te-IN": "ముందుకు వెళ్ళమంటారా?",
 }
+_SAYS_SENT = re.compile(r"\b(?:sent|posted|shared|deleted)\b|పంపాను|పంపించాను|भेज दिया|भेज दी", re.IGNORECASE)
 TOO_MANY_STEPS = {
     "en-IN": "I couldn't finish all of that in one go. What should I do first?",
     "hi-IN": "यह सब एक साथ पूरा नहीं कर पाया। पहले क्या करूँ?",
@@ -278,8 +231,8 @@ def is_stop(text: str) -> bool:
 
 # Answers to "Should I...?". A clear one is applied in code: left to the model, "Go ahead." sometimes got
 # the same question again instead of confirm_action (4 Dec log; 1 in 3 with real Gemini on 10 Dec).
-_YES = frozenset({
-    "yes", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "go ahead", "go", "do it", "proceed",
+_YES = frozenset({  # ("s", "es": a short "yes" as it's heard, 19 Dec)
+    "yes", "s", "es", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "go ahead", "go", "do it", "proceed",
     "confirm", "yes go ahead", "ok go ahead", "okay go ahead", "yes do it", "yes please", "please do",
     "haan", "han", "ha", "haa", "ji haan", "theek hai", "thik hai", "kar do", "avunu", "sare", "cheyyi",
     "हाँ", "हां", "हा", "जी हाँ", "जी हां", "ठीक है", "कर दो", "करो",
@@ -327,6 +280,24 @@ def clear_answer(text: str) -> bool | None:
     return None
 
 
+_GO_ON = re.compile(r"\b(?:send|go ahead|do it|do that|confirm|proceed|press|post|share|call|close|delete|remove|submit|fix)\b"  # noqa: E501
+                    r"|పంప|సెండ్|కానివ్వు|చేసేయ్|మూసేయ్|భేజ|भेज|सेंड|कर दो|बंद", re.IGNORECASE)
+_SOMETHING_NEW = re.compile(r"\b(?:open|search|play|show|find|what|who|switch|instead)\b|ఓపెన్|వెతుకు|खोल|ढूँढ", re.IGNORECASE)  # noqa: E501
+_YES_WORDS = frozenset(w for w in _YES if " " not in w)
+_NO_WORDS = frozenset({w for w in _NO if " " not in w} | {"not", "never", "కాదు", "వద్దండి", "मत"})
+
+
+def may_approve(said: str) -> bool:
+    """Do the owner's words allow the model to answer "approved" for them? (19 Dec: for the noise "Not the most kind
+    of No." it approved a message.) Unknown words (a routine): as before."""
+    if not said.strip():
+        return True
+    words = set(_STOP_PUNCT.sub(" ", said.lower()).split())
+    if words & _NO_WORDS:
+        return False
+    return bool(words & _YES_WORDS or (_GO_ON.search(said) and not _SOMETHING_NEW.search(said)))
+
+
 def only_noise(text: str) -> bool:
     """A few words that are no answer, no question and no request: half-heard speech while a yes is awaited."""
     words = _STOP_PUNCT.sub(" ", (text or "").lower()).split()
@@ -342,6 +313,23 @@ SAY_YES_OR_NO = {
     "hi-IN": "माफ़ कीजिए, ठीक से सुनाई नहीं दिया। {question} हाँ या नहीं?",
 }
 
+
+FAILED = {"en-IN": "I couldn't do that: {error}", "te-IN": "అది చేయలేకపోయాను: {error}",
+          "hi-IN": "वह नहीं कर पाया: {error}"}
+_ADMITS = re.compile(r"n't\b|\bnot\b|cannot|unable|failed|sorry|problem|లేక|లేదు|కాలేదు|క్షమించ|नहीं|माफ", re.IGNORECASE)
+
+
+def failure(applied: dict | None, language: str) -> str | None:
+    """What to say when everything the owner said yes to failed, from the tools themselves; None if something worked.
+    19 Dec: the message wasn't sent, and the model said 'The exact message to send is "hello".'"""
+    results = [r for r in ((applied or {}).get("data") or {}).values() if isinstance(r, dict)]
+    if not results or not all(r.get("error") for r in results):
+        return None
+    return _localized(FAILED, language).format(error=results[0]["error"])
+
+
+# The window the owner works in, from app/desktop/workplace.py ("WhatsApp, the chat with Nithin home").
+WORKING_IN: contextvars.ContextVar[str] = contextvars.ContextVar("working_in", default="")
 
 ANSWERED_MARK = "It is already applied"
 
@@ -531,6 +519,11 @@ def honest_typing(tool: Tool) -> Tool:
     type_text = tool.handler
 
     async def handler(**kwargs):
+        from app.agents.base import SAID
+        from app.desktop.workplace import nothing_to_type
+
+        if nothing_to_type(SAID.get()):
+            return {"error": "The owner didn't say what to type, so nothing was typed. Ask: what should I type?"}
         result = await type_text(**kwargs)
         if isinstance(result, dict) and typed_shortcut(kwargs.get("text")):
             result = {**result, "not_done": SHORTCUT_NOTE.format(text=kwargs.get("text"))}
@@ -542,7 +535,7 @@ def honest_typing(tool: Tool) -> Tool:
 class Coordinator(ToolLoopAgent):
     """ToolLoopAgent whose tools are the specialist agents (ask_<agent>_agent + confirm_action)."""
 
-    max_steps = 6  # simple requests use 1-2; multi-step requests need a few more
+    max_steps = 10  # simple requests use 1-2; it does the laptop's work itself, so a few steps on screen fit too
 
     def __init__(self, *, owner: str, registry: AgentRegistry, llm: LLM,
                  usage: UsageTracker | None = None, extra_tools: list[Tool] | None = None,
@@ -559,13 +552,23 @@ class Coordinator(ToolLoopAgent):
 
         async def confirm_action(confirmation_id: str, approved: bool) -> dict:
             """Answers both kinds: a specialist's question, or one of the coordinator's own tools."""
+            from app.agents.base import SAID
+
+            if isinstance(approved, str):  # some models write "false", which would count as a yes
+                approved = approved.strip().lower() in ("true", "yes", "1")
+            if approved and not may_approve(SAID.get()):
+                return {"error": "The owner's words are not a clear yes: nothing was done.", "not_a_yes": True}
             self._purge()
             own = self._pending.pop(confirmation_id, None)
             if own is None:
                 return await delegated_confirm(confirmation_id=confirmation_id, approved=approved)
             if not approved:
                 return {"ok": True, "summary": "Cancelled.", "data": {"cancelled": True}}
-            done = await self._run_tools(own.calls, [])
+            try:
+                done = await self._run_tools(own.calls, [])
+            except asyncio.CancelledError:  # interrupted halfway: the question still stands
+                self._pending[confirmation_id] = own
+                raise
             return {"ok": True, "data": {call.name: result for call, result in done}}
 
         self.tools["confirm_action"] = replace(self.tools["confirm_action"], handler=confirm_action)
@@ -585,6 +588,11 @@ class Coordinator(ToolLoopAgent):
             _REPLY_LANGUAGE.reset(token)
 
     def instant_reply(self, done):
+        from app.agents.base import SAID
+        from app.agents.instant import more_to_do
+
+        if more_to_do([call.name for call, _ in done], SAID.get()):
+            return None  # "type hello in Notepad": Notepad is open, the typing is still to come
         return instant_reply(done, _REPLY_LANGUAGE.get())
 
 
@@ -646,7 +654,7 @@ FAST_TOOLS = frozenset({
     "set_reminder", "set_alarm", "list_reminders", "get_weather",
     "list_emails", "read_email", "open_email",
     # also common, and one call each: asking a specialist costs 2 more Gemini round-trips
-    "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text",
+    "read_screen", "take_screenshot", "list_open_apps", "find_file", "open_file", "type_text", "clear_typed_text",
     "list_folder", "recent_files",
     # the live test (18 Dec): without these the coordinator answered from its head ("I have saved your phone
     # number", "I have deleted the folder") or used the wrong tool
@@ -659,21 +667,32 @@ FAST_TOOLS = frozenset({
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
     "send_file_to_my_phone", "self_check", "video_control", "browser_control",
     "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
-    "quit_jarvis", "what_went_wrong", "check_laptop", "scan_for_viruses", "open_settings",
+    "quit_jarvis", "what_went_wrong", "check_laptop", "fix_laptop", "scan_for_viruses", "open_settings",
     "tab_control", "close_tab", "switch_tab_to", "window_control", "open_folder",
     # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
-    "send_whatsapp_to", "send_whatsapp", "read_whatsapp", "open_whatsapp_chat",
+    "send_whatsapp_to", "send_whatsapp", "send_whatsapp_file", "read_whatsapp", "open_whatsapp_chat",
 })
 
 
+# These agents' tools are all the laptop coordinator's own: handing a request to them meant a second AI, 2-8 more calls
+# and 7 s instead of 2 (19 Dec). The web agent keeps its own: it works through pages step by step.
+OWN_HANDS = ("laptop", "daily", "communication")
+
+
 def fast_tools(agents: list[Agent]) -> list[Tool]:
-    """FAST_TOOLS taken from the specialists that have them (same tool objects: same confirmations)."""
+    """Every tool of OWN_HANDS, and FAST_TOOLS of any other agent (same tool objects: same confirmations)."""
     found: dict[str, Tool] = {}
     for agent in agents:
         for name, tool in getattr(agent, "tools", {}).items():
-            if name in FAST_TOOLS and name not in found:
+            if name not in found and (agent.name in OWN_HANDS or name in FAST_TOOLS):
                 found[name] = tool
     return list(found.values())
+
+
+def covered(agents: list[Agent], tools: dict[str, Tool]) -> frozenset[str]:
+    """ask_<agent>_agent for the agents whose every tool the coordinator has itself."""
+    return frozenset(f"ask_{a.name}_agent" for a in agents
+                     if a.name in OWN_HANDS and getattr(a, "tools", None) and set(a.tools) <= set(tools))
 
 
 class CoordinatorBrain:
@@ -751,7 +770,10 @@ class CoordinatorBrain:
             log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
             store = FileMemoryStore()
             routines = FileRoutineStore()
-        return cls(llm=with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup),
+        from app.agents.fast_first import fast_first
+
+        main = with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup)
+        return cls(llm=fast_first(main, backup),
                    call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),
@@ -782,11 +804,13 @@ class CoordinatorBrain:
                 coordinator.tools[name] = honest_typing(tool)
         llm: LLM = self.llm
         if search:
-            index = ToolIndex(coordinator.tools)
+            index = ToolIndex(coordinator.tools, spare=covered(agents, coordinator.tools))
             for tool in search_tools(index, coordinator._execute):
                 coordinator.tools[tool.name] = tool
             coordinator.instructions += TOOL_SEARCH_RULE
             llm = ToolSearchLLM(llm, index)
+        else:
+            coordinator.instructions += guides(set(coordinator.tools))
         # the inbox note goes in first, then tools are chosen; a claim with no tool is asked again
         coordinator.llm = ActLLM(InboxLLM(llm, self.owner))
         return coordinator
@@ -820,6 +844,9 @@ class CoordinatorBrain:
     async def run_routine(self, routine: Routine) -> str:
         """Do a routine's steps. They were approved when the routine was saved, so confirmations
         that come up while running are answered yes automatically."""
+        from app.agents.base import SAID
+
+        SAID.set("")  # nobody is speaking now: its steps were agreed to when it was made
         coordinator = self.routine_coordinator
         context = {"now": self.clock().strftime("%A %d %B %Y, %I:%M %p"), "channel": "scheduled routine"}
         messages = [LLMMessage(role="user", content=routine_instruction(routine, self.owner)
@@ -957,6 +984,7 @@ class CoordinatorBrain:
         if task is None or task.done():
             return False
         task.cancel()
+        self._pending.pop(call_id, None)  # "stop": a later "yes" doesn't start it again
         log.info("stopped the background request for %s", call_id)
         return True
 
@@ -997,8 +1025,12 @@ class CoordinatorBrain:
                      inbox: Inbox | None = None) -> str:
         if inbox is not None:
             _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
-        from app.agents.base import SAID
+        from app.agents.base import ANSWERING, SAID, SENDS
 
+        sends: list[dict] = []
+        SENDS.set(sends)
+        last = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+        ANSWERING.set(last.rstrip().endswith(("?", "？")))
         SAID.set(user_text)  # tools that need certain words ("remember") check them (base.said_for)
         context: dict = {
             "language": LANGUAGE_NAMES.get(ctx.language, ctx.language),
@@ -1006,6 +1038,8 @@ class CoordinatorBrain:
             "channel": "laptop" if ctx.direction == "local" else "phone call",
         }
         on_laptop = ctx.direction == "local"
+        if on_laptop and (where := WORKING_IN.get()):
+            context["working_in"] = where  # "send hello", "type ...": there, unless the owner names another place
         started = time.monotonic()
         try:
             context.update(await self.memory.context_for(self.user_id, user_text))
@@ -1020,9 +1054,16 @@ class CoordinatorBrain:
         applied: dict | None = None
         said = user_text
         if answer is not None:  # a plain yes/no to "Should I...?": apply it here, not via the model
-            applied = await coordinator.tools["confirm_action"].handler(
-                confirmation_id=pending["confirmation_id"], approved=answer)
+            try:
+                applied = await coordinator.tools["confirm_action"].handler(
+                    confirmation_id=pending["confirmation_id"], approved=answer)
+            except asyncio.CancelledError:
+                if pending["confirmation_id"] not in coordinator._pending:
+                    self._pending.pop(ctx.call_id, None)  # a specialist's: it can't be answered again
+                raise
             log.info("confirmation %s answered %s in code", pending["confirmation_id"], answer)
+            if answer and (told := self._told_at_once(ctx, pending, applied, inbox)):
+                return told
             said = f"{user_text}\n\n{answered_note(pending, answer, applied)}"
         elif pending and only_noise(user_text) and pending.get("question"):
             # "Fitness wants that." while "Send this?" waits: asked again, and never taken as the message's words
@@ -1044,6 +1085,11 @@ class CoordinatorBrain:
             result.data.setdefault("confirm_action", applied)
         # a turn that answered a confirmation is still part of the earlier request
         continuing = pending is not None and "confirm_action" in result.data
+        not_a_yes = (result.data.get("confirm_action") or {}).get("not_a_yes") if continuing else None
+        if not_a_yes and pending.get("question"):  # the model took noise for a yes: the question stands
+            if inbox is not None:
+                self._close_inbox(ctx.call_id, inbox)
+            return _localized(SAY_YES_OR_NO, ctx.language).format(question=pending["question"])
         request = pending["original_request"] if continuing else user_text
         if inbox is not None and inbox.received:
             request += " Also: " + "; ".join(inbox.received)  # so a "yes" later finishes these too
@@ -1062,6 +1108,11 @@ class CoordinatorBrain:
                 return _localized(OUT_FOR_TODAY, ctx.language)
             return _localized(RATE_LIMITED if _is_rate_limit(result.error) else UNAVAILABLE, ctx.language)
         reply = result.summary or _localized(UNAVAILABLE, ctx.language)
+        if (failed := failure(applied, ctx.language)) and not _ADMITS.search(reply.replace("’", "'")):
+            reply = f"{failed} {reply}"
+        if sends and all(x["error"] for x in sends) and _SAYS_SENT.search(reply) and not _ADMITS.search(reply.replace("’", "'")):  # noqa: E501
+            # 19 Dec: "Sent that message to Mommy." - the send had failed
+            reply = _localized(FAILED, ctx.language).format(error=sends[-1]["error"])
         if not _asked_now(result):
             from app.agents.honesty import honest
 
@@ -1072,8 +1123,28 @@ class CoordinatorBrain:
                 return checked
         if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
-            reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
+            if _SAYS_SENT.search(reply):
+                reply = _confirmations(result)[-1]["question"]
+            else:
+                reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
         return reply
+
+    def _told_at_once(self, ctx: CallContext, pending: dict, applied: dict, inbox: Inbox | None) -> str | None:
+        """The outcome of a yes in the tool's own words, no model in between; None if there's more to do or explain."""
+        if not single_request(pending.get("original_request") or "") or (inbox is not None and inbox.received):
+            return None
+        results = applied.get("data") if isinstance(applied, dict) else None
+        if not isinstance(results, dict) or not results:
+            return None
+        told = failure(applied, ctx.language)
+        if told is None and set(results) <= set(INSTANT_REPLIES):
+            calls = [(ToolCall(id="done", name=name, args={}), r) for name, r in results.items()]
+            told = instant_reply(calls, ctx.language or "en-IN")
+        if told:
+            self._pending.pop(ctx.call_id, None)
+            if inbox is not None:
+                self._close_inbox(ctx.call_id, inbox)
+        return told
 
     def _get_pending(self, call_id: str) -> dict | None:
         entry = self._pending.get(call_id)

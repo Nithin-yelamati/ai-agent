@@ -8,9 +8,28 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import deque
+from collections.abc import Callable
 from typing import Protocol
 
 log = logging.getLogger(__name__)
+
+
+STRONG, STEADY = 0.5, 4  # this many frames (80 ms each) at this score: certainly the wake word
+KEEP_BYTES = 2 * 2 * 16000  # two seconds of 16-bit sound
+
+
+# Given to the offline model as well, so "Hey Charles" isn't squeezed into "hey jarvis".
+SOUNDS_LIKE_IT = ["hey charles", "charles is this", "just this", "service", "travis", "harvest", "nervous",
+                  "hey", "yes"]
+
+
+def _says_jarvis(pcm: bytes) -> bool | None:
+    """Does the offline speech model hear "jarvis" in it? None when there's no such model."""
+    from app.voice.offline_stt import hears
+
+    heard = hears(pcm, ["hey jarvis", "jarvis", *SOUNDS_LIKE_IT])
+    return None if heard is None else "jarvis" in heard
 
 
 class WakeWordDetector(Protocol):
@@ -28,10 +47,16 @@ class OpenWakeWordDetector:
     hears the wake word, it checks the voice is one of ours. None = the stock model only."""
 
     def __init__(self, model: str = "hey_jarvis", threshold: float = 0.5, cooldown: float = 2.0,
-                 verifier: str | None = None, verifier_threshold: float = 0.3) -> None:
+                 verifier: str | None = None, verifier_threshold: float = 0.3,
+                 confirm: Callable[[bytes], bool | None] | None = None) -> None:
         self.threshold = threshold
         self.cooldown = cooldown
         self._last = 0.0
+        self._peak, self._strong = 0.0, 0  # of the sound being listened to now
+        self._after: list[bytes] = []  # the frames since its best moment
+        self.said_after: list[bytes] = []  # "hey Jarvis, open...": what was already said when it woke
+        self._heard: deque[bytes] = deque()  # the last two seconds
+        self.confirm = confirm or _says_jarvis
         self.verified = False
         self._model = self._load(model, verifier, verifier_threshold)
 
@@ -67,13 +92,44 @@ class OpenWakeWordDetector:
         return stock
 
     def process(self, frame: bytes) -> bool:
+        """True when "hey Jarvis" was said.
+
+        A clear one scores high for 6-8 frames in a row; talk that only sounds like it ("Hey Charles is this yours", a
+        word on TV) does for 1-3 (measured 19 Dec). So STEADY strong frames are enough, and anything less is listened to
+        once more by the offline speech model, which must hear "jarvis" in it."""
         import numpy as np
 
         scores = self._model.predict(np.frombuffer(frame, dtype=np.int16))
         score = max(scores.values()) if scores else 0.0
+        self._heard.append(frame)
+        while sum(map(len, self._heard)) > KEEP_BYTES:
+            self._heard.popleft()
         now = time.monotonic()
-        if score >= self.threshold and now - self._last >= self.cooldown:
-            self._last = now
-            self._model.reset()  # clear its rolling buffer so one phrase triggers once
-            return True
+        if now - self._last < self.cooldown:
+            return False
+        if score >= self.threshold:
+            if score >= self._peak:
+                self._peak, self._after = score, []
+            else:
+                self._after.append(frame)
+            self._strong += score >= max(STRONG, self.threshold)
+            return self._strong >= STEADY and self._woken(now, "steady")
+        if not self._peak:
+            return False
+        self._after.append(frame)
+        heard = self.confirm(b"".join(self._heard))
+        if heard is None:  # no offline model here: as before, but never for one weak moment
+            heard = self._peak >= STRONG and self._strong >= 2
+        if heard:
+            return self._woken(now, "checked")
+        log.info("wake word: sounded like it (%.2f, %d strong) but wasn't said", self._peak, self._strong)
+        self._peak, self._strong, self._after = 0.0, 0, []
         return False
+
+    def _woken(self, now: float, how: str) -> bool:
+        log.info("wake word: heard, %s (%.2f, %d strong)", how, self._peak, self._strong)
+        self._last, self.said_after = now, self._after
+        self._peak, self._strong, self._after = 0.0, 0, []
+        self._heard.clear()
+        self._model.reset()  # clear its rolling buffer so one phrase triggers once
+        return True

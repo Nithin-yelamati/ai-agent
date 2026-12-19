@@ -584,6 +584,16 @@ async def play_shown_video(number: int = 1) -> dict:
     return {"playing": pick.name[:120], "number": number}
 
 
+async def _working_elsewhere() -> bool:
+    """Is the owner in a window that isn't a browser, and didn't speak of a page or a browser?"""
+    from app.agents.base import SAID
+    from app.agents.coordinator import WORKING_IN
+
+    if not WORKING_IN.get() or re.search(r"\b(?:page|site|website|browser|tab|chrome|brave|edge|firefox|youtube)\b", SAID.get(), re.I):  # noqa: E501
+        return False
+    return await asyncio.to_thread(_foreground_browser) is None
+
+
 async def browser_control(action: str, browser: str | None = None, number: int | None = None) -> dict:
     from app.tools._shell import NOT_WINDOWS, is_windows
     from app.tools.keyboard import _send
@@ -593,6 +603,10 @@ async def browser_control(action: str, browser: str | None = None, number: int |
     action = (action or "").strip().lower().replace(" ", "_").replace("-", "_")
     if action == "stop_scrolling":
         return {"stopped_scrolling": stop_scrolling()}
+    if "scroll" in action and not browser and await _working_elsewhere():  # "scroll" in WhatsApp scrolled Brave (19 Dec)  # noqa: E501
+        from app.tools import windows
+
+        return await windows.scroll_window("up" if action.endswith("up") else "down")
     if action in AUTO_SCROLL:
         stop_scrolling()  # one at a time: "scroll up" after "scroll down" turns around
         used = await _bring_browser_to_front(browser)

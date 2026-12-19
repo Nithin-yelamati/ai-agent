@@ -63,6 +63,9 @@ def test_every_capped_name_is_a_real_tool():
     from app.tools import google, screen, whatsapp
 
     names = {t.name for t in laptop_tools()} | {t.name for t in whatsapp.get_tools()}
+    from app.tools import share
+
+    names |= {t.name for t in share.get_tools()}
     names |= {t.name for t in google.get_tools()} | {t.name for t in screen.get_tools()}
     names |= {"send_sms", "place_call"}  # the Communication agent's own tools
     assert set(limits.KINDS) <= names, set(limits.KINDS) - names

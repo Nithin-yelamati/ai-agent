@@ -106,7 +106,22 @@ class BackupLLM:
             log.warning("backup %s no longer offers %s", p.name, ", ".join(gone))
             p.models = [m for m in p.models if m in offered]
 
-    async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]) -> LLMResponse:
+    def has_room(self, *, system: str, messages: list[LLMMessage], tools: list[dict]) -> bool:
+        """Could the first provider's first model take this request now, within its free minute?"""
+        from app.agents.compact import compact, size
+
+        if not self.providers or not self.providers[0].models:
+            return False
+        p = self.providers[0]
+        if self._rests(p, "") or self._rests(p, p.models[0]):
+            return False
+        left = self._room(p, p.models[0])
+        return left is None or size(*compact(system, messages, tools, owner=self.owner, address=self.address)
+                                    ) + ANSWER_TOKENS <= left
+
+    async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict],
+                       only_first: bool = False) -> LLMResponse:
+        """only_first: just the first provider's first model (app/agents/fast_first.py: the others aren't quicker)."""
         from app.agents.compact import compact, size
 
         system, messages, tools = compact(system, messages, tools, owner=self.owner, address=self.address)
@@ -117,11 +132,11 @@ class BackupLLM:
                 "name": t["name"], "description": t.get("description", ""),
                 "parameters": t.get("parameters") or {"type": "object", "properties": {}}}} for t in tools]
         errors = []
-        for p in self.providers:
+        for p in self.providers[:1] if only_first else self.providers:
             if self._rests(p, ""):
                 continue
             await self._drop_retired(p)
-            for model in list(p.models):
+            for model in list(p.models)[:1] if only_first else list(p.models):
                 if self._rests(p, model):
                     errors.append(f"{p.name}/{model}: resting")
                     continue
@@ -150,7 +165,7 @@ class BackupLLM:
                         break
                     continue
                 response.model = f"{p.name}/{response.model or model}"
-                log.info("answered by the backup %s", response.model)
+                log.info("answered by %s %s", "the quick AI" if only_first else "the backup", response.model)
                 return response
         raise NoBackup("; ".join(errors) or "no backup provider is ready")
 

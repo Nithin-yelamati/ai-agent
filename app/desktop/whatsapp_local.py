@@ -10,10 +10,11 @@ find an app called 'daddy chat'" and "I cannot access your WhatsApp". Neither ne
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 log = logging.getLogger(__name__)
 
@@ -22,10 +23,12 @@ ANSWER_WITHIN = 60.0  # seconds a "Send this?" question waits for its yes
 
 @dataclass
 class Request:
-    kind: str  # "open" | "send"
+    kind: str  # "open" | "send" | "file" (text is its path, '' while "Which file?" waits)
     name: str
     text: str = ""
+    unnamed: bool = False  # the name wasn't found: the next words are the name again
     then_send: bool = False  # "open Nithin chat and send a message": opened, then "What should I send?"
+    shown: str = ""  # how the file is said: "the video from 30 June"
     sure: bool = False  # they said WhatsApp / chat: not an SMS or Telegram message, so no AI is needed
 
 
@@ -34,6 +37,7 @@ class Waiting:
     request: Request
     asked_at: float = field(default_factory=time.monotonic)
     again: bool = False  # already asked a second time
+    meant: bool = False  # "Did you mean Nithin home?": a yes does the request with that name
 
 
 _LEAD = re.compile(r"^(?:(?:ok|okay|no|now|so|and|please|hey|jarvis|can you|could you)\b[,.!? ]*)+", re.I)
@@ -47,13 +51,14 @@ _TE_SEND = r"(?:పంపు|పంపండి|పంపించు|పంప�
 _WA = r"(?:వాట్సాప్|వాట్సప్|व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|whats\s?app)"
 _OPEN = [re.compile(rf"^(?:{p})$", re.I) for p in (
     rf"(?:open|show)(?:\s+me)?\s+(?:the\s+|my\s+)?(?:whats\s?app\s+)?chat\s+(?:of\s+|with\s+|for\s+)?{_NAME}{_ON}?",
-    rf"(?:open|show)(?:\s+me)?\s+(?:the\s+|my\s+)?{_NAME}(?:'s)?\s+(?:whats\s?app\s+)?chat{_ON}?",
+    rf"(?:open|show|go\s+to|switch\s+to)(?:\s+me)?\s+(?:the\s+|my\s+)?{_NAME}(?:'s)?\s+(?:whats\s?app\s+)?chat{_ON}?",
     rf"(?:{_WA}\s?(?:లో|లొ)\s+)?{_NAME}\s+(?:చాట్|కాంటాక్ట్|chat)(?:\s?(?:ని|ను))?\s+{_TE_OPEN}",
     rf"(?:{_WA}\s+(?:में|पर)\s+)?{_NAME}\s+(?:की\s+|का\s+)?(?:चैट|chat)\s+{_HI_OPEN}",
 )]
 _SEND = [re.compile(rf"^(?:{p})$", re.I | re.S) for p in (
-    rf"send\s+(?:a\s+)?(?:whats\s?app\s+)?message\s+to\s+{_NAME}{_ON}?[,:]?\s+(?:saying|that|as)\s+(?P<text>.+?){_ON}?",
-    rf"(?:message|whats\s?app|text)\s+{_NAME}{_ON}?[,:]?\s+(?:saying|that)\s+(?P<text>.+?){_ON}?",
+    rf"send\s+(?:a\s+)?(?:whats\s?app\s+)?message\s+to\s+{_NAME}{_ON}?[,:.]?\s+(?:saying|that|as)\s+(?P<text>.+?){_ON}?",
+    rf"(?:message|whats\s?app|text)\s+{_NAME}{_ON}?[,:.]?\s+(?:saying|that)\s+(?P<text>.+?){_ON}?",
+    rf"send\s+{_NAME}\s+(?:a|the)\s+message{_ON}?[,:.]?\s+(?:(?:saying|that)\s+)?(?P<text>.+)",
     rf"send\s+(?:to\s+)?{_NAME}{_ON}?[.:]\s+(?P<text>.+)",  # "Send Nithin home. I will come at 2PM."
     rf"send\s+(?:the\s+message\s+)?(?P<text>.+?)\s+to\s+{_NAME}{_ON}",
     rf"(?:{_WA}\s?(?:లో|లొ)\s+)?(?P<name>\S+(?:\s+\S+)?)\s?(?:కి|కు)\s+(?P<text>.+?)\s+అని\s+(?:{_WA}\s+)?"
@@ -71,11 +76,13 @@ _AI_ASKS = re.compile(r'\b(?:should|shall|do you want me to|may) (?:i )?send(?: 
                       r'"(?P<text>[^"]+)" to '
                       r'(?P<name>[^?"]{2,40}?)'
                       r"(?: on whatsapp)?\?", re.I)
+_FILE_IS = re.compile(r"^(?:(?:send|it'?s|it is|the file is|the name is|called|named|share)\b\s*)+", re.I)
 _SEND_IT = re.compile(rf"^(?:yes[, ]+)?(?:send(?: it| this| the message| this message)?|"
                       rf"{_TE_SEND}|भेजो|भेज दो)[.!]*$", re.I)
 # "open new chat", "open ChatGPT chat", "open this chat": not someone's WhatsApp chat.
-_NOT_A_NAME = re.compile(r"^(?:(?:a|the|this|that|it|my|new|last|next|live|old|group|me|him|her|them|gpt|chatgpt|"
-                         r"gemini|claude|copilot|jarvis|whats\s?app|ai|window|box|ఈ|ఆ|కొత్త|यह|नई)\b\s*)+$", re.I)
+_NOT_A_NAME = re.compile(r"^(?:(?:message|reply|text|a|the|this|that|it|my|new|last|next|live|old|group|me|him|her|"
+                         r"them|gpt|chatgpt|gemini|claude|copilot|jarvis|"
+                         r"whats\s?app|ai|window|box|ఈ|ఆ|కొత్త|यह|नई)\b\s*)+$", re.I)
 
 _NOT_ONE_CHAT = re.compile(r"\b(?:and|then|chrome|brave|edge|browser|telegram|instagram|teams)\b", re.I)
 # The same person in any language: "డాడీ" and "पापा" find the contact saved as Daddy (or with relation father).
@@ -116,6 +123,18 @@ def parse(text: str) -> Request | None:
 
 
 SAY = {  # en, te, hi
+    "which": ("Which file should I send to {name}? Say its name, or the last photo, video or screenshot.",
+              "{name}కి ఏ ఫైల్ పంపాలి? పేరు చెప్పండి, లేదా చివరి ఫోటో, వీడియో, స్క్రీన్‌షాట్ అనండి.",
+              "{name} को कौन सी फाइल भेजूँ? नाम बोलिए, या आखिरी फोटो, वीडियो, स्क्रीनशॉट।"),
+    "ask_file": ("Should I send {text} to {name} on WhatsApp?", "{name}కి వాట్సాప్‌లో {text} పంపమంటారా?",
+                 "{name} को व्हाट्सएप पर {text} भेज दूँ?"),
+    "again_file": ("Sorry, I didn't catch that. Should I send {text} to {name}? Yes or no?",
+                   "క్షమించండి, సరిగ్గా వినిపించలేదు. {name}కి {text} పంపమంటారా? అవునా, వద్దా?",
+                   "माफ़ कीजिए, ठीक से नहीं सुना। {name} को {text} भेजूँ? हाँ या नहीं?"),
+    "sent_file": ("Sent {text} to {name}.", "{name}కి {text} పంపాను.", "{name} को {text} भेज दिया।"),
+    "mean": ("There's no chat called {text}. Did you mean {name}?", "{text} అనే చాట్ లేదు. {name} అనా?",
+             "{text} नाम की चैट नहीं है। क्या {name}?"),
+    "who": ("Okay. Say the name again.", "సరే. పేరు మళ్ళీ చెప్పండి.", "ठीक है। नाम फिर से बोलिए।"),
     "opened": ("Opened the chat with {name}.", "{name} చాట్ ఓపెన్ చేశాను.", "{name} की चैट खोल दी।"),
     "what": ("Opened the chat with {name}. What should I send?", "{name} చాట్ ఓపెన్ చేశాను. ఏం పంపమంటారు?",
              "{name} की चैट खोल दी। क्या भेजूँ?"),
@@ -134,7 +153,7 @@ SAY = {  # en, te, hi
 
 def say(what: str, language: str, request: Request) -> str:
     i = {"te": 1, "hi": 2}.get((language or "en")[:2], 0)
-    return SAY[what][i].format(name=request.name, text=request.text)
+    return SAY[what][i].format(name=request.name, text=request.shown or request.text)
 
 
 class LocalWhatsApp:
@@ -157,7 +176,12 @@ class LocalWhatsApp:
         except Exception:
             log.debug("contact lookup failed", exc_info=True)
             return None
-        return found[0].phone if len(found) == 1 else None
+        if len(found) != 1:
+            return None
+        from app.tools.whatsapp import remember_names
+
+        remember_names(found)
+        return found[0].phone
 
     async def _run(self, tool: str, **args) -> dict | None:
         from app.agents.base import ToolCall
@@ -174,12 +198,49 @@ class LocalWhatsApp:
         if out is None:
             return None
         log.info("WhatsApp chat without AI: %s", request.name)
+        if near := out.get("did_you_mean"):
+            return self._ask_name(call_id, request, near[0], language)
         if problem := _problem(out):
-            return problem
+            return self._name_again(call_id, request, problem)
+        from app.tools import whatsapp
+
+        whatsapp._chat_opened(request.name)  # also when it was opened by number: "send hello" is for this chat
         if request.then_send:
             self._waiting[call_id] = Waiting(request, self.clock())
             return say("what", language, request)
         return say("opened", language, request)
+
+    async def ask_file(self, call_id: str, said: str, name: str, language: str) -> str:
+        """"Send this screenshot to daddy": the file is found first, then asked about by what it is."""
+        from app.tools import share
+
+        path = await asyncio.to_thread(share.pick, said) if said else None
+        if path is None:
+            self._waiting[call_id] = Waiting(Request("file", name), self.clock())
+            return say("which", language, Request("file", name))
+        if why := share.why_not(path):
+            return why
+        request = Request("file", name, str(path), shown=share.describe(path, language), sure=True)
+        self._waiting[call_id] = Waiting(request, self.clock())
+        return say("ask_file", language, request)
+
+    def _name_again(self, call_id: str, request: Request, problem: str) -> str:
+        """"There's no chat called mommy. Say the name as it is saved": the next words are that name."""
+        if "no WhatsApp chat called" in problem:
+            self._waiting[call_id] = Waiting(replace(request, unnamed=True), self.clock())
+        return problem
+
+    def _ask_name(self, call_id: str, request: Request, name: str, language: str) -> str:
+        """"meeting home" for "Nithin home" (19 Dec): asked, never guessed."""
+        self._waiting[call_id] = Waiting(replace(request, name=name), self.clock(), meant=True)
+        return say("mean", language, Request(request.kind, name, request.name))
+
+    def ask_what(self, call_id: str, request: Request, language: str) -> str:
+        """"Send a message", with a chat open: what should it say?"""
+        from app.desktop import workplace
+
+        self._waiting[call_id] = Waiting(replace(request, then_send=True), self.clock())
+        return workplace.say("what_to_say", language, name=request.name)
 
     def ask(self, call_id: str, request: Request, language: str) -> str:
         from app.voice.stt import unsure
@@ -203,6 +264,44 @@ class LocalWhatsApp:
             return None
         from app.agents.coordinator import clear_answer
 
+        if waiting.request.unnamed:
+            from app.desktop.offline import spoken_fast, understands
+
+            request, t = replace(waiting.request, unnamed=False), _LEAD.sub("", text.strip()).strip(" .!?,")
+            if _DROP_IT.match(text.strip()) or len(text.split()) <= 2 and clear_answer(text) is not None:
+                return say("no", language, request) if request.kind != "open" else None
+            name = re.sub(r"^(?:it'?s|the name is|name is|saved as|i said)\s+|\s+chat$", "", t.split(",")[0], flags=re.I).strip()  # noqa: E501
+            if parse(text) or understands(t) or spoken_fast(text) or not 0 < len(name.split()) <= 4:
+                return None
+            request = replace(request, name=name)
+            if request.kind == "open":
+                return await self.open(call_id, request, language)
+            self._waiting[call_id] = Waiting(request, self.clock())
+            return say("ask_file" if request.kind == "file" else "ask", language, request)
+        if waiting.meant:
+            said = clear_answer(text)
+            if said is None:
+                return None
+            if not said:
+                return say("who", language, waiting.request)
+            if waiting.request.kind == "open":
+                return await self.open(call_id, waiting.request, language)
+            if waiting.request.kind == "file":
+                return await self.ask_file(call_id, waiting.request.text, waiting.request.name, language)
+            return self.ask(call_id, waiting.request, language)
+        if waiting.request.kind == "file" and not waiting.request.text:  # "Which file?"
+            from app.desktop.offline import spoken_fast, understands
+            from app.tools import share
+
+            if _DROP_IT.match(text.strip()) or clear_answer(text) is False:
+                return say("no", language, waiting.request)
+            words = _FILE_IS.sub("", _LEAD.sub("", text.strip().rstrip(".!?। ")))
+            found = share.parse(text)
+            pointed = share._ONLY_POINTS.match(words)  # "the last video"
+            if found is None and not pointed and (parse(text) or understands(text) or spoken_fast(text)
+                                                  or len(words.split()) > 8):
+                return None
+            return await self.ask_file(call_id, found[0] if found else words, waiting.request.name, language)
         if waiting.request.then_send:  # "What should I send?": these are the words, unless it's something else
             from app.desktop.offline import spoken_fast, understands
 
@@ -219,16 +318,32 @@ class LocalWhatsApp:
 
             if parse(text) is None and only_noise(text) and not waiting.again:
                 self._waiting[call_id] = Waiting(request, self.clock(), again=True)  # asked once more, words unchanged
-                return say("again", language, request)
+                return say("again_file" if request.kind == "file" else "again", language, request)
             return None
         if not said:
             return say("no", language, request)
         number = await self._number(request.name)
-        out = (await self._run("send_whatsapp", phone=number, text=request.text) if number
-               else await self._run("send_whatsapp_to", name=request.name, text=request.text))
+        try:
+            if request.kind == "file":
+                out = await self._run("send_whatsapp_file", file=request.text,
+                                      **({"phone": number} if number else {"name": request.name}))
+            else:
+                out = (await self._run("send_whatsapp", phone=number, text=request.text) if number
+                       else await self._run("send_whatsapp_to", name=request.name, text=request.text))
+        except asyncio.CancelledError:  # interrupted halfway: the question still stands
+            self._waiting[call_id] = Waiting(request, self.clock())
+            raise
         if out is None:
             return None
-        return _problem(out) or say("sent", language, request)
+        if near := out.get("did_you_mean"):
+            return self._ask_name(call_id, request, near[0], language)
+        if "no WhatsApp chat called" in str(out.get("error", "")):
+            return self._name_again(call_id, request, str(out["error"]))
+        if out.get("not_seen"):
+            from app.tools.whatsapp import NOT_SEEN
+
+            return NOT_SEEN.get(language, NOT_SEEN["en-IN"])
+        return _problem(out) or say("sent_file" if request.kind == "file" else "sent", language, request)
 
 
 def _problem(out: dict) -> str | None:

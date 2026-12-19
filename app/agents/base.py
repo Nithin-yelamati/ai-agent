@@ -280,10 +280,19 @@ class ToolLoopAgent:
                            data=data, error="max_steps")
 
     def _ask_first(self, messages, calls, risky, steps_left) -> AgentResult:
+        from app.tools import share
+
         self._purge()
+        for n, call in enumerate(calls):  # a file's path as a message becomes the file; a made-up browser is dropped
+            if any(call is r for r in risky):
+                ready = share.prepare(call, self.tools)
+                if isinstance(ready, str):  # "I couldn't find that video. Which file should I send?"
+                    return AgentResult(ok=True, summary=ready)
+                calls[n] = ready
+        risky = [c for c in calls if c.name in self.tools and self.tools[c.name].confirm]
         cid = uuid.uuid4().hex[:10]
         self._pending[cid] = _Pending(messages=messages, calls=calls, steps_left=steps_left)
-        questions = [_format(self.tools[c.name].confirm, c.args) for c in risky]
+        questions = [share.question(c, _format(self.tools[c.name].confirm, c.args)) for c in risky]
         question = " Also, ".join(questions)
         return AgentResult(ok=True, summary=question,
                            needs_confirmation=Confirmation(id=cid, question=question, agent=self.name))
@@ -333,21 +342,28 @@ class ToolLoopAgent:
             log.warning("%s: %s refused, hourly send limit reached", self.name, call.name)
             return capped
         started = time.monotonic()
+        outcome = {"tool": call.name, "error": "it was interrupted"}
+        if call.name in limits.KINDS and (sends := SENDS.get()) is not None:
+            sends.append(outcome)  # so "Sent it" is never said for a message that didn't go
         try:
             out = tool.handler(**args)
             if inspect.isawaitable(out):
                 out = await asyncio.wait_for(out, timeout=tool.timeout)
         except TimeoutError:
+            outcome["error"] = f"{call.name} timed out"
             limits.refund(call.name)
             return {"error": f"{call.name} timed out after {tool.timeout:.0f}s"}
         except Exception as exc:
+            outcome["error"] = str(exc)
             limits.refund(call.name)
             log.exception("%s: tool %s failed", self.name, call.name)
             return {"error": f"{call.name} failed: {exc}"}
         finally:
             log.info("tool agent=%s tool=%s took=%.2fs", self.name, call.name, time.monotonic() - started)
-        if isinstance(out, dict) and out.get("error"):
+        outcome["error"] = str(out["error"]) if isinstance(out, dict) and out.get("error") else ""
+        if outcome["error"]:
             limits.refund(call.name)  # not sent: doesn't count
+            log.info("tool %s didn't work: %s", call.name, str(out["error"])[:160])
         from app.agents.outside_text import label
 
         return label(call.name, out if isinstance(out, dict) else {"result": out})  # where outside text came from
@@ -361,7 +377,11 @@ class ToolLoopAgent:
 # What the owner said for the request being handled (the coordinator sets it). Some tools only make sense when
 # the words ask for them: a mis-heard "Hajar20." was once saved with remember (18 Dec log).
 SAID: contextvars.ContextVar[str] = contextvars.ContextVar("owner_said", default="")
+SENDS: contextvars.ContextVar[list | None] = contextvars.ContextVar("sends", default=None)  # of this request: {"tool", "error"}  # noqa: E501
+ANSWERING: contextvars.ContextVar[bool] = contextvars.ContextVar("owner_answering", default=False)  # to our question
 MUST_SAY = {
+    "play_youtube": r"play|song|music|video|youtube|watch|listen|put on|movie|trailer|sing|bhajan|ప్లే|పాట|వీడియో|యూట్యూబ్|పెట్టు|పెట్టండి|వినిపించ|చూడ|"  # noqa: E501
+                    r"चला|गाना|गाने|गीत|वीडियो|यूट्यूब|बजा|लगा|सुना|paata|pata|gaana|gana|baja|chala|laga|pettu",
     "remember": r"remember|save|note|keep in mind|don'?t forget|గుర్తు|సేవ్|నోట్|याद|सेव|नोट|yaad|gurthu",
 }
 
@@ -369,7 +389,7 @@ MUST_SAY = {
 def said_for(tool: str) -> str | None:
     """None if the owner's words fit `tool` (or aren't known); else why it shouldn't run."""
     need, said = MUST_SAY.get(tool), SAID.get()
-    if need and said and not re.search(need, said, re.IGNORECASE):
+    if need and said and not (tool == "play_youtube" and ANSWERING.get()) and not re.search(need, said, re.IGNORECASE):
         return f"The owner didn't ask for {tool} (they said {said[:80]!r}): don't do it; answer what they said."
     return None
 

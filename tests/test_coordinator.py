@@ -98,7 +98,7 @@ def test_answers_simple_question_itself_with_context():
     assert "Hemanth" in req["system"]
     assert {t["name"] for t in req["tools"]} == {  # routine tools are looked up when needed (tool_search.py)
         "ask_communication_agent", "confirm_action", "find_tool", "run_tool",
-        "save_contact", "find_contact", "delete_contact", "remember", "recall", "forget"}
+        "find_contact", "remember", "recall"}  # the other contact and memory tools come with their words
     ctx = context_of(llm)
     assert ctx["now"] == "Tuesday 01 December 2026, 06:30 PM"
     assert ctx["language"] == "English" and ctx["channel"] == "laptop"
@@ -451,10 +451,10 @@ def test_unrelated_question_does_not_inherit_the_old_request():
 
 def test_too_many_steps_gets_a_clear_spoken_message():
     daily = PlainAgent("daily", "ok")
-    llm = ScriptedLLM(*[call("ask_daily_agent", instruction=f"step {i}") for i in range(6)])
+    llm = ScriptedLLM(*[call("ask_daily_agent", instruction=f"step {i}") for i in range(10)])
     out = collect(brain(llm, [daily]).respond(local("te-IN"), [], "do everything"))
     assert out == ["అదంతా ఒకేసారి పూర్తి చేయలేకపోయాను. ముందు ఏది చేయమంటారు?"]
-    assert len(daily.tasks) == 6
+    assert len(daily.tasks) == 10
 
 
 def test_confirmation_reply_is_always_a_question():
@@ -502,11 +502,10 @@ def test_laptop_coordinator_calls_common_tools_itself_but_phone_does_not():
 
     collect(b.respond(local(), [], "x"))
     names = tool_names(llm, 0)
-    assert {"open_website", "play_youtube", "close_app", "set_reminder", "list_emails"} <= names
-    # open_email / find_file are the laptop coordinator's own tools too, sent when the request needs them
-    assert {"open_email", "find_file"} <= set(b.coordinator.tools)
-    assert not set(b.coordinator.tools) & {"move_file", "fill_form", "send_email", "reply_email", "place_call"}
-    assert {"ask_laptop_agent", "ask_daily_agent"} <= names
+    assert {"open_website", "play_youtube", "close_app"} <= names
+    # every tool of these agents is the laptop coordinator's own, sent when the request needs it (tool_words.py)
+    assert {"open_email", "move_file", "fill_form", "send_email", "place_call"} <= set(b.coordinator.tools)
+    assert not names & {"move_file", "place_call", "ask_laptop_agent", "ask_daily_agent"}  # no second AI for them
 
     collect(b.respond(inbound_owner(), [], "x"))
     assert not tool_names(llm, 1) & {"open_website", "close_app", "set_reminder", "open_email"}
@@ -534,13 +533,13 @@ def test_prompt_says_dont_restart_tasks_on_ok_or_good():
     llm = ScriptedLLM(say("Great."))
     collect(brain(llm).respond(local(), [], "Good."))
     system = llm.requests[0]["system"]
-    assert '"ok", "good"' in system and "Never repeat or start a task" in system
+    assert '"Ok", "good"' in system and "never repeat or start a task" in system
 
 
 def test_prompt_limits_web_search_and_knows_gmail_setup():
     llm = ScriptedLLM(say("ok"))
     collect(brain(llm).respond(local(), [], "how do I connect Google?"))
-    system = llm.requests[0]["system"]
+    system = " ".join(llm.requests[0]["system"].split())
     assert "Use web_search only when" in system and "never for questions about you" in system
     assert "python -m app.tools.google" in system and "open_website with the name" in system
 

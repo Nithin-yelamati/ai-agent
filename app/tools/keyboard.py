@@ -19,6 +19,7 @@ MAX_READ = 4000  # returned by read_clipboard
 VK_RETURN = 0x0D
 VK_SHIFT = 0x10
 VK_TAB = 0x09
+VK_BACK = 0x08
 KEYEVENTF_KEYUP = 0x2
 KEYEVENTF_UNICODE = 0x4
 
@@ -125,6 +126,45 @@ def _done(out: dict) -> dict:
     return out
 
 
+# What Jarvis typed and nobody sent yet, in the window it went to: "remove that" takes back exactly this.
+_typed: dict = {"hwnd": 0, "text": ""}
+
+
+def _hwnd() -> int:
+    from app.tools import windows
+
+    try:
+        return windows._front().hwnd
+    except (AttributeError, OSError):  # not Windows
+        return 0
+
+
+def unsent(hwnd: int) -> str:
+    return _typed["text"] if hwnd and _typed["hwnd"] == hwnd else ""
+
+
+def forget_typed() -> None:
+    _typed.update(hwnd=0, text="")
+
+
+async def clear_typed_text() -> dict:
+    """Take back what was typed and not sent. In WhatsApp the whole message box; elsewhere only what Jarvis typed:
+    selecting all would wipe the owner's document."""
+    if not is_windows():
+        return NOT_WINDOWS
+    hwnd = await asyncio.to_thread(_hwnd)
+    text = unsent(hwnd)
+    if "whatsapp" in (await asyncio.to_thread(_shell.foreground_exe)).lower():
+        events = chord(SHORTCUTS["select_all"]) + chord((VK_BACK,))
+    elif text:
+        events = chord((VK_BACK,)) * len(text)
+    else:
+        return {"error": "Nothing I typed is waiting in this window, so I removed nothing."}
+    await asyncio.to_thread(_send, events)
+    forget_typed()
+    return _done({"removed": "what was typed", **({} if text else {"emptied": True})})
+
+
 async def type_text(text: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -136,7 +176,9 @@ async def type_text(text: str) -> dict:
     if ("\n" in text or "\r" in text) and _in_terminal():
         return {"error": "The window in front is a command line, where a new line runs a command. I typed "
                          "nothing. I can type one line without pressing Enter, if the owner wants that."}
+    hwnd = await asyncio.to_thread(_hwnd)
     await asyncio.to_thread(_send, key_events(text))
+    _typed.update(hwnd=hwnd, text=unsent(hwnd) + text)
     return _done({"typed_characters": len(text)})
 
 
@@ -188,6 +230,9 @@ def get_tools() -> list[Tool]:
              "It never presses Enter to send or submit; new lines become line breaks.",
              params(["text"], text={"type": "string", "description": "exactly what to type"}),
              type_text),
+        Tool("clear_typed_text",
+             "Remove what was typed in the app in front and not sent yet ('delete the message', 'remove what you "
+             "typed', 'clear the box'). A message already sent can't be removed.", params(), clear_typed_text),
         Tool("press_shortcut",
              "Press a common shortcut in the app in front: copy, paste, cut, undo, redo, select_all, save, "
              "find, escape, or next_field / previous_field (Tab / Shift+Tab, to move between form boxes).",

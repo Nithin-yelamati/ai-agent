@@ -40,7 +40,7 @@ _TABLE: list[tuple[str, tuple[str, dict]]] = [
     (rf"{_SHUT}\s+{_THIS}{_TAB}|{_THIS}{_TAB}{_TO}\s*{_SHUT}{_DO}", ("tab", {"action": "close"})),
     (rf"(?:(?:go|switch|move|change)\s+to\s+)?(?:the\s+)?{_PREVIOUS}\s+{_TAB}{_TO}{_GO}?{_DO}", ("tab", {"action": "previous"})),
     (rf"(?:(?:go|switch|move|change)\s+to\s+)?(?:the\s+)?(?:{_NEXT}|other)\s+{_TAB}{_TO}{_GO}?{_DO}", ("tab", {"action": "next"})),
-    (rf"{_CHANGE}\s+(?:the\s+|my\s+)?{_TAB}|{_TAB}{_TO}\s*{_CHANGE}{_DO}", ("tab", {"action": "next"})),
+    (rf"switch\s+(?:the\s+|my\s+)?(?:cap|tap|tape|top)|{_CHANGE}\s+(?:the\s+|my\s+)?{_TAB}|{_TAB}{_TO}\s*{_CHANGE}{_DO}", ("tab", {"action": "next"})),
     # windows
     (rf"{_CHANGE}\s+(?:the\s+)?{_WINDOW}|{_WINDOW}{_TO}\s*{_CHANGE}{_DO}|switch back|(?:go to\s+)?(?:the\s+)?(?:{_NEXT}|{_PREVIOUS}|other)\s+{_WINDOW}{_TO}{_GO}?{_DO}|alt\s*\+?\s*tab",
      ("window", {"action": "switch"})),
@@ -91,6 +91,8 @@ def window_command(text: str) -> tuple[str, dict] | None:
         if 1 <= number <= 8:
             return "tab", {"action": "go_to", "number": number}
     if (m := _NAMED.fullmatch(t)) and (name := (m["a"] or m["b"] or m["c"] or "").strip()):
+        if re.fullmatch(rf"(?:(?:the|this|that|other|another)\s+)*{_TAB}", name, _I):
+            return "tab", {"action": "next"}  # "switch to the tab"
         return "tab_to", {"name": name}
     return None
 

@@ -30,8 +30,9 @@ COMMON_KEYTERMS = [
 
 
 def static_keyterms(settings: Settings) -> list[str]:
+    """The owner's own words (LOCAL_KEYTERMS), then the common ones; misheard.hint_words() puts the commands between."""
     extra = [t.strip() for t in settings.local_keyterms.split(",") if t.strip()]
-    return [settings.owner_name, *extra, *COMMON_KEYTERMS]
+    return list(dict.fromkeys([settings.owner_name, *extra, *COMMON_KEYTERMS]))
 
 
 def _unwrap(brain):
@@ -79,7 +80,11 @@ def contact_keyterm_source(brain):
 
     async def load() -> list[str]:
         contacts = await store.list_contacts(user_id)
-        return [n for c in contacts for n in c.names() if n]
+        from app.tools.whatsapp import known_chats, remember_names
+
+        remember_names(contacts)
+        names = [n for c in contacts for n in c.names() if n]
+        return list(dict.fromkeys([*names, *known_chats()[-30:]]))  # "Nithin home" was heard as "meeting home"
 
     return load
 
@@ -272,17 +277,22 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         brain = OfflineFallbackBrain(brain)
     start_telegram_bot(settings, brain)
     if voice_out:
-        from app.desktop.audio import SpeakerOutput
+        from app.desktop.audio import NoSpeaker, open_speaker
         from app.voice.tts import ElevenLabsTTS, tts_models_by_language
 
         rate = settings.local_tts_sample_rate
-        output = SpeakerOutput(rate, _device(args.output_device))
+        output = open_speaker(rate, _device(args.output_device))
         tts = ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id,
                             settings.elevenlabs_model, output_format=f"pcm_{rate}",
                             models_by_language=tts_models_by_language(settings))
         from app.voice.free_voice import with_free_voice
 
         tts = with_free_voice(tts, rate)  # keeps talking when ElevenLabs credits run out
+        silent = isinstance(output, NoSpeaker)
+        if silent:
+            tts = NullTTS()  # nobody would hear it: the answers are shown (run_background's status)
+        if extra_status is not None:
+            extra_status("speaker", "none" if silent else "ok")
     else:
         output, tts = NullOutput(), NullTTS()
 
@@ -527,7 +537,7 @@ async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.
         return  # muted from the tray or paused by voice: ignore the wake word
     if detector is not None and assistant.state is not State.LISTENING:
         if await asyncio.to_thread(detector.process, frame):
-            await assistant.on_wake()
+            await assistant.on_wake(getattr(detector, "said_after", None) or [])
             return
     await assistant.on_audio(frame)
 
@@ -587,9 +597,20 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
     jarvis_self.QUIT_HOOK["quit"] = controls.quit  # "quit Jarvis" by voice (asked first)
     greeted = False
 
+    silent = False
+
     def status(kind: str, text: str) -> None:
-        nonlocal greeted
+        nonlocal greeted, silent
         tray.on_status(kind, text)
+        if kind == "speaker":
+            if text == "none" and not silent:
+                tray.notify("Windows can't use the speaker. I show my answers here. To fix it, right-click my icon and "
+                            "choose Repair sound.")
+            elif text == "ok" and silent:
+                tray.notify("The speaker works again.")
+            silent = text == "none"
+        elif kind == "assistant" and silent:
+            tray.notify(text[:250])
         if kind == "state" and text == State.IDLE.value and not greeted:
             greeted = True
             tray.notify('Ready. Say "hey Jarvis".')
@@ -599,6 +620,9 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
         tray.set_state("error")
         tray.notify("No microphone found. Plug in or connect a headset and Jarvis will start.")
 
+    from app.desktop.sound_repair import SoundRepair
+
+    repairing = asyncio.ensure_future(SoundRepair(tray.notify, controls.repair_sound).watch())
     device = _device(args.input_device)
     attempt = 0
     try:
@@ -646,6 +670,7 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
             except asyncio.CancelledError:
                 break
     finally:
+        repairing.cancel()
         tray.stop()
         await stop_call_server()  # also closes the Cloudflare tunnel
     log.info("Jarvis stopped")

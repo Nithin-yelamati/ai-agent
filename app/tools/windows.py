@@ -200,6 +200,60 @@ Start-Sleep -Milliseconds 150
 """
 
 
+WHEEL_NOTCHES, WHEEL_SETTLE = 5, 0.5
+
+
+def _wheel(box: tuple[int, int, int, int], across: float, notches: int) -> None:
+    """Turn the mouse wheel over the window, then put the pointer back."""
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32, was = ctypes.windll.user32, wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(was))
+    left, top, right, bottom = box
+    user32.SetCursorPos(int(left + across * (right - left)), int(top + 0.5 * (bottom - top)))
+    for _ in range(abs(notches)):
+        user32.mouse_event(0x0800, 0, 0, 120 if notches > 0 else -120, 0)
+        time.sleep(0.03)
+    time.sleep(0.1)
+    user32.SetCursorPos(was.x, was.y)
+
+
+def _picture(box: tuple[int, int, int, int], across: float) -> bytes:
+    """A small grey picture of the part that should move, to see if it did."""
+    from PIL import ImageGrab
+
+    left, top, right, bottom = box
+    middle, half = left + across * (right - left), 0.25 * (right - left)
+    area = (int(middle - half), int(top + 0.2 * (bottom - top)), int(middle + half), int(top + 0.8 * (bottom - top)))
+    return ImageGrab.grab(bbox=area, all_screens=True).convert("L").resize((64, 64)).tobytes()
+
+
+def _moved(before: bytes, after: bytes) -> bool:
+    return sum(abs(a - b) for a, b in zip(before, after, strict=False)) > 2 * max(len(before), 1) / 2
+
+
+async def _scroll_by_wheel(direction: str) -> dict:
+    from app.tools import screen
+
+    front = await asyncio.to_thread(_front)
+    if not front or front.kind in DESKTOP:
+        return {"error": "There's nothing to scroll in this window."}
+    across = 0.65 if "whatsapp" in front.title.lower() else 0.5  # WhatsApp: the chat, not the list on the left
+    try:
+        box = await asyncio.to_thread(screen._window_box)
+        before = await asyncio.to_thread(_picture, box, across)
+        await asyncio.to_thread(_wheel, box, across, WHEEL_NOTCHES if direction == "up" else -WHEEL_NOTCHES)
+        await asyncio.sleep(WHEEL_SETTLE)
+        after = await asyncio.to_thread(_picture, box, across)
+    except (LookupError, OSError, ImportError) as exc:
+        return {"error": f"I couldn't scroll this window ({exc})."}
+    if not _moved(before, after):
+        return {"error": "It's at the top already." if direction == "up" else "It's at the bottom already."}
+    return {"scrolled": direction}
+
+
 async def scroll_window(direction: str = "down") -> dict:
     """Scroll the window in front by a page (File Explorer, Settings, any app; a browser has browser_control)."""
     if not is_windows():
@@ -212,8 +266,8 @@ async def scroll_window(direction: str = "down") -> dict:
     except TimeoutError:
         return {"error": "The window took too long to answer."}
     said = (out.stdout.strip().splitlines() or [""])[-1].replace(",", ".").split()
-    if len(said) != 2:
-        return {"error": "There's nothing to scroll in this window."}
+    if len(said) != 2:  # WhatsApp and other web-made apps don't tell Windows what can scroll: the mouse wheel does it
+        return await _scroll_by_wheel(direction)
     was, now = float(said[0]), float(said[1])
     if was == now:
         return {"error": "It's at the top already." if direction == "up" else "It's at the bottom already."}
