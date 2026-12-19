@@ -73,12 +73,10 @@ def _in_temp(path: Path) -> bool:
 
 
 def _off_limits_roots() -> list[Path]:
-    """Windows, the installed programs, AppData, and Jarvis's (and AI Lite's) code and data."""
+    """Windows, the installed programs, AppData, and Jarvis's own code and data."""
     roots = [Path(v) for k in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
              if (v := os.environ.get(k))]
     roots += [home() / "AppData", _JARVIS_CODE, Path(os.environ.get("AGENT_DATA_DIR") or home() / ".ai-agent")]
-    if ailite := os.environ.get("AILITE_BACKEND"):
-        roots.append(Path(ailite).expanduser())
     return [_real(r) for r in roots]
 
 

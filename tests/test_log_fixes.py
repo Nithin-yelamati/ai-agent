@@ -973,14 +973,14 @@ def test_a_backup_key_answers_when_the_first_has_used_todays_requests_and_the_fi
 
 def test_todays_limit_is_said_plainly_and_the_laptops_brain_goes_first(monkeypatch):
     from app.agents import coordinator, gemini
-    from app.desktop import ailite
     from app.desktop.offline import _ai_down_messages
+    from app.desktop.offline_brain import LocalFirst
 
     error = f"llm_error: {gemini.OutForToday()}"
     assert coordinator._is_daily_limit(error) and coordinator._is_rate_limit(error)
     assert "today's free limit" in coordinator.OUT_FOR_TODAY["en-IN"]
-    assert coordinator.OUT_FOR_TODAY["te-IN"] in _ai_down_messages()  # AI Lite rescues the command
-    first = ailite.AILiteFirst(primary=None, clock=lambda: 0.0)
+    assert coordinator.OUT_FOR_TODAY["te-IN"] in _ai_down_messages()  # the laptop rescues a simple command
+    first = LocalFirst(primary=None, clock=lambda: 0.0)
     monkeypatch.setitem(gemini._OUT, "until", 0.0)
     assert not first.gemini_struggling()
     monkeypatch.setitem(gemini._OUT, "until", gemini.time.monotonic() + 600)

@@ -128,11 +128,19 @@ def test_with_no_ai_a_message_is_read_back_and_sent_only_on_yes():
     assert r.ran == [("send_whatsapp", {"phone": DADDY[1], "text": "hi"})]
     say(b, "yes")  # once only
     assert len(r.ran) == 1
-    # no internet at all: the same; by name when the number isn't saved
-    off = brain(r, online=False)
-    assert say(off, "message Nithin that call me") == ['Should I send "call me" to Nithin on WhatsApp?']
-    assert say(off, "yes") == ["Sent it to Nithin."]
+    # by name when the number isn't saved
+    assert say(b, "message Nithin that call me") == ['Should I send "call me" to Nithin on WhatsApp?']
+    assert say(b, "yes") == ["Sent it to Nithin."]
     assert r.ran[-1] == ("send_whatsapp_to", {"name": "Nithin", "text": "call me"})
+
+
+def test_with_no_internet_nothing_is_ever_sent():
+    r = Runner()
+    off = brain(r, online=False, contacts=[DADDY])
+    for said in ("message daddy that call me", "send hi to daddy on whatsapp"):
+        assert say(off, said) == ["There's no internet, so I can't send messages now."]
+        say(off, "yes")
+    assert r.ran == []
 
 
 def test_with_the_ai_working_it_handles_messages_and_a_near_name_is_never_used():
@@ -150,16 +158,6 @@ def test_the_locked_laptop_opens_no_chat(monkeypatch):
     r = Runner()
     say(brain(r, contacts=[DADDY]), "open daddy chat")
     assert r.ran == []
-
-
-def test_the_laptops_model_never_says_it_cant_for_these(monkeypatch):
-    from app.desktop import ailite
-
-    monkeypatch.setenv("AILITE_KEY", "k")
-    monkeypatch.delenv("AILITE_BRAIN", raising=False)
-    first = ailite.AILiteFirst(types.SimpleNamespace(), chat=lambda *a: pytest.fail("the model was asked"))
-    ctx = CallContext(call_id="c1", direction="local", language="en-IN", from_number="local", to_number="local")
-    assert asyncio.run(first._chat_reply(ctx, "send hi to daddy on whatsapp")) is None
 
 
 def test_open_a_chat_and_send_a_message_asks_what_then_reads_it_back():

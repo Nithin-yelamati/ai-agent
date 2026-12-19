@@ -97,9 +97,8 @@ def no_watchers(monkeypatch):
     monkeypatch.setattr("app.tools.files.fixed_drives", lambda: [])  # a folder by name: never walk the real drives
     for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front
         monkeypatch.setattr(f"{where}.bring_to_front", lambda process="", title="": "")
-    monkeypatch.setenv("AILITE_BRAIN", "off")  # never the real AI Lite server (test_ailite turns it on)
     monkeypatch.setenv("PIPER_DOWNLOAD", "off")  # never fetch the offline voices (~128 MB) in a test
-    monkeypatch.setenv("AILITE_BACKUP", "off")  # nor its online providers (test_ailite_llm uses a fake gateway)
+    monkeypatch.setenv("BACKUP_LLM", "off")  # never a real online provider (test_backup_llm uses a fake one)
 
     async def no_page_text(limit=60000):
         return {"error": "No browser is open."}

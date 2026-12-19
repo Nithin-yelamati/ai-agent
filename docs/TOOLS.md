@@ -241,7 +241,15 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   battery, the time...) also run at once when online, without waiting for the AI, in English, Telugu or Hindi. A command has to be the whole sentence, so "what's the time in London"
   waits for the AI instead of getting the local time.
   Risky commands never run offline.
-  **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),
+- **Said any other way** (`app/desktop/offline_brain.py`, `OFFLINE_BRAIN=off` switches it off): offline, and for two
+  minutes after Gemini failed or was slow, 35 simple commands are understood by rules on the laptop, in English,
+  Telugu, Hindi and mixed: "remind me in half an hour to call amma", "सुबह छह बजे का alarm set कर दो", "YouTube open చెయ్యి".
+  Nothing to download, about 1 ms. Anything unsure is left to Gemini. Never done from here: sending, closing apps,
+  deleting, Wi-Fi off, sleep, restart, shut down, or several things at once. With no internet no message is sent, not
+  even after a "yes". The test sentences and scores: [brain/README.md](../brain/README.md).
+- **When Gemini can't answer but there is internet** (today's free limit, an outage): the same request goes to the
+  free providers with a key in `.env` (`GROQ_API_KEY`, ...; `app/agents/backup_llm.py`). Groq refuses most VPNs.
+- **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),
   and it can still hear you once offline listening is set up (`app/voice/offline_stt.py`, Vosk on the laptop,
   40-60 MB a language): `pip install vosk`, then unzip a small model from alphacephei.com/vosk/models into
   `~/.ai-agent/vosk/en` (Indian English: `vosk-model-small-en-in-0.4`; Telugu `vosk-model-small-te-0.42` into

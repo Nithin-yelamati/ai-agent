@@ -303,7 +303,7 @@ def live(monkeypatch):
     from dotenv import load_dotenv
 
     load_dotenv(".env", override=False)
-    monkeypatch.setenv("AILITE_BRAIN", "off")  # the online path: Gemini
+    monkeypatch.setenv("OFFLINE_BRAIN", "off")  # the online path: Gemini
     from app.agents.gemini import GeminiLLM
 
     real_generate = GeminiLLM.generate
