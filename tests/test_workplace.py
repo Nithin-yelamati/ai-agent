@@ -160,6 +160,7 @@ def chat_open(monkeypatch, desk):
     desk["keys"], desk["online"], desk["sent"] = [], True, []
     monkeypatch.setattr(keyboard, "is_windows", lambda: True)
     monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(offline, "_there_is", lambda name: False)  # no app is called "meeting home chat"
     monkeypatch.setattr(windows, "_front", lambda: windows.Front(desk["front"].hwnd, desk["front"].title, "w"))
     monkeypatch.setattr(keyboard, "_send", lambda events: desk["keys"].append(events))
     monkeypatch.setattr("app.tools._shell.foreground_exe", lambda: desk["front"].program)
