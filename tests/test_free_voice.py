@@ -43,6 +43,18 @@ def test_free_voice_when_elevenlabs_refuses_then_skips_it_for_a_while():
     assert eleven.calls == 2  # tried again later (credits may be back)
 
 
+def test_used_up_credits_are_not_asked_about_every_ten_minutes():
+    now = [100.0]
+    eleven, free = Voice(fail="401 quota_exceeded: You have 0 credits remaining"), Voice(b"free")
+    voice = fv.LaptopVoice(eleven, free, clock=lambda: now[0])
+    say(voice)
+    now[0] += 3600
+    assert say(voice) == b"free" and eleven.calls == 1
+    now[0] += fv.NO_CREDITS_SECONDS
+    say(voice)
+    assert eleven.calls == 2
+
+
 def test_half_a_sentence_out_is_not_repeated_by_the_other_voice():
     voice = fv.LaptopVoice(Voice(b"half", fail="reset", fail_after=True), Voice(b"free"))
     with pytest.raises(RuntimeError):
@@ -139,7 +151,7 @@ def test_laptop_voice_remembers_why_elevenlabs_refused_until_it_speaks_again():
     assert asyncio.run(say()) == [b"free"]
     assert "quota_exceeded" in free_voice.voice_state["reason"] and free_voice.voice_state["refused_at"]
     primary.fail = False
-    now[0] = free_voice.SKIP_SECONDS + 1
+    now[0] = free_voice.NO_CREDITS_SECONDS + 1
     assert asyncio.run(say()) == [b"eleven"]
     assert free_voice.voice_state == {"refused_at": None, "reason": ""}
 

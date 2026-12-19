@@ -241,12 +241,17 @@ python -m app.desktop --no-offline        # turn off the offline fallback
   battery, the time...) also run at once when online, without waiting for the AI, in English, Telugu or Hindi. A command has to be the whole sentence, so "what's the time in London"
   waits for the AI instead of getting the local time.
   Risky commands never run offline.
-- **Said any other way** (`app/desktop/offline_brain.py`, `OFFLINE_BRAIN=off` switches it off): offline, and for two
-  minutes after Gemini failed or was slow, 35 simple commands are understood by rules on the laptop, in English,
-  Telugu, Hindi and mixed: "remind me in half an hour to call amma", "सुबह छह बजे का alarm set कर दो", "YouTube open చెయ్యి".
+- **Said any other way** (`app/desktop/offline_brain.py`, `OFFLINE_BRAIN=off` switches it off): simple commands are
+  understood by rules on the laptop, in English, Telugu, Hindi and mixed. The plainest (apps, websites, volume,
+  brightness, alarms, reminders, notes...) always run at once, without waiting for Gemini: about 0.4 s instead of 4. The
+  rest do offline, and for two minutes after Gemini failed or was slow: "remind me in half an hour to call amma", "सुबह छह बजे का alarm set कर दो", "YouTube open చెయ్యి".
   Nothing to download, about 1 ms. Anything unsure is left to Gemini. Never done from here: sending, closing apps,
   deleting, Wi-Fi off, sleep, restart, shut down, or several things at once. With no internet no message is sent, not
   even after a "yes". The test sentences and scores: [brain/README.md](../brain/README.md).
+- **A chat with no online AI** (`app/desktop/offline_chat.py`, `OFFLINE_CHAT=off` switches it off): "how are you",
+  "బాగున్నావా", "कैसे हो" get a short answer from Gemma 3 1B on the laptop, in about 2-3 s. Downloaded once (0.8 GB into
+  `~/.ai-agent/models`); about 1 GB of memory while used, given back after 5 quiet minutes. It only talks: it never
+  gets a request to do something, and a reply that claims or offers to do something isn't said. It can be wrong about facts.
 - **When Gemini can't answer but there is internet** (today's free limit, an outage): the same request goes to the
   free providers with a key in `.env` (`GROQ_API_KEY`, ...; `app/agents/backup_llm.py`). Groq refuses most VPNs.
 - **With no internet at all**: Jarvis still talks, in Windows' own voice (English; `app/voice/windows_voice.py`),

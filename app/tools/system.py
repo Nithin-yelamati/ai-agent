@@ -122,10 +122,20 @@ async def get_brightness() -> int | None:
 async def change_brightness(by: int) -> dict:
     if not is_windows():
         return NOT_WINDOWS
-    now = await get_brightness()
-    if now is None:
+    # read and set in one PowerShell: starting it twice made "reduce the brightness" take 1.2 s (18 Dec log)
+    script = ("$b = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness "
+              "-ErrorAction SilentlyContinue | Select-Object -First 1;"
+              "$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods "
+              "-ErrorAction SilentlyContinue | Select-Object -First 1;"
+              "if (-not $b -or -not $m) { 'unsupported'; exit }"
+              "$to = [Math]::Max(0, [Math]::Min(100, $b.CurrentBrightness + [int]$env:ARG_BY));"
+              "Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness "
+              "-Arguments @{Timeout=1; Brightness=[byte]$to} | Out-Null; $to")
+    out = await powershell(script, by=str(_clamp(by, -100, 100)))
+    level = out.stdout.strip()
+    if not level.isdigit():
         return {"error": "This screen's brightness can't be changed from here (external monitor?)."}
-    return await set_brightness(now + _clamp(by, -100, 100))
+    return {"brightness": int(level)}
 
 
 def _lock() -> bool:

@@ -263,6 +263,7 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
 
     if offline_brain.enabled():  # simple commands on the laptop: offline, and when Gemini struggles
         brain = offline_brain.LocalFirst(brain)
+        offline_brain.offline_chat.download_in_background()  # once: the model that chats when no AI can be reached
     start_routines(brain)
     start_call_server(settings)
     if not args.no_offline:

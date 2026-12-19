@@ -38,6 +38,10 @@ AI_HOST = ("generativelanguage.googleapis.com", 443)
 OFFLINE_HELP = ("I'm offline right now, so I can only do simple things: open an app or a website, change "
                 "the volume or brightness, pause or skip a song, like or subscribe, show the comments, lock the "
                 "laptop, take a screenshot, set a quick reminder, or add a note or to-do.")
+OFFLINE_HELP_IN = {
+    "te-IN": "ఇంటర్నెట్ లేదు. ఇప్పుడు యాప్స్ ఓపెన్ చేయడం, వాల్యూమ్, అలారం, రిమైండర్ లాంటి చిన్న పనులు మాత్రమే చేయగలను.",
+    "hi-IN": "इंटरनेट नहीं है। अभी मैं ऐप खोलना, वॉल्यूम, अलार्म और रिमाइंडर जैसे छोटे काम ही कर सकता हूँ।",
+}
 
 Handler = Callable[[re.Match], Awaitable[str]]
 
@@ -956,7 +960,7 @@ class OfflineFallbackBrain:
             offline_brain = getattr(self.primary, "offline_reply", None)  # the rules of offline_brain.py
             if said is None and not locked and callable(offline_brain):
                 said = await offline_brain(ctx, user_text)
-            yield said or (LOCKED_HELP if locked else OFFLINE_HELP)
+            yield said or (LOCKED_HELP if locked else OFFLINE_HELP_IN.get(ctx.language, OFFLINE_HELP))
             return
         first = True
         async for chunk in self.primary.respond(ctx, history, user_text):

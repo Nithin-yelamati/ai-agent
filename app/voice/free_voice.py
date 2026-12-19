@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 CHUNK = 4096  # bytes of PCM per piece handed to the speaker
 # Why ElevenLabs last refused (for "Jarvis, check yourself"); empty while it speaks.
 voice_state: dict = {"refused_at": None, "reason": ""}
+NO_CREDITS_SECONDS = 6 * 3600.0  # its credits are used up: asking every 10 minutes only delays a reply by a second
 SKIP_SECONDS = 600.0  # after ElevenLabs refuses, use the free voice for 10 minutes before trying again
 
 
@@ -78,13 +79,14 @@ class LaptopVoice:
                     if attempt < self.retries:
                         log.info("voice: %s sent nothing; trying once more", self.name)
                         continue
-                    self._skip_until = self.clock() + self.skip
+                    skip = NO_CREDITS_SECONDS if "quota_exceeded" in str(exc) else self.skip
+                    self._skip_until = self.clock() + skip
                     if self.name == "ElevenLabs":
                         import datetime as dt
 
                         voice_state.update(refused_at=dt.datetime.now(), reason=str(exc))
                     log.warning("voice: %s failed (%s); using the backup voice for %d s", self.name,
-                                (str(exc).splitlines() or [type(exc).__name__])[0], self.skip)
+                                (str(exc).splitlines() or [type(exc).__name__])[0], skip)
         if self.backup is None:
             raise RuntimeError("no voice available")
         async for chunk in self.backup.stream(text, language):

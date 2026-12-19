@@ -1,10 +1,12 @@
-"""Simple commands without Gemini: offline, and while Gemini struggles (Jai Surya).
+"""Simple commands without Gemini: the plainest ones always, the rest offline or while Gemini struggles (Jai Surya).
 
     brain = LocalFirst(brain)
 
-Gemini stays first. When it can't answer (no internet, today's limit used up, too slow lately), a simple command is
-understood on the laptop by rules (app/desktop/offline_commands.py: no model, about 1 ms, nothing to download) and run
-with Jarvis's own tools: the same argument checks, send limits and activity log as always.
+A simple command is understood on the laptop by rules (app/desktop/offline_commands.py: no model, about 1 ms) and run
+with Jarvis's own tools: the same argument checks, send limits and activity log as always. INSTANT ones never wait for
+the AI (0.4 s instead of ~4 s, measured in Jarvis's log); the others are done here when Gemini can't answer (no
+internet, today's limit used up, too slow lately). Anything that isn't a command then gets a short answer from the
+laptop's own chat model (app/desktop/offline_chat.py).
 
 Never from here: anything that asks first (Tool.confirm), anything in NEVER, several steps at once, anything while
 Windows is locked, and anything not said at the laptop. Those wait for Gemini. OFFLINE_BRAIN=off switches it off.
@@ -18,6 +20,7 @@ import logging
 import os
 import time
 
+from app.desktop import offline_chat
 from app.desktop.offline_commands import understand
 
 log = logging.getLogger(__name__)
@@ -28,6 +31,12 @@ STRUGGLE_FOR = 120.0
 # Sending, closing, switching off: never without the AI that asks first (most of these have Tool.confirm too).
 NEVER = frozenset({"send_to_my_phone", "shutdown_computer", "restart_computer", "sleep_computer", "close_app",
                    "set_wifi"})
+
+# Done at once, also when Gemini is fine: one clear meaning, a fixed reply, and easy to take back.
+INSTANT = frozenset({
+    "open_app", "open_website", "switch_to_app", "set_volume", "change_volume", "toggle_mute", "set_brightness",
+    "change_brightness", "set_bluetooth", "take_screenshot", "lock_screen", "set_alarm", "set_reminder", "add_todo",
+    "add_note", "web_search", "play_youtube"})
 
 
 def enabled() -> bool:
@@ -50,8 +59,8 @@ def find_tool(brain, name: str):
 class LocalFirst:
     """Brain wrapper: the real brain, with simple commands done here when it can't or is struggling."""
 
-    def __init__(self, primary, understand=understand, clock=time.monotonic) -> None:
-        self.primary, self.understand, self.clock = primary, understand, clock
+    def __init__(self, primary, understand=understand, clock=time.monotonic, chat=offline_chat.reply) -> None:
+        self.primary, self.understand, self.clock, self.chat = primary, understand, clock, chat
         self._struggling_until = 0.0
 
     def __getattr__(self, name: str):  # memory, llm, announce, stop_background, ... stay the real brain's
@@ -69,7 +78,8 @@ class LocalFirst:
         return bool(out_for_now()) or self.clock() < self._struggling_until
 
     async def respond(self, ctx, history, user_text: str):
-        if self.gemini_struggling() and (reply := await self._command(ctx, user_text, online=True)):
+        only = None if self.gemini_struggling() else INSTANT
+        if reply := await self._command(ctx, user_text, online=True, only=only):
             yield reply
             return
         started, first = self.clock(), True
@@ -78,7 +88,7 @@ class LocalFirst:
                 first = False
                 # "too many requests" for THIS command too: it may still be one we can do
                 down = self._note(out, self.clock() - started)
-                if down and (rescued := await self._command(ctx, user_text, online=False)):
+                if down and (rescued := await self.offline_reply(ctx, user_text)):
                     yield rescued
                     return
             yield out
@@ -96,15 +106,16 @@ class LocalFirst:
         return down
 
     async def offline_reply(self, ctx, user_text: str) -> str | None:
-        """No internet: the command done here and said with a fixed sentence, or None."""
-        return await self._command(ctx, user_text, online=False)
+        """No AI to ask: the command done here, or a few words back if it wasn't one; None if neither."""
+        if done := await self._command(ctx, user_text, online=False):
+            offline_chat.warm()  # so "thanks, how are you" after it doesn't wait for the model to load
+            return done
+        if ctx.direction != "local" or getattr(ctx, "task", None):
+            return None
+        return await self.chat(user_text, ctx.language or "en-IN", getattr(self.primary, "owner", "") or "")
 
     def _may_answer(self, ctx, user_text: str) -> bool:
         if not enabled() or ctx.direction != "local" or getattr(ctx, "task", None):
-            return False
-        from app.agents.instant import single_request
-
-        if not single_request(user_text):
             return False
         p = self.primary
         get_pending = getattr(p, "_get_pending", None)
@@ -120,12 +131,13 @@ class LocalFirst:
             return False  # "what's the time": Jarvis answers that itself
         return True
 
-    async def _command(self, ctx, user_text: str, *, online: bool) -> str | None:
+    async def _command(self, ctx, user_text: str, *, online: bool, only: frozenset | None = None) -> str | None:
+        """Do the command if it's a simple one (and one of `only`), and say so; None: someone else's to answer."""
         try:
-            if not self._may_answer(ctx, user_text) or await _locked(ctx):
-                return None
             call = self.understand(user_text)
-            if call["tool"] == "none" or call["tool"] in NEVER:
+            if call["tool"] == "none" or call["tool"] in NEVER or (only is not None and call["tool"] not in only):
+                return None
+            if not self._may_answer(ctx, user_text) or await _locked(ctx):
                 return None
             runner, tool = find_tool(self.primary, call["tool"])
             if tool is None or getattr(tool, "confirm", None):  # unknown here, or needs a yes: Gemini asks

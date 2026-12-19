@@ -39,7 +39,11 @@ class Runner:
         return self.answer
 
 
-def brain(runner, *replies, clock=None):
+async def no_chat(text, language, owner):
+    return None
+
+
+def brain(runner, *replies, clock=None, chat=no_chat):
     said = list(replies) or ["(Gemini)"]
 
     async def respond(ctx, history, text):
@@ -47,7 +51,7 @@ def brain(runner, *replies, clock=None):
 
     primary = types.SimpleNamespace(coordinator=runner, respond=respond, _get_pending=lambda cid: None, _inboxes={},
                                     call_llm=None, llm=None)
-    return LocalFirst(primary, **({"clock": clock} if clock else {}))
+    return LocalFirst(primary, chat=chat, **({"clock": clock} if clock else {}))
 
 
 def ctx(language="en-IN", **kw):
@@ -82,15 +86,46 @@ def test_how_are_you_in_telugu_does_nothing():
     assert offline(brain(r), "బాగున్నావా జార్విస్", "te-IN") is None and r.ran == []
 
 
-def test_gemini_goes_first_until_it_struggles_then_comes_back():
+def test_plain_commands_never_wait_for_gemini_the_rest_do_until_it_struggles():
     now = [100.0]
-    r = Runner("set_volume")
-    b = brain(r, RATE_LIMITED["en-IN"], "(Gemini)", clock=lambda: now[0])
-    assert say(b, "volume 40") != ["(Gemini)"] and len(r.ran) == 1  # this same command is done at once
-    assert say(b, "volume 30") != ["(Gemini)"] and len(r.ran) == 2  # struggling: here first
+    r = Runner("set_volume", "get_weather")
+    b = brain(r, "(Gemini)", RATE_LIMITED["en-IN"], "(Gemini)", clock=lambda: now[0])
+    assert say(b, "volume 40") != ["(Gemini)"] and r.ran == [("set_volume", {"level": 40})]
+    assert say(b, "is it going to rain") == ["(Gemini)"] and len(r.ran) == 1  # Gemini words this better
+    assert say(b, "is it going to rain") != ["(Gemini)"] and len(r.ran) == 2  # it can't now: this one is done here
+    assert say(b, "will it rain today") != ["(Gemini)"] and len(r.ran) == 3  # struggling: here first
     assert say(b, "who won the match") == ["(Gemini)"]  # not a command: still asked
     now[0] += offline_brain.STRUGGLE_FOR + 1
-    assert say(b, "volume 50") == ["(Gemini)"] and len(r.ran) == 2
+    assert say(b, "is it going to rain") == ["(Gemini)"] and len(r.ran) == 3
+
+
+def test_yes_to_geminis_question_and_a_running_request_stay_geminis():
+    r = Runner("set_volume")
+    b = brain(r)
+    b.primary._get_pending = lambda cid: {"question": "Which volume?"}
+    assert say(b, "volume 40") == ["(Gemini)"] and r.ran == []
+
+
+def test_after_in_hindi_and_telugu_is_one_request():
+    r = Runner("set_reminder")
+    assert offline(brain(r), "दस मिनट बाद पानी पीना याद दिलाना", "hi-IN")
+    assert offline(brain(r), "పది నిమిషాల తర్వాత నీళ్ళు తాగాలి అని గుర్తు చెయ్యి", "te-IN")
+    assert [a["in_minutes"] for _, a in r.ran] == [10, 10]
+
+
+def test_with_no_ai_talk_gets_a_few_words_back():
+    asked = []
+
+    async def chat(text, language, owner):
+        asked.append((text, language))
+        return "బాగున్నాను."
+
+    r = Runner("set_volume")
+    b = brain(r, RATE_LIMITED["te-IN"], chat=chat)
+    assert say(b, "బాగున్నావా", ctx("te-IN")) == ["బాగున్నాను."] and asked == [("బాగున్నావా", "te-IN")]
+    assert offline(b, "బాగున్నావా", "te-IN") == "బాగున్నాను."
+    assert offline(b, "volume 40") and len(asked) == 2  # a command never reaches it
+    assert say(b, "hello there", ctx(direction="inbound", from_number="+91")) == [RATE_LIMITED["te-IN"]]
 
 
 def test_a_slow_turn_hands_over_and_a_failed_tool_goes_to_gemini():
@@ -98,7 +133,7 @@ def test_a_slow_turn_hands_over_and_a_failed_tool_goes_to_gemini():
     r = Runner("open_app", answer={"error": "I couldn't find it"})
     b = brain(r, clock=lambda: now[0])
     assert not b._note("(Gemini)", offline_brain.SLOW_TURN + 1) and b.gemini_struggling()
-    assert say(b, "open discord") == ["(Gemini)"] and len(r.ran) == 1
+    assert say(b, "open discord") == ["(Gemini)"] and len(r.ran) == 1  # it may know better
 
 
 @pytest.mark.parametrize("said", [
