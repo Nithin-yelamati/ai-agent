@@ -111,6 +111,12 @@ def no_watchers(monkeypatch):
         return True
 
     monkeypatch.setattr(whatsapp, "_seen_in_chat", seen)  # (test_sent_is_seen.py tests the real one)
+    async def no_clipboard(path):
+        return True
+
+    monkeypatch.setattr("app.tools.files._to_windows_clipboard", no_clipboard)  # never the owner's clipboard
+    monkeypatch.setattr("app.tools.share.to_clipboard", no_clipboard)
+    monkeypatch.setattr(whatsapp, "NAMES", {})
     monkeypatch.setattr(whatsapp, "opened", {"chat": ""})
     monkeypatch.setattr(keyboard, "_typed", {"hwnd": 0, "text": ""})
     monkeypatch.setattr(windows, "_show", lambda hwnd, how: None)

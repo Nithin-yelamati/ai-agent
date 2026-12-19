@@ -818,12 +818,23 @@ async def delete_file(path: str) -> dict:
     return {"deleted": source.name, "note": "It's in the Recycle Bin if you need it back."}
 
 
+async def _to_windows_clipboard(path: Path) -> bool:
+    """So "paste" in any app gets this file (19 Dec: it pasted the old screenshot)."""
+    if sys.platform != "win32":
+        return False
+    out = await powershell("Set-Clipboard -LiteralPath $env:ARG_PATH", path=str(path))
+    return out.returncode == 0
+
+
 async def cut_or_copy_file(path: str, cut: bool = False) -> dict:
     """'Cut this file' / 'copy the report': remembered for paste_file."""
     source = _existing(path)
     if isinstance(source, dict):
         return source
     _clipboard.update(path=source, cut=bool(cut))
+    if not cut and await _to_windows_clipboard(source):
+        return {"copied": source.name, "note": "It's on the clipboard: press_shortcut paste puts it in "
+                                               "the app in front; paste_file puts it in a folder."}
     return {"cut" if cut else "copied": source.name, "note": "Say where to paste it."}
 
 

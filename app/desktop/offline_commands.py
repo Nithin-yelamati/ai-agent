@@ -87,7 +87,7 @@ NEEDS = {
     "complete_todo": lambda t: not re.search(r"\bemail|\bhow\b|call is", t, _I),
     "cancel_shutdown": lambda t: re.search(r"shut|restart|reboot|షట్|రీస్టార్ట్|शट|रीस्टार्ट", t, _I),
     "send_to_my_phone": lambda t: re.search(r"send|text|message|pampu|bhej|పంపు|भेज", t, _I),
-    "find_file": lambda t: not re.search(r"\bsave\b|that's|showing|how many|couldn't|profile|ప్రొఫైల్|^(?:open|start|send|launch)\b|explorer|ఎక్స్ప్లోరర్|ఓపెన్|खोल|internet|online|google|\bweb\b|గూగుల్|ఇంటర్నెట్|गूगल|song|పాట", t, _I) and (
+    "find_file": lambda t: not re.search(r"\bi have\b|\buse (?:that|it)\b|whats\s?app|\bsave\b|that's|showing|how many|couldn't|profile|ప్రొఫైల్|^(?:open|start|send|launch)\b|explorer|ఎక్స్ప్లోరర్|ఓపెన్|खोल|internet|online|google|\bweb\b|గూగుల్|ఇంటర్నెట్|गूगल|song|పాట", t, _I) and (
         re.search(r"file|folder|desktop|download|document|pictures?\b|pdf|where|ekkada|kahan|kaha\b|my\b|ఫైల్|ఎక్కడ|डाउनलोड|फाइल|कहाँ|कहां|డౌన్లోడ్|డెస్క్|నా ", t, _I)
         or re.search(r"^(?:find|look for|locate)\b", t, _I)),
     "web_search": lambda t: not re.search(r"google account|\b(?:kholo|teruvu|band|close|window|chrome (?:open|kholo)|maps|drive)\b|\bfile\b|ఫైల్|फाइल|\b(?:my|in) (?:downloads|documents|desktop|pictures)|(?:downloads|desktop|documents|pictures) (?:lo|mein|me|for)\b", t, _I) and
@@ -108,7 +108,7 @@ NEEDS = {
     "find_contact": lambda t: re.search(r"number|nambar|contact|నంబర్|నెంబర్|नंबर|नम्बर|కాంటాక్ట్", t, _I) and not re.search(r"save|yaad|gurthu|note|remember|add|సేవ్|గుర్తు|सेव|याद|locker|bike|house|room|page", t, _I),
     "morning_briefing": lambda t: not re.search(r"everyone|\btype\b|\bsend\b", t, _I),
     "lock_screen": lambda t: not re.search(r"locker|unlock|after|door|clock", t, _I) or re.search(r"\block\b.*(?:screen|laptop|computer)", t, _I) and not re.search(r"after|unlock", t, _I),
-    "take_screenshot": lambda t: not re.search(r"blurry|folder|open|last|send", t, _I),
+    "take_screenshot": lambda t: not re.search(r"blurry|folder|open|last|send|sent|paste|cop(?:y|ied)|delete|remove|that screen|\byou(?:'ve| have)\b", t, _I),
 }
 # When more than one is possible, the first of these is meant.
 ORDER = [

@@ -31,7 +31,7 @@ ASK_WITHIN = 60.0  # seconds "What should I type?" waits for the words
 
 @dataclass(frozen=True)
 class Here:
-    kind: str  # type | what_to_type | clear | send_typed | say | what_to_say
+    kind: str  # type | what_to_type | clear | unsend | send_typed | say | what_to_say
     text: str = ""
 
 
@@ -76,6 +76,9 @@ _CLEAR = _all(
 # "It is still not sender, so you can, remove the message": half heard, but it can only mean this.
 _CLEAR_LOOSE = re.compile(rf"\bnot\s+(?:yet\s+)?(?:sen[dt]\w*|gone)\b.*\b{_ERASE}\b"
                           rf"|\b{_ERASE}\b.*\b(?:typed|typing|unsent|not\s+sent)\b", re.I)
+# "Delete the message that you sent to daddy": a sent one.
+_UNSEND = re.compile(rf"\b(?:{_ERASE}|unsend)\b.*\b(?:sent|send|went)\b|\bsent\b.*\b(?:{_ERASE}|unsend)\b"
+                     r"|పంపిన.*(?:డిలీట్|తీసేయ్|తొలగించు)|भेजा हुआ.*(?:डिलीट|हटा)|भेजे हुए.*(?:डिलीट|हटा)", re.I)
 _SEND_TYPED = _all(
     rf"send(?:\s+(?:it|this|that|{_THE}{_MSG}))?(?:\s+now)?{_PLACE}?",
     r"send\s+(?:what|whatever)\s+(?:you|i)\s+(?:typed|wrote)",
@@ -85,7 +88,8 @@ _TYPE = _all(
     rf"(?:{_WA}\s?లో\s+)?(?P<text>.+?)\s+(?:అని\s+)?{_TYPE_TE}",
     rf"(?:{_WA}\s+(?:में|पर)\s+)?(?P<text>.+?)\s+{_TYPE_HI}", rf"{_TYPE_HI}\s*[:,]?\s+(?P<text>.+)")
 _SAY = _all(
-    r"(?:send|reply|say|tell\s+(?:him|her|them))(?:\s+(?:him|her|them|back|a\s+message|the\s+message|a\s+reply))?"
+    r"(?:send|reply|say|tell\s+(?:him|her|them))(?:\s+(?:him|her|them|back))?"
+    r"(?:\s+(?:(?:a|the|this)\s+)?(?:message|reply)\b)?"
     r"(?:\s+(?:saying|that|with))?\s*[:,.]?\s+(?P<text>.+?)",
     rf"(?P<text>.+?)\s+అని\s+(?:{_MSG}\s+)?{_SEND_TE}", rf"(?P<text>.+?)\s+(?:{_MSG}\s+)?{_SEND_HI}")
 _AT_THE_END = re.compile(rf"{_PLACE}$", re.I)
@@ -133,6 +137,8 @@ def parse(text: str, *, chat: str = "", typed: bool = False) -> Here | None:
         return Here("what_to_type")
     if (typed or chat) and (_matches(_CLEAR, t) or _CLEAR_LOOSE.search(t)):
         return Here("clear")
+    if (chat or re.search(_WA, t, re.I)) and _UNSEND.search(t) and not re.search(r"\be-?mail|\bgmail|don'?t", t, re.I):
+        return Here("unsend")
     if typed and chat and _matches(_SEND_TYPED, t):
         return Here("send_typed")
     if chat and (_matches(_NOTHING_TO_SAY, t) or _matches(_SEND_TYPED, t) and t.lower() != "send"):
@@ -300,6 +306,10 @@ SAY = {  # en, te, hi
     "emptied": ("I emptied the message box. A message that was already sent, I can't delete.",
                 "మెసేజ్ బాక్స్ ఖాళీ చేశాను. ఇప్పటికే పంపిన మెసేజ్‌ని నేను డిలీట్ చేయలేను.",
                 "मैसेज बॉक्स खाली कर दिया। जो मैसेज जा चुका है, उसे मैं डिलीट नहीं कर सकता।"),
+    "unsend": ("I can't delete a message that was already sent. In WhatsApp, right-click it and choose Delete.",
+               "ఇప్పటికే పంపిన మెసేజ్‌ని నేను డిలీట్ చేయలేను. వాట్సాప్‌లో దానిపై రైట్ క్లిక్ చేసి Delete ఎంచుకోండి.",
+               "जो मैसेज जा चुका है, उसे मैं डिलीट नहीं कर सकता। व्हाट्सएप में उस पर राइट क्लिक करके Delete चुनिए।"),
+    "instead": ("Okay. What should I do instead?", "సరే. బదులుగా ఏం చేయమంటారు?", "ठीक है। फिर क्या करूँ?"),
     "send_typed": ("Sent it.", "పంపాను.", "भेज दिया।"),
     "left": ("Okay, I typed nothing.", "సరే, ఏమీ టైప్ చేయలేదు.", "ठीक है, कुछ टाइप नहीं किया।"),
 }
@@ -314,6 +324,8 @@ async def do(here: Here, place: Workplace, language: str) -> str:
     from app.agents import limits
     from app.tools import keyboard, screen, whatsapp
 
+    if here.kind == "unsend":
+        return say("unsend", language)
     if here.kind == "type":
         out = await keyboard.type_text(here.text)
         return out.get("error") or say("typed" if len(here.text) <= 60 else "typed_long", language, text=here.text)

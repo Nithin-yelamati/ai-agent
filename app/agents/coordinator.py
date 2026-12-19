@@ -215,6 +215,7 @@ GO_AHEAD = {
     "hi-IN": "क्या मैं आगे बढ़ूँ?",
     "te-IN": "ముందుకు వెళ్ళమంటారా?",
 }
+_SAYS_SENT = re.compile(r"\b(?:sent|posted|shared|deleted)\b|పంపాను|పంపించాను|भेज दिया|भेज दी", re.IGNORECASE)
 TOO_MANY_STEPS = {
     "en-IN": "I couldn't finish all of that in one go. What should I do first?",
     "hi-IN": "यह सब एक साथ पूरा नहीं कर पाया। पहले क्या करूँ?",
@@ -708,7 +709,7 @@ FAST_TOOLS = frozenset({
     "quit_jarvis", "what_went_wrong", "check_laptop", "scan_for_viruses", "open_settings",
     "tab_control", "close_tab", "switch_tab_to", "window_control", "open_folder",
     # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
-    "send_whatsapp_to", "send_whatsapp", "read_whatsapp", "open_whatsapp_chat",
+    "send_whatsapp_to", "send_whatsapp", "send_whatsapp_file", "read_whatsapp", "open_whatsapp_chat",
 })
 
 
@@ -1135,7 +1136,10 @@ class CoordinatorBrain:
                 return checked
         if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
-            reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
+            if _SAYS_SENT.search(reply):
+                reply = _confirmations(result)[-1]["question"]
+            else:
+                reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
         return reply
 
     def _told_at_once(self, ctx: CallContext, pending: dict, applied: dict, inbox: Inbox | None) -> str | None:

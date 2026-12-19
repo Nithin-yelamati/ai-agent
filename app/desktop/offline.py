@@ -611,7 +611,7 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?: karo| kar do| cheyyi| chey)?"), _dimmer),
     (_p(r"lock(?: the)?(?: screen| laptop| computer| pc)?"), _lock),
     (_p(r"(?:take a )?screenshot|take a screen ?shot"), _screenshot),
-    (_p(r"(?:take a )?screen ?shot of (?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
+    (_p(r"(?:take a )?screen ?shot (?:of )?(?:this|the|my) (?:window|app)|(?:take a )?window screen ?shot"),
      _window_screenshot),
     (_p(r"(?:take a )?screen ?shot of (?:a|an|the) (?:area|part|region|selection)(?: of the screen)?|"
         r"snip(?: the screen)?|(?:take a )?snip"), _snip),
@@ -952,6 +952,7 @@ NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చ�
 # Nothing to do, and nothing for an AI: "Okay." after "No." (19 Dec: the chat model answered "Hello there").
 _JUST_OK = re.compile(r"^(?:ok(?:ay)?|no|nope|yes|yeah|fine|alright|sure|thanks?(?: you)?|thank you|stop|never ?mind|leave it|"  # noqa: E501
                       r"సరే|ఓకే|వద్దు|అవును|కాదు|థాంక్స్|ఆపు|ठीक है|नहीं|हाँ|हां|शुक्रिया|रुको)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+_ONLY_NO = re.compile(r"^(?:no|nope|not that|no,? not that|వద్దు|కాదు|అది కాదు|नहीं|वो नहीं)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
 _ONLY_OKAY = re.compile(r"^(?:ok(?:ay)?|alright|fine|సరే|ఓకే|ठीक है|ओके)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)
 OKAY = {"en-IN": "Okay.", "te-IN": "సరే.", "hi-IN": "ठीक है।"}
 
@@ -1066,6 +1067,7 @@ class OfflineFallbackBrain:
     async def _here(self, ctx: CallContext, text: str) -> str | None:
         """What is said about the window in front: typing, sending or removing it (app/desktop/workplace.py)."""
         from app.desktop import whatsapp_local, window_words, workplace
+        from app.tools import share, whatsapp
 
         asked = self._ask_words.pop(ctx.call_id, None)
         here = workplace.parse(text, chat=self.place.chat, typed=self.place.typed)
@@ -1075,6 +1077,15 @@ class OfflineFallbackBrain:
             if not (understands(clean(text)) or spoken_fast(text) or window_words.window_command(text)
                     or whatsapp_local.parse(text)):
                 here = workplace.Here("type", text.strip())  # the answer to "What should I type?"
+        if (file := share.parse(text)) is not None and (here is None or here.kind not in ("clear", "unsend", "type")):
+            said, who = file
+            in_chat = self.place.in_whatsapp or re.search(r"whats\s?app|\bchat\b|వాట్సాప్|व्हाट्सएप", text, re.I)
+            giving = not re.search(r"\b(?:paste|attach)\b", text, re.I)  # "paste that photo" in Word is Word's
+            if (who or whatsapp.opened["chat"]) and (in_chat or giving):
+                if not await self.is_online():
+                    return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
+                log.info("a file for WhatsApp, no AI call: %s -> %r", text, said)
+                return await self.whatsapp().ask_file(ctx.call_id, said, who or whatsapp.opened["chat"], ctx.language)
         if here is None or (here.kind != "what_to_type" and whatsapp_local.parse(text)):
             return None
         log.info("in %s, no AI call: %s -> %s", self.place.describe() or "the window in front", text, here.kind)
@@ -1130,6 +1141,13 @@ class OfflineFallbackBrain:
                 if _ONLY_OKAY.match(user_text.strip()) and not last.rstrip().endswith(("?", "？")):
                     yield OKAY.get(ctx.language, OKAY["en-IN"])  # 19 Dec: the AI was asked for a "Sure, sir."
                     return
+                if _ONLY_NO.match(user_text.strip()) and last and not last.rstrip().endswith(("?", "？")):
+                    from app.desktop import workplace  # 19 Dec: "No." made the AI open another folder
+
+                    yield workplace.say("instead", ctx.language)
+                    return
+                if chat is not None and chat.kind == "send" and self.place.in_whatsapp:
+                    chat.sure = True  # WhatsApp is in front: it's a WhatsApp message
                 if (done := await self._here(ctx, user_text)) is not None:
                     yield done
                     return

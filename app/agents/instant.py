@@ -33,15 +33,20 @@ def _browser(result: dict) -> str:
     return f" in {b.title()}" if isinstance(b, str) and b and b != "default" else ""
 
 
-SENDS = {"send_whatsapp_to", "send_whatsapp"}  # after the owner's yes: "Sent it to ...", in the tool's own words
+# After the owner's yes: "Sent it to ...", in the tool's own words
+SENDS = {"send_whatsapp_to", "send_whatsapp", "send_whatsapp_file"}
 
 INSTANT_REPLIES: dict[str, Reply] = {
     "send_whatsapp_to": lambda a, r: r.get("not_seen") or f"Sent it to {r['sent_whatsapp_to']}."
     if r.get("sent_whatsapp_to") else None,
+    "send_whatsapp_file": lambda a, r: r.get("not_seen") or f"Sent {r['said']} to {r['sent_whatsapp_to']}."
+    if r.get("sent_file") else None,
     "send_whatsapp": lambda a, r: r.get("not_seen") or "Sent it." if r.get("sent_whatsapp_to") else None,
     "type_text": lambda a, r: (f'Typed "{a["text"]}".' if len(a.get("text", "")) <= 60 else "Typed it.")
     if r.get("typed_characters") and a.get("text") and not r.get("not_done") else None,
-    "clear_typed_text": lambda a, r: "Removed what was typed." if r.get("removed") else None,
+    "clear_typed_text": lambda a, r: ("I emptied the message box. A message that was already sent, I can't "
+                                       "delete." if r.get("emptied") else "Removed what was typed.")
+    if r.get("removed") else None,
     "open_app": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
     "close_app": lambda a, r: f"Closed {r['closed']}." if r.get("closed") else None,
     "switch_to_app": lambda a, r: f"Switched to {a.get('name') or 'it'}." if r.get("switched_to") else None,

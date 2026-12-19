@@ -8,7 +8,7 @@ tools better that way). Sending anything to another person asks the user first.
 from __future__ import annotations
 
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
-from app.tools import briefing, google, notes, reminders, telegram, whatsapp
+from app.tools import briefing, google, notes, reminders, share, telegram, whatsapp
 
 INSTRUCTIONS = """You are the Daily agent of {owner}'s personal assistant. You handle {owner}'s
 reminders and alarms, notes and to-do list, weather and news, the morning briefing, Google
@@ -40,6 +40,7 @@ Rules:
   a number, send_whatsapp. If {owner} didn't say what to send, ask "What should I send?" first;
   never make the words up. It uses the WhatsApp app; when {owner} names a browser ("on WhatsApp in
   Chrome", "WhatsApp Web in Edge") pass it as browser, and it uses WhatsApp Web there.
+  A file (screenshot, photo, video, document) goes with send_whatsapp_file, never its path as a message.
   "What did Ravi say on WhatsApp?" / "read my WhatsApp from Amma": read_whatsapp, then say the latest
   few messages briefly (who said what), not the whole screen. If several chats match, read out their
   names and ask which one; if it isn't logged in, say what the tool said.
@@ -53,7 +54,7 @@ Rules:
 
 def daily_tools() -> list[Tool]:
     return (reminders.get_tools() + notes.get_tools() + briefing.get_tools() + google.get_tools()
-            + whatsapp.get_tools() + telegram.get_tools())
+            + whatsapp.get_tools() + share.get_tools() + telegram.get_tools())
 
 
 class DailyAgent(ToolLoopAgent):

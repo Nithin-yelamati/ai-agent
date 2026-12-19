@@ -209,6 +209,10 @@ def _in_order(text: str) -> list[str]:
     return re.sub(r"[^\w\s'\u0900-\u097F\u0C00-\u0C7F]", " ", text).split()
 
 
+# "I want the video." isn't "I've copied the video file ..." heard back (19 Dec)
+OWNERS_START = {"i", "you", "we", "it", "no", "yes", "but", "now"}
+
+
 def repeats(heard: str, sentence: str) -> bool:
     """Is `heard` this sentence of ours coming back, whole, half or a little misheard? Its order and its start decide,
     so an answer made of the question's words ("Nithin home") is never taken for it."""
@@ -224,7 +228,7 @@ def repeats(heard: str, sentence: str) -> bool:
     blocks = SequenceMatcher(None, h, s, autojunk=False).get_matching_blocks()
     same = sum(b.size for b in blocks) / len(h)
     choice = {"or", "లేదా", "या"} & set(s)  # "Nithin home or Nithin office chat?": a short part of it is the answer
-    if h[0] == s[0] and len(h) >= 3 and not choice:
+    if h[0] == s[0] and len(h) >= 3 and not choice and h[0] not in OWNERS_START:
         return same >= 0.65  # "Send us WhatsApp" for 'Send this WhatsApp to Nithin home'
     return len(h) >= 5 and max(b.size for b in blocks) / len(h) >= 0.85  # the end of it: "you would like to send"
 
@@ -329,6 +333,28 @@ CONTINUES = {
 MORE_WORDS_SECONDS = 2.5  # how long to wait for the rest after such a word
 
 
+MAYBE_MORE_SECONDS = 0.8  # for a sentence without its full stop: "I want you to copy the s" was cut there (19 Dec)
+ANSWER_SECONDS = 0.5  # after a yes or no to a question: no need to wait for the line to go quiet
+SAME_WORDS_SECONDS = 3.0  # the same words arriving again this soon after a quick answer are that answer
+
+
+def short_answer(text: str) -> bool:
+    """A yes or no and nothing more: "No. You have" goes on."""
+    from app.agents.coordinator import clear_answer
+
+    return len(text.split()) <= 2 and clear_answer(text) is not None
+
+
+def finished(text: str) -> bool:
+    """Is this surely all of it? Deepgram writes the full stop itself; commands and answers need none."""
+    from app.desktop.whatsapp_local import parse
+    from app.desktop.window_words import window_command
+
+    text = text.strip()
+    return (text.endswith((".", "?", "!", "।")) or not text.isascii() or short_answer(text)
+            or is_command(text) or window_command(text) is not None or (parse(text) or None) is not None)
+
+
 def sounds_unfinished(text: str) -> bool:
     """True when what was said so far ends with a word that needs more after it."""
     words = re.sub(r"[.,!?।;:]+", " ", text.lower()).split()
@@ -405,6 +431,9 @@ class LocalAssistant:
         self._sure: float | None = None  # how sure the speech-to-text was of them
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._said_now: list[str] = []  # the sentences of the reply being said, then of the last one
+        self._quick: asyncio.Task | None = None  # a yes or no about to end the turn
+        self._quick_words = ""
+        self._answered: tuple[list[str], float] | None = None  # the quick answer given last, and when
         self._last_heard, self._last_word_at = "", 0.0  # when the last new word came, for the log
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
@@ -487,6 +516,7 @@ class LocalAssistant:
         if self.state is State.RESPONDING:
             await self._interrupt()
         self._cancel_hold()
+        self._cancel_quick()
         self._cancel_timer()
         self._close_stt()
         if self._background:
@@ -561,6 +591,11 @@ class LocalAssistant:
                 # ("ಹ್ಮ್ ಕೈಂದ್ರು ..." in Kannada): that's noise, not a command or an interruption
                 log.info("ignored (not English, Telugu or Hindi): %s", text)
                 return
+            if text and self._answered and time.monotonic() - self._answered[1] < SAME_WORDS_SECONDS \
+                    and _in_order(text) == self._answered[0]:
+                if event.is_final:
+                    self._answered = None
+                return  # the quick answer again, now final: already being done
             if text and self.state is State.RESPONDING and self.opts.barge_in:
                 if not is_barge_in(text, self._recent_words(), self.lang.code):
                     return  # our own voice through the speakers (or a stray word), not the owner
@@ -586,6 +621,8 @@ class LocalAssistant:
                 if event.confidence is not None:
                     self._sure = min(self._sure, event.confidence) if self._sure is not None else event.confidence
                 self._status("hearing", " ".join(self._words))
+            if text:
+                self._answer_soon(" ".join([*self._words, *([] if event.is_final else [text])]))
             if event.speech_final:
                 await self._maybe_end_user_turn()
         elif isinstance(event, UtteranceEnd) and self.state is State.LISTENING:
@@ -598,11 +635,36 @@ class LocalAssistant:
         if self._words and sounds_unfinished(" ".join(self._words)):
             self._hold = asyncio.create_task(self._end_after_pause())
             return
+        if self._words and self._sure is not None and not finished(" ".join(self._words)):
+            self._hold = asyncio.create_task(self._end_after_pause(MAYBE_MORE_SECONDS))
+            return
         await self._end_user_turn()
 
-    async def _end_after_pause(self) -> None:
+    def _answer_soon(self, words: str) -> None:
+        """A yes or no to what was just asked ends the turn in half a second (19 Dec: "S" took 1-2.6 s)."""
+        if words == self._quick_words:
+            return
+        self._cancel_quick()
+        if self._asked and not self._woken and short_answer(words):
+            self._quick_words = words
+            self._quick = asyncio.create_task(self._end_with(words))
+
+    def _cancel_quick(self) -> None:
+        quick, self._quick, self._quick_words = self._quick, None, ""
+        if quick is not None and quick is not asyncio.current_task():
+            quick.cancel()
+
+    async def _end_with(self, words: str) -> None:
+        await asyncio.sleep(ANSWER_SECONDS)
+        self._quick, self._quick_words = None, ""
+        if self.state is State.LISTENING:
+            self._words[:] = [words]
+            self._answered = (_in_order(words), time.monotonic())
+            await self._end_user_turn()
+
+    async def _end_after_pause(self, seconds: float | None = None) -> None:
         try:
-            await asyncio.sleep(MORE_WORDS_SECONDS)
+            await asyncio.sleep(MORE_WORDS_SECONDS if seconds is None else seconds)
         except asyncio.CancelledError:
             return
         self._hold = None
@@ -616,6 +678,7 @@ class LocalAssistant:
 
     async def _end_user_turn(self) -> None:
         self._cancel_hold()
+        self._cancel_quick()
         if not self._words:
             return
         text = strip_wake_phrase(" ".join(self._words), self.opts.wake_phrases)

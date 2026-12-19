@@ -280,10 +280,19 @@ class ToolLoopAgent:
                            data=data, error="max_steps")
 
     def _ask_first(self, messages, calls, risky, steps_left) -> AgentResult:
+        from app.tools import share
+
         self._purge()
+        for n, call in enumerate(calls):  # a file's path as a message becomes the file; a made-up browser is dropped
+            if any(call is r for r in risky):
+                ready = share.prepare(call, self.tools)
+                if isinstance(ready, str):  # "I couldn't find that video. Which file should I send?"
+                    return AgentResult(ok=True, summary=ready)
+                calls[n] = ready
+        risky = [c for c in calls if c.name in self.tools and self.tools[c.name].confirm]
         cid = uuid.uuid4().hex[:10]
         self._pending[cid] = _Pending(messages=messages, calls=calls, steps_left=steps_left)
-        questions = [_format(self.tools[c.name].confirm, c.args) for c in risky]
+        questions = [share.question(c, _format(self.tools[c.name].confirm, c.args)) for c in risky]
         question = " Also, ".join(questions)
         return AgentResult(ok=True, summary=question,
                            needs_confirmation=Confirmation(id=cid, question=question, agent=self.name))

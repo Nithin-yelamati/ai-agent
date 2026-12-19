@@ -128,11 +128,14 @@ def message_seen(words: list[dict], text: str, box: tuple[int, int, int, int]) -
     left, top, right, bottom = box
     chat = [w for w in words if w["x"] >= left + 0.3 * (right - left)]
     typing_from = bottom - 0.12 * (bottom - top)  # the message box is the lowest part
-    emptied = any(m["y"] >= typing_from for m in screen.find_text(chat, "type a message"))
+    hints = [m["y"] for m in screen.find_text(chat, "type a message") if m["y"] >= bottom - 0.3 * (bottom - top)]
+    emptied = bool(hints)
     start = " ".join(re.findall(r"[A-Za-z0-9']+", text)[:4])
     if len(start) < max(2, 0.5 * len(text.split()[0])) or not text.isascii() and not emptied:
         return emptied
     places = [m["y"] for m in screen.find_text(chat, start)]
+    if emptied:  # the newest message stands right above the box (19 Dec: it was taken for an unsent one)
+        return any(y < max(hints) - 12 for y in places) and not any(abs(y - max(hints)) <= 12 for y in places)
     return any(y < typing_from for y in places) and not any(y >= typing_from for y in places)
 
 
@@ -193,6 +196,19 @@ AWAY = ("WhatsApp isn't the window in front any more (something else came up), s
 
 
 opened = {"chat": ""}  # the chat Jarvis opened last, as the owner calls it
+NAMES: dict[str, str] = {}  # a saved contact's number (digits) -> the name, so a question never reads out a number
+
+
+def name_of(phone: str) -> str:
+    return NAMES.get(re.sub(r"\D", "", phone or "")[-10:], "")
+
+
+def remember_names(contacts) -> None:
+    for c in contacts:
+        if digits := re.sub(r"\D", "", getattr(c, "phone", "") or "")[-10:]:
+            NAMES[digits] = c.name
+
+
 KNOWN_CHATS, MOST_KNOWN = "whatsapp_chats.json", 200
 NEAR = 0.66  # how alike a half-heard name must be ("meeting home" for "Nithin home")
 

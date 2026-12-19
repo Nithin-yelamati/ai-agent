@@ -57,7 +57,10 @@ def test_watch_loop_announces_in_english(tmp_path):
     async def go():
         task = asyncio.ensure_future(watchers.watch(lambda t, lang: heard.append((t, lang)), battery=Low(),
                                                     downloads=watchers.DownloadsWatch(tmp_path), every=0.01))
-        await asyncio.sleep(0.05)
+        for _ in range(200):  # a busy laptop can be slow to start it
+            if heard:
+                break
+            await asyncio.sleep(0.01)
         task.cancel()
 
     asyncio.run(go())

@@ -91,6 +91,8 @@ def window_command(text: str) -> tuple[str, dict] | None:
         if 1 <= number <= 8:
             return "tab", {"action": "go_to", "number": number}
     if (m := _NAMED.fullmatch(t)) and (name := (m["a"] or m["b"] or m["c"] or "").strip()):
+        if re.fullmatch(rf"(?:(?:the|this|that|other|another)\s+)*{_TAB}", name, _I):
+            return "tab", {"action": "next"}  # "switch to the tab"
         return "tab_to", {"name": name}
     return None
 

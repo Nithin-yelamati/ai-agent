@@ -162,7 +162,7 @@ async def clear_typed_text() -> dict:
         return {"error": "Nothing I typed is waiting in this window, so I removed nothing."}
     await asyncio.to_thread(_send, events)
     forget_typed()
-    return _done({"removed": "what was typed"})
+    return _done({"removed": "what was typed", **({} if text else {"emptied": True})})
 
 
 async def type_text(text: str) -> dict:
