@@ -101,7 +101,7 @@ NEEDS = {
     "type_text": lambda t: not re.search(r"terminal|టెర్మినల్|vs code|కోడ్|टर्मिनल|^(?:ఇప్పుడు|now|अब)\s+(?:టైప్|type|टाइप)|^(?:write|type)\s+(?:a|an|me)\s+(?:note|poem|story|essay|email|letter|code|program|message)\b|email|poem|write down|రాసుకో|లిఖ్ లో|likh lo|लिख लो", t, _I),
     "add_note": lambda t: not re.search(r"note\s?pad|one\s?note|to-?do|task|list\b", t, _I),
     "add_todo": lambda t: True,
-    "set_volume": lambda t: not _VIDEO.search(t),
+    "set_volume": lambda t: not _VIDEO.search(t) and not re.search(r"\bvolume \w+ of\b|\bof (?:the|a|my|this) (?!laptop|computer|pc|system|song|music|speakers?|sound)", t, _I),
     "change_volume": lambda t: not re.search(r"bright|బ్రైట్|ब्राइट", t, _I) and not _VIDEO.search(t) and not _PERCENT.search(t),
     "change_brightness": lambda t: re.search(r"bright|dim|dark|బ్రైట్|వెలుతురు|ब्राइट|रोशनी", t, _I),
     "set_brightness": lambda t: re.search(r"bright|బ్రైట్|వెలుతురు|ब्राइट|रोशनी", t, _I),

@@ -47,7 +47,7 @@ from app.agents.base import (
 )
 from app.agents.clock_answers import clock_answer
 from app.agents.instant import INSTANT_REPLIES, instant_reply, single_request
-from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, search_tools
+from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, is_agent, search_tools
 from app.agents.tool_words import guides
 from app.brain.memory import DEFAULT_USER, FileMemoryStore, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
@@ -798,7 +798,7 @@ class CoordinatorBrain:
         coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
                                   usage=self.usage, extra_tools=tools, address=self.owner_address)
         for name, tool in list(coordinator.tools.items()):
-            if name.startswith("ask_"):
+            if is_agent(name):
                 coordinator.tools[name] = with_tools_used(tool)
             elif name == "type_text":
                 coordinator.tools[name] = honest_typing(tool)
@@ -1145,6 +1145,19 @@ class CoordinatorBrain:
             if inbox is not None:
                 self._close_inbox(ctx.call_id, inbox)
         return told
+
+    def ask_owner(self, call_id: str, tool: str, args: dict, request: str) -> str | None:
+        """Ask a tool's own question without the AI choosing it (app/desktop/offline_brain.py); it waits for its yes
+        like any other. None if there's no such tool, or it doesn't ask."""
+        coordinator = self.coordinator
+        if tool not in coordinator.tools or not coordinator.tools[tool].confirm:
+            return None
+        if old := self._pending.pop(call_id, None):  # a new command: the next "yes" is for this one, never the old one
+            coordinator._pending.pop(old[0].get("confirmation_id"), None)
+        call = ToolCall(id=f"asked_{tool}", name=tool, args=args)
+        result = coordinator._ask_first([LLMMessage(role="user", content=request)], [call], [call], 1)
+        self._update_pending(call_id, result, request)
+        return result.summary if result.needs_confirmation else None
 
     def _get_pending(self, call_id: str) -> dict | None:
         entry = self._pending.get(call_id)

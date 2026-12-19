@@ -47,7 +47,7 @@ def _request_at(messages: list[LLMMessage]) -> int:
 
 
 def _tools(tools: list[dict], messages: list[LLMMessage]) -> list[dict]:
-    from app.agents.tool_search import _request_text, _used_or_found, words
+    from app.agents.tool_search import _request_text, _used_or_found, is_agent, words
 
     asked = set(words(_request_text(messages)))
     used = _used_or_found(messages)
@@ -60,7 +60,7 @@ def _tools(tools: list[dict], messages: list[LLMMessage]) -> list[dict]:
 
     here = {t["name"] for t in tools}
     pointed = [n for n in hinted(_request_text(messages)) if n in here][:TOOLS]
-    ranked = sorted((t for t in tools if not t["name"].startswith("ask_")), key=lambda t: -score(t))
+    ranked = sorted((t for t in tools if not is_agent(t["name"])), key=lambda t: -score(t))
     wanted = ({t["name"] for t in ranked[:max(2, TOOLS - len(pointed))] if score(t) >= 2} | set(pointed) | used
               | set(ALWAYS))
     if not any(t["name"] == "find_tool" for t in tools) and len(wanted & {t["name"] for t in tools}) < 2:

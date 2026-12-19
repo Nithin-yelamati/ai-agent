@@ -65,11 +65,12 @@ _HAS_TAB = re.compile(_TAB, _I)
 _FOLDERS = {
     "downloads": "downloads?|డౌన్లోడ్స్|డౌన్లోడ్|डाउनलोड्स|डाउनलोड", "documents": "documents?|డాక్యుమెంట్స్|డాక్యుమెంట్|डॉक्यूमेंट्स|डॉक्युमेंट्स|डॉक्यूमेंट",
     "desktop": "desktop|డెస్క్టాప్|डेस्कटॉप", "pictures": "pictures|photos folder|పిక్చర్స్|ఫోటోస్ ఫోల్డర్|पिक्चर्स", "music": "music folder|మ్యూజిక్ ఫోల్డర్|म्यूजिक फोल्डर",
-    "videos": "videos folder|వీడియోస్ ఫోల్డర్|वीडियोज फोल्डर|वीडियो फोल्डर",
+    "videos": "(?:my )?videos|videos folder|వీడియోస్ ఫోల్డర్|वीडियोज फोल्डर|वीडियो फोल्डर",
 }
 _FOLDER = r"(?:\s*(?:folder|ఫోల్డర్|फोल्डर)(?:ని|ను)?)?"
 _FOLDER_SAID = [(name, re.compile(rf"(?:open|show|go to)\s+(?:me\s+)?(?:up\s+)?(?:the\s+|my\s+|naa\s+)?(?:{words}){_FOLDER}|"
                                   rf"(?:నా\s+|मेरा\s+|मेरे\s+|naa\s+|mera\s+)?(?:{words}){_FOLDER}{_TO}{_OPEN}{_DO}", _I)) for name, words in _FOLDERS.items()]
+_CAMERA_ROLL = re.compile(r"(?:open|show|go to)\s+(?:me\s+)?(?:the\s+|my\s+)?camera\s+roll(?:[\s.]+folder)?", _I)
 
 
 def window_command(text: str) -> tuple[str, dict] | None:
@@ -83,6 +84,8 @@ def window_command(text: str) -> tuple[str, dict] | None:
     for name, pattern in _FOLDER_SAID:
         if pattern.fullmatch(t):
             return "folder", {"name": name}
+    if _CAMERA_ROLL.fullmatch(t):
+        return "folder", {"name": "camera roll"}
     if not _HAS_TAB.search(t):
         return None
     if m := _NUMBERED.fullmatch(t):

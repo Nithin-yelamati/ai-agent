@@ -124,9 +124,10 @@ class GeminiLLM:
     max_signatures = 1024
     server_error_retries = 2  # "high demand" 503s usually pass within a few seconds
     retry_delay = 1.0  # then 2s: waits grow, so a short spike doesn't fail the request
-    # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then,
-    # the same request is sent again alongside it and whichever answers first is used.
-    hedge_after = 4.0  # answers normally take 1-1.5 s (measured); 8 s of silence first made slow turns feel stuck
+    # Most calls answer in 1-3 s, but now and then one hangs for 20 s. If it hasn't answered by then, the same
+    # request goes to the next model alongside it (a model that is stuck is stuck for the second request too, and the
+    # other one has its own free requests), and whichever answers first is used. 18-19 Dec: 266 calls, 37 over 2.5 s.
+    hedge_after = 2.5
     # Free tier, per model: the flash-lite models allow 15 requests a minute, the flash ones 5 (Google's 429s
     # say so). A 429 on the main model goes to the fallbacks, so together they allow about 35 a minute.
     # After the main model keeps answering 503 "high demand", use the fallback models first for this long
@@ -163,6 +164,7 @@ class GeminiLLM:
         self.fallback_models = [m for m in dict.fromkeys(fallback_models) if m and m != model]
         self._main_down_until = 0.0
         self._main_out_for_day = False
+        self._refused: dict[str, tuple[float, Exception]] = {}  # model at its limit -> until when, what Google said
         self.temperature = temperature
         # Newer Gemini models sign each function call; the signature must be sent back
         # with that call on the next turn. ToolCall has no field for it, so keep it here.
@@ -172,6 +174,8 @@ class GeminiLLM:
     def from_settings(cls, settings: Settings, *, coordinator: bool = False) -> GeminiLLM:
         model = (settings.gemini_coordinator_model if coordinator else "") or settings.gemini_model
         fallbacks = [m.strip() for m in settings.gemini_fallback_models.split(",")]
+        if coordinator:  # the specialists' model has its own 500 free requests a day, the bigger ones only a few
+            fallbacks.insert(0, settings.gemini_model)
         backups = [k.strip() for k in settings.gemini_backup_keys.split(",") if k.strip()]
         return cls(model=model, api_key=settings.gemini_api_key, fallback_models=fallbacks, backup_keys=backups)
 
@@ -183,6 +187,7 @@ class GeminiLLM:
             log.warning("Gemini: using key %d of %d", number + 1, len(self.clients))
             self._key, self.client = number, self.clients[number]
             self._main_down_until, self._main_out_for_day = 0.0, False
+            self._refused.clear()
 
     # ---- LLM protocol --------------------------------------------------------
 
@@ -202,6 +207,8 @@ class GeminiLLM:
         contents = self._contents(messages)
         plan = self._plan()
         error: Exception | None = None
+        if not plan:  # every model is resting after a 429: asking again only costs time
+            raise min(self._refused.values(), key=lambda r: r[0])[1]
         attempt = -1
         while attempt + 1 < len(plan):
             attempt += 1
@@ -220,6 +227,8 @@ class GeminiLLM:
                 continue
             except genai_errors.ClientError as exc:
                 limited = getattr(exc, "code", None) == 429
+                if limited:
+                    self._refused[model] = (time.monotonic() + _retry_after(exc), exc)
                 if model == self.model:
                     if not (limited and self.fallback_models):
                         raise  # a bad request, or nowhere else to go: retrying won't help
@@ -232,7 +241,7 @@ class GeminiLLM:
                                 "daily" if self._main_out_for_day else "per-minute",
                                 ", ".join(self.fallback_models), _retry_after(exc))
                     plan = [m for m in plan[:attempt + 1] if m] + [m for m in self.fallback_models
-                                                                   if m not in plan[:attempt + 1]]
+                                                                   if m not in plan[:attempt + 1] and self._ready(m)]
                     error = exc
                     continue
                 log.warning("Gemini fallback %s refused the request: %s", model, _short(exc))
@@ -263,7 +272,15 @@ class GeminiLLM:
             raise OutForToday() from error
         raise error
 
+    def _ready(self, model: str) -> bool:
+        """Not resting after a 429 (18 Dec: four models at their daily limit were each asked again, every time)."""
+        return time.monotonic() >= self._refused.get(model, (0.0, None))[0]
+
     def _plan(self) -> list[str]:
+        """_order without the models at their limit."""
+        return [m for m in self._order() if self._ready(m)]
+
+    def _order(self) -> list[str]:
         """Which model to try, in order. Normally the main model, retried; with fallback models its last
         try goes to each of them in turn; while the main one is overloaded, the fallbacks go first."""
         tries = self.server_error_retries + 1
@@ -276,20 +293,22 @@ class GeminiLLM:
         return [self.model] * (tries - 1) + self.fallback_models
 
     async def _hedged(self, contents: list[types.Content], config: types.GenerateContentConfig, model: str = ""):
-        """One request; if it is still waiting after hedge_after seconds, a second identical request
+        """One request; if it is still waiting after hedge_after seconds, the same request to the next model
         races it. The first good answer wins; an error is raised only when both fail."""
+        model = model or self.model
 
-        def send() -> asyncio.Task:
+        def send(to: str = model) -> asyncio.Task:
             return asyncio.ensure_future(self.client.aio.models.generate_content(
-                model=model or self.model, contents=contents, config=config))
+                model=to, contents=contents, config=config))
 
         tasks = [send()]
         try:
             done, _ = await asyncio.wait(tasks, timeout=self.hedge_after)
             if done:
                 return tasks[0].result()
-            log.warning("Gemini hasn't answered in %.0fs; asking again alongside", self.hedge_after)
-            tasks.append(send())
+            other = next((m for m in self.fallback_models if m != model and self._ready(m)), model)
+            log.warning("%s hasn't answered in %.1fs; asking %s alongside", model, self.hedge_after, other)
+            tasks.append(send(other))
             pending, error = set(tasks), None
             while pending:
                 done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)

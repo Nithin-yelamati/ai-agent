@@ -126,6 +126,9 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "open_browser_profile": lambda a, r: f"Opening {r['opened'].title()} in the {r['profile']} profile."
     if r.get("opened") and r.get("profile") else None,
     "open_file": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
+    "shutdown_computer": lambda a, r: "Shutting down. Say cancel the shutdown to stop it." if r.get("shutting_down") else None,  # noqa: E501
+    "restart_computer": lambda a, r: "Restarting. Say cancel the restart to stop it." if r.get("restarting") else None,
+    "sleep_computer": lambda a, r: "Going to sleep." if r.get("sleeping_in_seconds") else None,
     "lock_screen": lambda a, r: "Locked." if r.get("locked") else None,
     "take_screenshot": lambda a, r: f"Screenshot saved in {_where(r.get('folder', ''))}"
     + (" and copied." if r.get("copied") else ".")

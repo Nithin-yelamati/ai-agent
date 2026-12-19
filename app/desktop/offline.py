@@ -932,6 +932,12 @@ def _stops_what_we_started(text: str) -> bool:
     return browser.stop_scrolling()
 
 
+def local_stop(text: str) -> bool:
+    from app.agents.coordinator import is_stop
+
+    return is_stop(text) and not _ONLY_NO.match(text.strip())
+
+
 LOCKED_HELP = "The laptop is locked, so I can only change the volume or brightness, or pause or skip a song."
 
 
@@ -995,7 +1001,7 @@ class OfflineFallbackBrain:
         """Could _by_itself do this? (Nothing is run.)"""
         from app.desktop import whatsapp_local, window_words
 
-        t = clean(text)
+        t = clean(media_volume(text)[1])
         if laptop_words.local(text):
             return True
         if window_words.window_command(text) or spoken_fast(text):
@@ -1043,10 +1049,12 @@ class OfflineFallbackBrain:
                 fast = said_in(fast, ctx.language)
         if fast is not None:
             log.info("fast command, no AI call: %s", text)
-            return fast
+            return said_in(fast, ctx.language)
         if local and not locked and (chat := whatsapp_local.parse(text)) and chat.kind == "open":
             return await self.whatsapp().open(ctx.call_id, chat, ctx.language)  # "open daddy chat": no AI needed
-        now = getattr(self.primary, "now", None)
+        now, asks = getattr(self.primary, "now", None), getattr(self.primary, "asks", None)
+        if callable(asks) and asks(text) and not await self.is_online():
+            return None  # with no internet nothing is closed or switched off, so it isn't asked either
         return await now(ctx, text) if callable(now) and not locked else None
 
     async def _doctor(self, what: str, part: str) -> str | None:
@@ -1120,6 +1128,11 @@ class OfflineFallbackBrain:
     def opening(self, ctx: CallContext) -> AsyncIterator[BrainOutput]:
         return self.primary.opening(ctx)
 
+    def _running(self, ctx: CallContext) -> bool:
+        """A request of the AI still runs in the background, or that can't be told."""
+        jobs = getattr(self.primary, "_jobs", None)
+        return not isinstance(jobs, dict) or bool(jobs.get(ctx.call_id))
+
     def _ai_waits(self, ctx: CallContext) -> bool:
         """The AI's own question ("Close Chrome?") is waiting for an answer."""
         get_pending = getattr(self.primary, "_get_pending", None)
@@ -1170,6 +1183,22 @@ class OfflineFallbackBrain:
             text = re.sub(r"\bchart\b", "chat", text, flags=re.I)
         # "open downloads folder in File Explorer" opened File Explorer only
         return re.sub(r"(\bfolder) in (?:the |my )?(?:file |windows )?explorer\b", r"\1", text, flags=re.I)
+
+    def _said_plainly(self, ctx: CallContext, text: str) -> str:
+        """A simple command with a false start, words too many or in other letters, as the laptop knows it."""
+        from app.desktop import compound, plainly, workplace
+
+        if self._ai_waits(ctx) or ctx.call_id in self._ask_words:  # an answer stays as it was said
+            return text
+
+        def knows(said: str) -> bool:
+            return bool(self._knows(said) or compound.split(said, self._knows)
+                        or workplace.parse(said, chat=self.place.chat, typed=self.place.typed))
+
+        plain = plainly.plainly(text, knows, plainly.last_level())
+        if plain != text:
+            log.info("%r is %r", text, plain)
+        return plain
 
     def _makes_sense(self, text: str) -> bool:
         """Does this mean something to Jarvis as it is?"""
@@ -1223,6 +1252,7 @@ class OfflineFallbackBrain:
 
         await self.place.hold(user_text)
         user_text = self._as_meant(user_text)
+        user_text = self._said_plainly(ctx, user_text)
         user_text, question = await asyncio.to_thread(self._as_heard, ctx, history, user_text)
         if question:
             yield question
@@ -1276,6 +1306,9 @@ class OfflineFallbackBrain:
                     chat.sure = True  # WhatsApp is in front: it's a WhatsApp message
                 if (done := await self._here(ctx, user_text)) is not None:
                     yield done
+                    return
+                if local_stop(user_text) and not self._running(ctx):
+                    yield OKAY.get(ctx.language, OKAY["en-IN"])  # nothing of ours is running: no AI for that
                     return
         steps = compound.split(user_text, self._knows) if ctx.direction == "local" else []
         if steps:  # "open downloads. scroll": one after the other

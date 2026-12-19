@@ -75,6 +75,11 @@ did e g eg up down off out into than then so as if when owner owner's assistant 
 set get turn time times day days today tomorrow""".split())
 
 
+def is_agent(name: str) -> bool:
+    """ask_web_agent, not ask_ai_website (that one was sent with every request, and find_tool couldn't find it)."""
+    return name.startswith("ask_") and name.endswith("_agent")
+
+
 def words(text: str) -> list[str]:
     text = (text or "").lower()
     plain = text.replace("‌", "")  # Telugu/Hindi zero-width joiners vary between keyboards
@@ -102,7 +107,7 @@ class ToolIndex:
         self.spare = spare  # ask_..._agent of agents whose tools are all here: shown only for a long job
         self._bags: dict[str, dict[str, int]] = {}
         for name, tool in tools.items():
-            if name in skip or name.startswith("ask_"):  # agents are always declared
+            if name in skip or is_agent(name):  # agents are always declared
                 continue
             bag: dict[str, int] = {}
             for w in words(name.replace("_", " ")):
@@ -150,7 +155,7 @@ def choose(declarations: list[dict], messages: list[LLMMessage], index: ToolInde
     if LONG_JOB.search(said):
         keep |= index.spare
     return [d for d in declarations if d["name"] in keep
-            or (d["name"].startswith("ask_") and d["name"] not in index.spare)]
+            or (is_agent(d["name"]) and d["name"] not in index.spare)]
 
 
 def _working_in(messages: list[LLMMessage]) -> str:

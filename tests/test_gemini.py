@@ -405,3 +405,37 @@ def test_log_lines_are_short():
 
     assert _short(rate_limited()) == "429 RESOURCE_EXHAUSTED"
     assert _short(RuntimeError("line one\nline two")) == "line one"
+
+
+# ---- 19 Dec: a stuck model, and models at their limit --------------------------------------------------------
+
+
+def test_a_stuck_model_is_helped_by_another_one():
+    llm = hedged(SlowFirstModels(reply(types.Part(text="fast"))))
+    llm.fallback_models = ["other"]
+    assert generate(llm, [LLMMessage(role="user", content="hi")]).text == "fast"
+    assert [r["model"] for r in llm.client.aio.models.requests] == [llm.model, "other"]
+
+
+def test_a_model_at_its_limit_isnt_asked_again_until_it_rests(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("app.agents.gemini.time.monotonic", lambda: now[0])
+    llm = with_fallbacks([rate_limited()] * 3, reply(types.Part(text="back")))
+    with pytest.raises(genai_errors.ClientError):
+        generate(llm, [LLMMessage(role="user", content="hi")])
+    asked = len(llm.client.aio.models.requests)
+    assert asked == 3
+    with pytest.raises(genai_errors.ClientError):  # at once, so the backup can answer
+        generate(llm, [LLMMessage(role="user", content="hi")])
+    assert len(llm.client.aio.models.requests) == asked
+    now[0] += 301
+    assert generate(llm, [LLMMessage(role="user", content="hi")]).text == "back"
+
+
+def test_the_brain_falls_back_to_the_specialists_model_first():
+    from app.config import Settings
+
+    settings = Settings(gemini_api_key="k", gemini_model="small", gemini_coordinator_model="main",
+                        gemini_fallback_models="big")
+    assert GeminiLLM.from_settings(settings, coordinator=True).fallback_models == ["small", "big"]
+    assert GeminiLLM.from_settings(settings).fallback_models == ["big"]
