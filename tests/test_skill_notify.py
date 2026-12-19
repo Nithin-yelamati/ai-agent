@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,8 @@ def notify(monkeypatch):
                  "TWILIO_FROM", "NOTIFY_PHONE", "NOTIFY_LANGUAGE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(mod, "load_env", lambda path=None: None)  # never read a real .env in tests
+    # a clock that stands still: starting Python took 1-2 s on a laptop, and "in 0 s" failed there
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(time=lambda: 1000.0, sleep=lambda s: None))
     return mod
 
 

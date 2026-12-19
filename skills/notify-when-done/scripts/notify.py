@@ -23,6 +23,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import sys
@@ -69,6 +70,9 @@ def env(name: str) -> str:
 # ---- running the command -------------------------------------------------------------------------
 
 
+CMD_OWN = frozenset("call cd copy del dir echo exit md mkdir move rd ren rmdir set start type ver".split())  # not files
+
+
 def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=sys.stdout) -> dict:
     """Run the command, showing its output as usual, and keep the last few lines for the report."""
     started = time.time()
@@ -76,6 +80,9 @@ def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=sys.stdout) 
     # One quoted string ("npm run build && npm test") runs in the shell. On Windows the shell is also
     # needed for npm, yarn and other .cmd programs.
     one_string = len(command) == 1
+    if os.name == "nt" and not one_string and command[0].lower() not in CMD_OWN and shutil.which(command[0]) is None:
+        # Windows' shell only says "not recognized" and exit code 1, as if the program had run and failed
+        return {"ok": False, "exit_code": None, "seconds": 0, "last_output": [f"There is no program {command[0]!r}."]}
     try:
         proc = subprocess.Popen(command[0] if one_string else command, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",

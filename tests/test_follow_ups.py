@@ -317,3 +317,29 @@ def test_remember_update_list_and_forget_everything():
     assert set(listed["facts"]) == {"My project folder is now D:\\new", "I prefer Python for coding"}
     assert listed["remembered_in_all"] == 2 and gone["forgot_facts"] == 2 and after["facts"] == []
     assert tools["forget_everything"].confirm
+
+
+# ---- found in the review after Phase 2 --------------------
+
+
+def test_again_is_never_an_older_command(jarvis, monkeypatch):
+    typed = []
+
+    async def type_text(text):
+        typed.append(text)
+        return {"typed_characters": len(text)}
+
+    monkeypatch.setattr("app.tools.keyboard.type_text", type_text)
+    jarvis.say("volume up")
+    jarvis.say("type hello")
+    jarvis.say("again")
+    assert typed == ["hello", "hello"] and len(jarvis.done) == 1
+    jarvis.say("what is the capital of france")
+    jarvis.say("again")
+    assert len(typed) == 2 and len(jarvis.done) == 1 and len(jarvis.ai.asked) == 2
+
+
+def test_the_words_of_a_message_are_never_reworded(jarvis):
+    jarvis.say("open mummy chat and send a message")
+    words = "Okay. Now volume up volume up"
+    assert jarvis.say(words) == f'Should I send "{words}" to mummy on WhatsApp?'

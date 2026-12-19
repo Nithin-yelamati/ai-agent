@@ -30,7 +30,7 @@ from typing import AsyncIterator
 
 from app.agents import recent
 from app.contracts import BrainOutput, CallContext, CallResult, Turn
-from app.desktop import laptop_words, whatsapp_local
+from app.desktop import laptop_words, whatsapp_local, workplace
 from app.tools import apps, files, notes, reminders, screen, social, system
 from app.tools._shell import known_folder
 
@@ -1200,7 +1200,7 @@ class OfflineFallbackBrain:
         """A simple command with a false start, words too many or in other letters, as the laptop knows it."""
         from app.desktop import compound, plainly, workplace
 
-        if self._ai_waits(ctx) or ctx.call_id in self._ask_words:  # an answer stays as it was said
+        if self._question_waits(ctx):  # an answer stays as it was said
             return text
 
         def knows(said: str) -> bool:
@@ -1282,8 +1282,11 @@ class OfflineFallbackBrain:
                 yield out
         finally:
             recent.look()
-            if not waited and (recent.count() > before or self._knows(user_text)):
-                self._last_command = (user_text, recent.clock())  # for "do it again"
+            if not waited and not (_ONLY_OKAY.match(user_text.strip()) or _ONLY_NO.match(user_text.strip())):
+                # for "do it again": this request if it did something, else nothing (never an older one)
+                here = workplace.parse(user_text, chat=self.place.chat, typed=self.place.typed)
+                did = recent.count() > before or self._knows(user_text) or here is not None and here.kind == "type"
+                self._last_command = (user_text, recent.clock()) if did else None
             await self.place.settle(user_text)
 
     def _question_waits(self, ctx: CallContext) -> bool:
@@ -1318,6 +1321,8 @@ class OfflineFallbackBrain:
             if command and then >= at and recent.clock() - then <= recent.REMEMBER:
                 log.info("again: %s", command)
                 return None, command
+            if recent.clock() - at > IT_WITHIN:
+                return None, text
             follow = follow_up.Follow("same_to", (recent.last("message") or {}).get("to", ""))
         if follow.kind == "undo":
             return await self._undo(text, i)
@@ -1340,11 +1345,15 @@ class OfflineFallbackBrain:
                 return None, text
             whatsapp.save_nickname(follow.name, chat)
             return CALLED[i].format(nick=follow.name, chat=chat), text
+        return await self._give(ctx, follow), text
+
+    async def _give(self, ctx: CallContext, follow) -> str | None:
+        """"The same to Daddy", "send it to Ravi", "tell him ...": the question to ask, or None (the AI's)."""
         what, name = None, follow.name
         if follow.kind == "to_them":
             person = recent.last("person")
             if self.place.chat or not person or re.match(r"(?:the |that )?(?:same|it|that|this)\b", follow.text, re.I):
-                return None, text
+                return None
             what, name = {"text": follow.text}, person
         elif follow.kind == "same_to":
             what = recent.last("message")
@@ -1352,19 +1361,19 @@ class OfflineFallbackBrain:
             if recent.clock() - recent.when(kind) <= IT_WITHIN:
                 found = recent.last(kind)
                 if kind == "found" and len(found) > 1:
-                    return self.whatsapp().ask_which(ctx.call_id, found, name, ctx.language), text
+                    return self.whatsapp().ask_which(ctx.call_id, found, name, ctx.language)
                 if kind != "message":
                     found = {"file": str(found[0] if kind == "found" else found)}
                 what = found
         if not what or not name:
-            return None, text
+            return None
         if not await self.is_online():
-            return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"]), text
+            return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
         log.info("a follow-up, no AI call: %s", follow.kind)
         if what.get("file"):
-            return await self.whatsapp().ask_file(ctx.call_id, what["file"], name, ctx.language), text
+            return await self.whatsapp().ask_file(ctx.call_id, what["file"], name, ctx.language)
         request = whatsapp_local.Request("send", name, what.get("text", ""), sure=True)
-        return self.whatsapp().ask(ctx.call_id, request, ctx.language), text
+        return self.whatsapp().ask(ctx.call_id, request, ctx.language)
 
     def _cancel_all(self, ctx: CallContext, i: int) -> str:
         """No question of ours waits any more, and nothing of ours keeps running."""

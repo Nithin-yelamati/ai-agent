@@ -447,3 +447,22 @@ def test_one_google_client_for_each_key(monkeypatch):
     a, b = GeminiLLM(model="x", api_key="k1"), GeminiLLM(model="y", api_key="k1")
     other = GeminiLLM(model="x", api_key="k2")
     assert a.client is b.client and a.client is not other.client and made == ["k1", "k2"]
+
+
+def test_the_helpers_refusal_is_not_the_main_models(monkeypatch):
+    """The main model had a hiccup (503) while its helper was at today's limit: only the helper rests."""
+
+    class Models(FakeModels):
+        async def generate_content(self, *, model, contents, config):
+            self.requests.append({"model": model})
+            if model == "other":
+                await asyncio.sleep(0.1)
+                raise rate_limited()
+            await asyncio.sleep(0.08)
+            raise server_error()
+
+    llm = hedged(Models())
+    llm.fallback_models = ["other"]
+    with pytest.raises(genai_errors.APIError):
+        generate(llm, [LLMMessage(role="user", content="hi")])
+    assert llm._ready(llm.model) and not llm._main_out_for_day and not llm._ready("other")

@@ -317,14 +317,15 @@ class GeminiLLM:
             other = next((m for m in self.fallback_models if m != model and self._ready(m)), model)
             log.warning("%s hasn't answered in %.1fs; asking %s alongside", model, self.hedge_after, other)
             tasks.append(send(other))
-            pending, error = set(tasks), None
+            pending = set(tasks)
             while pending:
                 done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
-                    if task.exception() is None:
+                    if (error := task.exception()) is None:
                         return task.result()
-                    error = task.exception()
-            raise error
+                    if task is tasks[1] and other != model and getattr(error, "code", None) == 429:
+                        self._refused[other] = (time.monotonic() + _retry_after(error), error)
+            raise tasks[0].exception()  # this model's own problem: the helper's limit isn't this one's
         finally:
             for task in tasks:
                 if not task.done():

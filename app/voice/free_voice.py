@@ -161,6 +161,37 @@ class FreeVoicePCM:
             yield pcm[i:i + CHUNK]
 
 
+# "No credits" survives a restart: 18-19 Dec each of 25 starts asked again, and the first sentence waited 2 s for it.
+def _credits_file():
+    from app.tools._shell import JsonStore
+
+    return JsonStore("voice_credits.json", {})
+
+
+def _account_id(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()[:12] if key else ""
+
+
+def _no_credits_left(key: str) -> float:
+    """Seconds still to leave this ElevenLabs account alone (0: ask it). A new key is asked at once."""
+    if not key:
+        return 0.0
+    try:
+        saved = _credits_file().load()
+        left = float(saved.get("until", 0)) - time.time() if saved.get("account") == _account_id(key) else 0.0
+    except Exception:
+        return 0.0
+    return min(max(left, 0.0), NO_CREDITS_SECONDS)
+
+
+def _note_no_credits(key: str, seconds: float) -> None:
+    if key:
+        try:
+            _credits_file().save({"account": _account_id(key), "until": time.time() + seconds})
+        except OSError:
+            log.debug("couldn't note that the credits are used up", exc_info=True)
+
+
 class LaptopVoice:
     """A voice and its backup: ElevenLabs then the free voice, or the free voice then Windows' own.
 
@@ -172,7 +203,8 @@ class LaptopVoice:
                  skip: float = SKIP_SECONDS, retries: int = 0) -> None:
         self.primary, self.backup, self.clock = primary, backup, clock
         self.name, self.skip, self.retries = name, skip, retries
-        self._skip_until = 0.0
+        self._account = getattr(primary, "_key", "") if name == "ElevenLabs" else ""
+        self._skip_until = self.clock() + left if (left := _no_credits_left(self._account)) else 0.0
 
     def warm(self) -> None:
         """Get the voice that will speak ready (only the free one has something to prepare)."""
@@ -203,6 +235,8 @@ class LaptopVoice:
                         continue
                     skip = NO_CREDITS_SECONDS if "quota_exceeded" in str(exc) else self.skip
                     self._skip_until = self.clock() + skip
+                    if skip == NO_CREDITS_SECONDS:
+                        _note_no_credits(self._account, skip)
                     if self.name == "ElevenLabs":
                         import datetime as dt
 

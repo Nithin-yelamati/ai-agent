@@ -85,7 +85,7 @@ Things marked **asks first** never happen without your "yes".
    - If Gemini's free limit is used up, Groq takes over. With no AI at all, a small model on the laptop makes small talk.
 6. **Ask first:** risky actions wait for a clear "yes".
 7. **Do and check:** the tool does the work and looks if it really worked.
-8. **Speak:** a free Microsoft voice (ElevenLabs when it has credits; Piper or Windows voices offline).
+8. **Speak:** a free Microsoft voice (ElevenLabs when it has credits; without them it is left alone for 6 hours, also after a restart; Piper or Windows voices offline).
 9. **Follow-up:** it listens for 8 more seconds, so "Hey Jarvis" isn't needed again. For 10 minutes it knows what was just
    done: "send the same to Daddy", "the second one", "do it again", "undo that", "no, send it to Mummy", "cancel everything".
 
@@ -108,7 +108,8 @@ Things marked **asks first** never happen without your "yes".
 | Start, until "ready" | 3.1 s (was 5.8 to 7.4 s) |
 | Memory reserved, idle | 166 MB after a start; about 500 MB more once the offline speech model is used (was 1,008 MB) |
 | Follow-ups understood (18 new conversations, real AI, fake tools) | 18 of 18 (was 11) |
-| Automatic tests | about 2,480 |
+| 30 commands picked at random, real AI, fake tools | 30 of 30 |
+| Automatic tests | 2,482, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 
