@@ -141,6 +141,8 @@ def no_watchers(monkeypatch):
     async def no_powershell(script, timeout=60, **args):
         return ""
 
+    monkeypatch.setattr("app.desktop.audio.speaker_works", lambda: True)
+    monkeypatch.setattr(doctor, "SPEAKER_SETTLE", 0)
     monkeypatch.setattr(doctor, "_powershell", no_powershell)  # no test changes this laptop
     monkeypatch.setattr(doctor, "_set_level", lambda key, level: None)
     monkeypatch.setattr(doctor, "old_temp", lambda delete=False, folder=None, now=None: 0)

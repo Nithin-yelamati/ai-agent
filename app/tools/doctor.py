@@ -57,6 +57,8 @@ TEXT: dict[str, tuple[str, str, str]] = {
     "audio_service": ("the Windows service '{name}' isn't running: restart the laptop", "విండోస్ ఆడియో సర్వీస్ ఆగిపోయింది", "Windows की ऑडियो सर्विस बंद है"),
     "audio_driver": ("{name} has a driver problem: open Device Manager", "{name} డ్రైవర్‌లో సమస్య ఉంది", "{name} के ड्राइवर में दिक्कत है"),
     "no_speaker": ("there's no speaker or headphone to play sound on", "సౌండ్ కోసం స్పీకర్ లేదా హెడ్‌ఫోన్ కనిపించడం లేదు", "कोई स्पीकर या हेडफ़ोन नहीं मिला"),
+    "speaker_dead": ("Windows can't use the speaker, so no app can play sound", "విండోస్ స్పీకర్‌ని వాడలేకపోతోంది, ఏ యాప్‌లోనూ సౌండ్ రాదు",
+                     "Windows स्पीकर इस्तेमाल नहीं कर पा रहा, किसी ऐप में आवाज़ नहीं आएगी"),
     "muted": ("the sound is muted: say 'unmute'", "సౌండ్ మ్యూట్‌లో ఉంది", "आवाज़ म्यूट है"),
     "quiet": ("the volume is only {level}", "వాల్యూమ్ {level} మాత్రమే ఉంది", "वॉल्यूम सिर्फ {level} है"),
     "no_mic": ("there's no microphone", "మైక్ కనిపించడం లేదు", "कोई माइक नहीं मिला"),
@@ -215,6 +217,19 @@ async def _audio_service(words: dict) -> str:
     return OK if await _powershell("\"$((Get-Service Audiosrv).Status)\"") == "Running" else FAILED
 
 
+async def _speaker_again(words: dict) -> str:
+    from app.desktop import audio
+
+    if not await _as_admin("Restart-Service AudioEndpointBuilder -Force; Start-Service Audiosrv"):
+        return REFUSED
+    for _ in range(5):
+        await asyncio.sleep(SPEAKER_SETTLE)
+        if await asyncio.to_thread(audio.speaker_works):
+            return OK
+    return FAILED
+
+
+SPEAKER_SETTLE = 2.0
 OLD_TEMP_DAYS = 7
 
 
@@ -270,6 +285,8 @@ FIXES: dict[str, Fix] = {
     "firewall": Fix(("turn the firewall on", "ఫైర్‌వాల్ ఆన్ చేయడం", "फ़ायरवॉल चालू करना"), ("the firewall is on", "ఫైర్‌వాల్ ఆన్ అయింది", "फ़ायरवॉल चालू है"), _firewall, admin=True),
     "audio_service": Fix(("restart the Windows audio service", "ఆడియో సర్వీస్ రీస్టార్ట్ చేయడం", "ऑडियो सर्विस रीस्टार्ट करना"),
                          ("the audio service is running", "ఆడియో సర్వీస్ నడుస్తోంది", "ऑडियो सर्विस चल रही है"), _audio_service, admin=True),
+    "speaker_dead": Fix(("restart Windows' sound system", "విండోస్ సౌండ్ సిస్టమ్ రీస్టార్ట్ చేయడం", "Windows का साउंड सिस्टम रीस्टार्ट करना"),
+                        ("the speaker works again", "స్పీకర్ మళ్ళీ పనిచేస్తోంది", "स्पीकर फिर से काम कर रहा है"), _speaker_again, admin=True),
     "protection_off": _open("virus", "Windows Security"), "threat": _open("virus", "Windows Security"),
     "audio_driver": _open("device manager", "Device Manager"), "device": _open("device manager", "Device Manager"),
     "mic_silent": _open("sound", "Sound settings"), "no_mic": _open("sound", "Sound settings"), "no_speaker": _open("sound", "Sound settings"),

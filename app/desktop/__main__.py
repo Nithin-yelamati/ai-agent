@@ -276,17 +276,22 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         brain = OfflineFallbackBrain(brain)
     start_telegram_bot(settings, brain)
     if voice_out:
-        from app.desktop.audio import SpeakerOutput
+        from app.desktop.audio import NoSpeaker, open_speaker
         from app.voice.tts import ElevenLabsTTS, tts_models_by_language
 
         rate = settings.local_tts_sample_rate
-        output = SpeakerOutput(rate, _device(args.output_device))
+        output = open_speaker(rate, _device(args.output_device))
         tts = ElevenLabsTTS(settings.elevenlabs_api_key, settings.elevenlabs_voice_id,
                             settings.elevenlabs_model, output_format=f"pcm_{rate}",
                             models_by_language=tts_models_by_language(settings))
         from app.voice.free_voice import with_free_voice
 
         tts = with_free_voice(tts, rate)  # keeps talking when ElevenLabs credits run out
+        silent = isinstance(output, NoSpeaker)
+        if silent:
+            tts = NullTTS()  # nobody would hear it: the answers are shown (run_background's status)
+        if extra_status is not None:
+            extra_status("speaker", "none" if silent else "ok")
     else:
         output, tts = NullOutput(), NullTTS()
 
@@ -591,9 +596,20 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
     jarvis_self.QUIT_HOOK["quit"] = controls.quit  # "quit Jarvis" by voice (asked first)
     greeted = False
 
+    silent = False
+
     def status(kind: str, text: str) -> None:
-        nonlocal greeted
+        nonlocal greeted, silent
         tray.on_status(kind, text)
+        if kind == "speaker":
+            if text == "none" and not silent:
+                tray.notify('Windows can\'t use the speaker. I still hear you and show my answers here. Say "check the '
+                            'audio", then "yes", to fix it.')
+            elif text == "ok" and silent:
+                tray.notify("The speaker works again.")
+            silent = text == "none"
+        elif kind == "assistant" and silent:
+            tray.notify(text[:250])
         if kind == "state" and text == State.IDLE.value and not greeted:
             greeted = True
             tray.notify('Ready. Say "hey Jarvis".')

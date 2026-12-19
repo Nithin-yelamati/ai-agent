@@ -285,6 +285,75 @@ class NullOutput:
         pass
 
 
+def speaker_works() -> bool | None:
+    """Can Windows play on its default speaker at all? Asks for its sound format; nothing is played. None: can't tell.
+
+    19 Dec 15:41: the headset was pulled out and the laptop slept seconds later. After that the speaker was listed as
+    fine, but no app could open it, and Jarvis stopped with an error again and again."""
+    try:
+        from comtypes import CLSCTX_ALL, CoInitialize, COMError
+        from pycaw.pycaw import AudioUtilities, IAudioClient
+    except ImportError:
+        return None
+    try:
+        CoInitialize()
+        device = AudioUtilities.GetSpeakers()
+        if device is None:
+            return False
+        client = getattr(device, "_dev", device).Activate(IAudioClient._iid_, CLSCTX_ALL, None)
+        return bool(client.QueryInterface(IAudioClient).GetMixFormat())
+    except (COMError, OSError, ValueError):
+        return False
+    except Exception:
+        log.debug("couldn't ask about the speaker", exc_info=True)
+        return None
+
+
+class NoSpeaker(NullOutput):
+    """No speaker can be opened: Jarvis listens on and shows its answers. When Windows can play again this turns
+    `broken`, and the voice loop starts the audio again, with sound."""
+
+    def __init__(self, sample_rate: int = 24000, every: float = 10.0, works=None) -> None:
+        super().__init__(sample_rate)
+        self.broken = False
+        self._every, self._works = every, works or speaker_works
+        self._closed = threading.Event()
+        threading.Thread(target=self._watch, name="speaker-back", daemon=True).start()
+
+    def _watch(self) -> None:
+        if self._works():  # Windows can, only we couldn't: no hurry, or we'd restart every few seconds
+            self._closed.wait(self._every * 6)
+        while not self._closed.wait(self._every):
+            if self._works():
+                self.broken = True
+                return
+
+    def close(self) -> None:
+        self._closed.set()
+
+
+def open_speaker(sample_rate: int, device: int | str | None = None):
+    """The speaker; opened another way if the usual one fails; NoSpeaker if none does."""
+    try:
+        return SpeakerOutput(sample_rate, device)
+    except Exception as exc:
+        log.warning("the speaker didn't open (%s); trying another way", str(exc).splitlines()[0][:160])
+    try:
+        import sounddevice as sd
+
+        wasapi = next(api for api in sd.query_hostapis() if "WASAPI" in api["name"])
+        stream = sd.RawOutputStream(samplerate=sample_rate, channels=1, dtype="int16",
+                                    device=wasapi["default_output_device"],
+                                    extra_settings=sd.WasapiSettings(auto_convert=True))
+        stream.start()
+        log.info("the speaker opened through WASAPI")
+        return SpeakerOutput(sample_rate, stream=stream)
+    except Exception as exc:
+        log.warning("no speaker can be opened (%s): listening without sound until one works",
+                    (str(exc).splitlines() or [type(exc).__name__])[0][:160])
+        return NoSpeaker(sample_rate)
+
+
 class NullTTS:
     async def stream(self, text: str, language: str):
         return

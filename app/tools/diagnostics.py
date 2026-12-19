@@ -174,10 +174,12 @@ def _levels() -> dict:
 
 
 async def audio() -> Part:
+    from app.desktop.audio import speaker_works
     from app.tools import health
 
-    devices, levels, heard = await asyncio.gather(_ask(_AUDIO), asyncio.to_thread(_levels), health._microphone(),
-                                                  return_exceptions=True)
+    devices, levels, heard, plays = await asyncio.gather(
+        _ask(_AUDIO), asyncio.to_thread(_levels), health._microphone(), asyncio.to_thread(speaker_works),
+        return_exceptions=True)
     part = Part("audio", details={**(devices if isinstance(devices, dict) else {}),
                                   **(levels if isinstance(levels, dict) else {})})
     d = part.details
@@ -189,6 +191,8 @@ async def audio() -> Part:
     if isinstance(levels, dict):
         if speaker is None:
             part.problems.append(P("no_speaker"))
+        elif plays is False and not _list(d.get("stopped")):
+            part.problems.append(P("speaker_dead"))
         elif speaker["muted"]:
             part.problems.append(P("muted"))
         elif speaker["level"] <= 5:
