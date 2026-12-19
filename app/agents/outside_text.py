@@ -24,6 +24,7 @@ OUTSIDE_TEXT_TOOLS: dict[str, str] = {
     "read_clipboard": "the clipboard", "ask_ai_website": "an AI website", "copy_ai_answer": "an AI website",
     "social_action": "a social media page", "search_jobs": "a job site", "open_job_site": "a job site",
     "ask_about_file": "a file", "look_at_screen": "the screen",
+    "click_by_look": "the screen", "find_in_files": "files",
     "find_file": "file names", "list_folder": "file names", "recent_files": "file names", "largest_files": "file names",
 }
 

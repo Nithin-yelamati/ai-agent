@@ -24,6 +24,7 @@ from app.tools import (
     jarvis_self,
     jobs,
     keyboard,
+    read_files,
     screen,
     social,
     system,
@@ -175,7 +176,7 @@ def laptop_tools() -> list[Tool]:
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
             + when_done.get_tools() + activity.get_tools() + health.get_tools() + diagnostics.get_tools()
             + windows.get_tools()
-            + dialogs.get_tools() + jarvis_self.get_tools())
+            + dialogs.get_tools() + jarvis_self.get_tools() + read_files.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

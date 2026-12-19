@@ -163,6 +163,155 @@ def _xlsx(z: zipfile.ZipFile, doc: Document) -> None:
         doc.parts.append((f"sheet {names[at] if at < len(names) else n}", "\n".join(rows)))
 
 
+# ---- files by what is inside them ----------------------------------------------------------------------------
+
+PAPERS = frozenset(".pdf .docx .pptx .xlsx .txt .md".split())  # looked at before code and web pages
+LOOKED_IN = PAPERS | frozenset(".csv .py .java .c .cpp .sql .ipynb .html .js".split())
+LOOK_SECONDS, LOOK_FILES, LOOK_PAGES, KEEP = 8.0, 1500, 3, 4000
+# path -> (changed, its first words). On the disk only sealed for this Windows account (JsonStore), like Jarvis's notes.
+_kept: dict[str, tuple[float, str]] = {}
+_filling = {"on": False, "loaded": False}
+_PLAIN = frozenset("the a an of for with about that which my me find file files document documents pdf in on is are was has have "
+                   "containing says say sentence where word words text called and to it this".split())
+
+
+def _store():
+    from app.tools._shell import JsonStore
+
+    return JsonStore("file_words.json", {})
+
+
+def _first_words(path: Path, changed: float) -> str:
+    kept = _kept.get(str(path))
+    if kept and kept[0] == changed:
+        return kept[1]
+    text = ""
+    try:
+        if path.suffix.lower() == ".pdf":
+            import logging
+
+            from pypdf import PdfReader
+
+            logging.getLogger("pypdf").setLevel(logging.ERROR)
+            for page in PdfReader(str(path)).pages[:LOOK_PAGES]:
+                text += " " + (page.extract_text() or "")
+        else:
+            doc = read(path)
+            text = " ".join(t for _, t in doc.parts) if not doc.problem else ""
+    except Exception:  # damaged or locked: remembered as empty, so it isn't tried every time
+        text = ""
+    text = clean(" ".join(text.split())[:KEEP])
+    _kept[str(path)] = (changed, text)
+    return text
+
+
+def _fill(candidates: list[tuple[float, Path]]) -> None:
+    """The rest of the files, quietly in the background, so the next search is quick."""
+    import time
+
+    try:
+        for changed, path in candidates:
+            if str(path) not in _kept or _kept[str(path)][0] != changed:
+                _first_words(path, changed)
+                time.sleep(0.02)  # never in the way of the owner's work
+        here = {str(p) for _, p in candidates}
+        _store().save({k: list(v) for k, v in list(_kept.items()) if k in here})
+    except Exception:
+        pass
+    finally:
+        _filling["on"] = False
+
+
+def _candidates(roots: list[Path]) -> list[tuple[float, Path]]:
+    """(changed, file): papers first, the newest first."""
+    import os
+
+    from app.tools.files import SKIP_DIRS
+
+    out, seen = [], set()
+    for root in roots:
+        for folder, inside, names in os.walk(root):
+            inside[:] = [d for d in inside if not d.startswith((".", "$")) and d not in SKIP_DIRS | {"dist", "build", "lib"}]
+            for name in names:
+                path = Path(folder, name)
+                if path.suffix.lower() not in LOOKED_IN or name.startswith((".", "~$")) or str(path) in seen or private(path):
+                    continue
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                if 0 < stat.st_size < 30 * 1024 ** 2:
+                    seen.add(str(path))
+                    out.append((stat.st_mtime, path))
+    out.sort(key=lambda c: (c[1].suffix.lower() not in PAPERS, -c[0]))
+    return out[:LOOK_FILES]
+
+
+def look_inside(asked: str, roots: list[Path], seconds: float = LOOK_SECONDS, fill: bool = True) -> tuple[list[dict], bool]:
+    """([{path, score, where}], looked everywhere?): the files that hold these words, the best first."""
+    import threading
+    import time
+
+    words = [w for w in dict.fromkeys(re.findall(r"\w+", asked.lower())) if w not in _PLAIN and len(w) > 1]
+    if not words:
+        return [], True
+    if not _filling["loaded"]:
+        _filling["loaded"] = True
+        try:
+            _kept.update({k: (float(v[0]), str(v[1])) for k, v in _store().load().items()})
+        except Exception:
+            pass
+    candidates, end = _candidates(roots), time.monotonic() + seconds
+    found, left = [], []
+    phrase = " ".join(re.findall(r"\w+", asked.lower()))
+    for changed, path in candidates:
+        if time.monotonic() > end and (str(path) not in _kept or _kept[str(path)][0] != changed):
+            left.append((changed, path))
+            continue
+        text = _first_words(path, changed)
+        low = f"{path.stem} {text}".lower()
+        counts = [len(re.findall(rf"\b{re.escape(w)}", low)) for w in words]
+        if all(counts) or len(words) > 3 and sum(map(bool, counts)) >= 0.75 * len(words):
+            at = text.lower().find(next(w for w, n in zip(words, counts, strict=True) if n))
+            score = sum(min(n, 10) for n in counts) + 50 * (len(words) > 2 and phrase in low)
+            score += 8 * sum(w in path.stem.lower() for w in words) + 10 * (path.suffix.lower() in PAPERS)
+            found.append({"path": path, "where": text[max(0, at - 40):at + 80] if at >= 0 else "", "score": score})
+    if fill and left and not _filling["on"]:
+        _filling["on"] = True
+        threading.Thread(target=_fill, args=(candidates,), name="file-words", daemon=True).start()
+    found.sort(key=lambda f: -f["score"])
+    return found, not left
+
+
+async def find_in_files(words: str, folder: str = "") -> dict:
+    """The files about something, whatever they are called."""
+    import asyncio
+
+    from app.tools import files
+
+    roots = files.search_roots(folder)
+    if not roots:
+        return {"error": f"There's no folder called {folder}."}
+    found, done = await asyncio.to_thread(look_inside, words, roots)
+    if not found:
+        return {"files": [], "note": f"No file says anything about {words}" + ("." if done else " so far. I'm still reading the rest: ask again in a minute.")}
+    best = found[:5]
+    files._recent["found"] = [f["path"] for f in best]  # "open the second one", "send it to Ravi"
+    return {"files": [{"number": n, "name": f["path"].name, "folder": f["path"].parent.name, "says": clean(f["where"])}
+                      for n, f in enumerate(best, 1)], "total_found": len(found), **({} if done else {"still_reading": "ask again in a minute for the rest"})}
+
+
+def get_tools() -> list:
+    from app.agents.base import Tool, params
+
+    return [Tool("find_in_files",
+                 "Find files by what is inside them, when the name isn't known: 'find the PDF about machine learning', 'which file "
+                 "has the sentence ...', 'find my kidney disease project'. Looks on the laptop only. For words of the file's name use find_file.",
+                 params(["words"], words={"type": "string", "description": "the topic, or the words inside"},
+                        folder={"type": "string", "description": "only if they named one"}),
+                 find_in_files, timeout=40)]
+
+
 # ---- the part that is asked about ---------------------------------------------------------------------------
 
 _PAGES = re.compile(r"\b(?:pages?|slides?)\s+(\d+)(?:\s*(?:to|-|–|and)\s*(\d+))?", re.I)

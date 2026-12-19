@@ -76,6 +76,32 @@ def laptop_unlocked(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_volume_or_power(monkeypatch):
+    """19 Dec: a test said "volume up" a hundred times and the owner's real speaker got louder. No test changes the
+    volume or the brightness, locks, sleeps or shuts down, and no real key or mouse button is ever pressed: Windows' own
+    functions for that do nothing here, whatever calls them (a test can put its own recorder higher up)."""
+    import ctypes
+    import types
+
+    if hasattr(ctypes, "windll"):
+        for name in ("keybd_event", "mouse_event", "SendInput", "LockWorkStation", "SetCursorPos"):
+            monkeypatch.setattr(ctypes.windll.user32, name, lambda *a: 1)
+
+    from app.desktop import app_volume
+    from app.tools import system
+
+    async def no_shell(*a, **k):
+        return types.SimpleNamespace(stdout="", stderr="", returncode=1)
+
+    monkeypatch.setattr(system, "_press", lambda vk, times: None)
+    monkeypatch.setattr(app_volume, "_com", lambda: None)  # none of the owner's apps is seen playing
+    monkeypatch.setattr(system, "powershell", no_shell)
+    monkeypatch.setattr(system, "run", no_shell)
+    monkeypatch.setattr(system, "_lock", lambda: True)
+    monkeypatch.setattr(system, "_suspend", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def nothing_done_lately(monkeypatch):
     """"It" and "the same" never mean something of the test before."""
     from app.agents import recent

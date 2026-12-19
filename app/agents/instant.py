@@ -141,6 +141,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "ask_about_file": lambda a, r: r.get("summary"),
     "look_at_screen": lambda a, r: r.get("summary"),
     "think_hard": lambda a, r: r.get("summary"),
+    "choose_voice": lambda a, r: f"This is my {r['voice']} voice." if r.get("voice") else None,
+    "click_by_look": lambda a, r: f"Clicked {r['clicked']}." if r.get("clicked") else None,
     "self_check": lambda a, r: r.get("summary"),
     "check_laptop": lambda a, r: r.get("summary"),
     "fix_laptop": lambda a, r: r.get("summary"),

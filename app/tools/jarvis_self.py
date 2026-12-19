@@ -65,7 +65,12 @@ async def quit_jarvis() -> dict:
 
 
 def get_tools() -> list[Tool]:
+    from app.voice.free_voice import choose_voice
+
     return [
+        Tool("choose_voice", "Jarvis's own voice: the fast one made on the laptop (starts at once) or the normal one from the "  # noqa: E501
+             "internet ('use the fast voice', 'speak in your normal voice').",
+             params(["fast"], fast={"type": "boolean"}), choose_voice),
         Tool("open_jarvis_log", "Open Jarvis's own log file ('open your log', 'show me the Jarvis log').",
              params(), open_jarvis_log),
         Tool("what_went_wrong",

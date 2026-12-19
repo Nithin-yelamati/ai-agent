@@ -6,9 +6,6 @@ import time
 import pytest
 
 from app.desktop import talk_key
-from app.tools import keyboard
-
-REAL_SEND = keyboard._send  # conftest replaces it in every test
 
 
 @pytest.mark.parametrize("spec, expected", [
@@ -41,14 +38,13 @@ def test_a_bad_shortcut_fails_quietly():
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows hotkeys")
 def test_real_shortcut_press_reaches_jarvis_and_can_be_registered_again():
-    from app.tools.keyboard import chord
-
-    _send = REAL_SEND  # the only test that presses a real key: one nothing else uses
+    import ctypes
 
     hits = []
     k = talk_key.TalkKey("ctrl+alt+shift+f24", lambda: hits.append(1)).start()  # a key nothing else uses
     assert k.registered.wait(3)
-    _send(chord((0x11, 0x12, 0x10, talk_key.parse("ctrl+alt+shift+f24")[1])))
+    # what Windows sends when the shortcut is pressed; no key is really pressed while somebody may be typing
+    assert ctypes.windll.user32.PostThreadMessageW(k._thread_id, talk_key.WM_HOTKEY, 1, 0)
     deadline = time.monotonic() + 3
     while not hits and time.monotonic() < deadline:
         time.sleep(0.05)

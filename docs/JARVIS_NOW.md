@@ -36,6 +36,8 @@ Things marked **asks first** never happen without your "yes".
 - Download files; save an answer as a PDF
 
 ### Reading files and hard questions
+- "Find the PDF about machine learning": by what is inside, not by its name. Looks on the laptop only; the first search takes
+  about 9 s and reads the rest in the background
 - "Explain this PDF", "summarise chapter 5 of my notes", "what does my resume say", "quiz me on it", "find the mistake in my
   code": PDF, Word, PowerPoint, Excel, text, code, photos and scans
 - Hard questions (maths, code, explaining a topic, plans) get longer thinking
@@ -47,6 +49,9 @@ Things marked **asks first** never happen without your "yes".
 - "Explain this error", "what does this graph mean", "where is the download button", "what is this?", "which of these is better"
 - A picture of the window in front goes to Google's Gemini only when you ask. Not for windows that look like banking,
   payments, passwords or private browsing, and not when a card or Aadhaar number is on the screen
+
+- "Click the gear icon", "click the blue button": found by its look, then clicked. Never when it sends, pays, buys, deletes
+  or installs something, and not if the window moved meanwhile
 
 ### Screen and keyboard
 - Type what you say, remove it, copy, paste, undo, save
@@ -98,7 +103,8 @@ Things marked **asks first** never happen without your "yes".
    - If Gemini's free limit is used up, Groq takes over. With no AI at all, a small model on the laptop makes small talk.
 6. **Ask first:** risky actions wait for a clear "yes".
 7. **Do and check:** the tool does the work and looks if it really worked.
-8. **Speak:** a free Microsoft voice (ElevenLabs when it has credits; without them it is left alone for 6 hours, also after a restart; Piper or Windows voices offline).
+8. **Speak:** if the online voice hasn't started in 2 s, the laptop's own voice takes over. "Use the fast voice" makes that one
+   speak always (starts in 0.2-0.3 s). Normally: a free Microsoft voice (ElevenLabs when it has credits; without them it is left alone for 6 hours, also after a restart; Piper or Windows voices offline).
 9. **Follow-up:** it listens for 8 more seconds, so "Hey Jarvis" isn't needed again. For 10 minutes it knows what was just
    done: "send the same to Daddy", "the second one", "do it again", "undo that", "no, send it to Mummy", "cancel everything".
 
@@ -124,7 +130,7 @@ Things marked **asks first** never happen without your "yes".
 | 30 commands picked at random, real AI, fake tools | 30 of 30 |
 | 5 hard questions: as before / thinking longer | 2 of 5 / 5 of 5 |
 | An answer about a file or the screen | 4 to 9 s (13 s once) |
-| Automatic tests | 2,545, all passing |
+| Automatic tests | 2,568, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 
@@ -148,10 +154,10 @@ Measured and left alone:
 
 1. **Hearing** is the biggest source of mistakes, above all short commands, names and noisy rooms. Repairing misheard
    commands works only in English so far.
-2. **The voice is slow to start** for new sentences, because it comes from the internet.
+2. **The normal voice** comes from the internet and starts after 0.5-1.6 s (2.3 s at most, then the laptop's voice speaks).
 3. **Follow-ups** work for messages, files, volume, apps and the last command. Not yet: "send it tomorrow instead", "skip this
    step", "save the summary and send it", and anything older than 10 minutes or from before a restart.
-4. **It sees the screen but can't click by look.** It says where a button is; it clicks only things with words or names.
+4. **It sees the screen only when asked,** and clicking by look is tested on drawn screens, not on real apps yet.
 5. **Anyone's voice works.** It doesn't know who is speaking.
 6. **WhatsApp:** it can't delete a sent message, make calls, or tell you about new messages by itself.
 7. **It works only while the laptop is on.** No phone app.

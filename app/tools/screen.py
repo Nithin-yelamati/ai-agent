@@ -201,6 +201,23 @@ def private_screen(program: str, title: str) -> str:
     return ""
 
 
+_shown: dict = {"box": None, "hwnd": 0}  # the part of the screen in the last picture, and its window
+
+
+async def click_at(across: float, down: float) -> bool:
+    """Click this point of the last picture (0..1 from its left and top), if the same window is still there."""
+    from app.tools import windows
+
+    front = await asyncio.to_thread(windows._front)
+    if _shown["box"] is None or front is None or front.hwnd != _shown["hwnd"]:
+        return False
+    if await asyncio.to_thread(_window_box) != _shown["box"]:
+        return False  # moved or resized since
+    left, top, right, bottom = _shown["box"]
+    await asyncio.to_thread(_click, round(left + across * (right - left)), round(top + down * (bottom - top)))
+    return True
+
+
 async def picture(whole: bool = False) -> tuple[bytes, str] | dict:
     """(the window in front as a JPEG, its title), or {"error"}. Nothing is kept on the disk."""
     import io
@@ -219,6 +236,9 @@ async def picture(whole: bool = False) -> tuple[bytes, str] | dict:
     os.close(fd)
     path = Path(name)
     try:
+        _shown.update(box=None, hwnd=0)
+        if front and not whole:
+            _shown.update(box=await asyncio.to_thread(_window_box), hwnd=front.hwnd)
         await asyncio.to_thread(*((_grab, path, False) if whole or not front else (_grab_window, path)))
         try:  # read on the laptop first: a card or Aadhaar number never goes out in a picture
             words = "\n".join(await ocr(path))
