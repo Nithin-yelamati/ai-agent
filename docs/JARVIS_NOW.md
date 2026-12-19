@@ -103,7 +103,8 @@ Things marked **asks first** never happen without your "yes".
 | Your real sentences of 17-19 December that need the AI | 109 of 257 (was 126) |
 | New everyday commands done right with no AI | 48 of 50 (was 35) |
 | Slowest 5% of Gemini's answers (simulated from your log) | 3.6 s (was 4.7 s) |
-| Memory Jarvis reserves when idle | see "Phase 1" below |
+| Start, until "ready" | 3.1 s (was 5.8 to 7.4 s) |
+| Memory reserved, idle | 166 MB after a start; about 500 MB more once the offline speech model is used (was 1,008 MB) |
 | Automatic tests | about 2,430 |
 
 The hearing numbers are from computer voices, not your own voice.
