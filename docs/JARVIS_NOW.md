@@ -35,6 +35,14 @@ Things marked **asks first** never happen without your "yes".
 - Move, rename, delete, empty the Recycle Bin (**asks first**)
 - Download files; save an answer as a PDF
 
+### Reading files and hard questions
+- "Explain this PDF", "summarise chapter 5 of my notes", "what does my resume say", "quiz me on it", "find the mistake in my
+  code": PDF, Word, PowerPoint, Excel, text, code, photos and scans
+- Hard questions (maths, code, explaining a topic, plans) get longer thinking
+- Says a short answer and keeps the long one: "save it as a PDF", "copy it"
+- The text goes to Google's Gemini, only for a file you ask about. Files named like passwords, ID cards or bank papers are
+  never read; card numbers and passwords inside a file are left out (inside photos and scans they can't be)
+
 ### Screen and keyboard
 - Type what you say, remove it, copy, paste, undo, save
 - Read the screen, reviews, comments or a page aloud; take screenshots
@@ -109,7 +117,9 @@ Things marked **asks first** never happen without your "yes".
 | Memory reserved, idle | 166 MB after a start; about 500 MB more once the offline speech model is used (was 1,008 MB) |
 | Follow-ups understood (18 new conversations, real AI, fake tools) | 18 of 18 (was 11) |
 | 30 commands picked at random, real AI, fake tools | 30 of 30 |
-| Automatic tests | 2,482, all passing |
+| 5 hard questions: as before / thinking longer | 2 of 5 / 5 of 5 |
+| An answer about a file | 4 to 7 s |
+| Automatic tests | 2,523, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 
@@ -136,7 +146,7 @@ Measured and left alone:
 2. **The voice is slow to start** for new sentences, because it comes from the internet.
 3. **Follow-ups** work for messages, files, volume, apps and the last command. Not yet: "send it tomorrow instead", "skip this
    step", "save the summary and send it", and anything older than 10 minutes or from before a restart.
-4. **It can't see pictures.** It reads text on the screen but doesn't understand images or icons without names.
+4. **It can't see the screen as a picture.** It understands a photo file, but on the screen only the text.
 5. **Anyone's voice works.** It doesn't know who is speaking.
 6. **WhatsApp:** it can't delete a sent message, make calls, or tell you about new messages by itself.
 7. **It works only while the laptop is on.** No phone app.
@@ -171,6 +181,7 @@ Measured and left alone:
 | Follow-ups, and what was just done | `app/desktop/follow_up.py`, `app/agents/recent.py` |
 | Listening and speaking | `app/desktop/assistant.py`, `wakeword.py`, `audio.py`, `app/voice/` |
 | What it can do | `app/tools/` (one file for each area) |
+| Reading files, thinking longer | `app/tools/read_files.py`, `app/agents/deep.py` |
 | Memory and routines | `app/brain/memory.py`, `learning.py`, `routines.py` |
 | Tests | `tests/`, and `tests/external/` with the real AI |
 

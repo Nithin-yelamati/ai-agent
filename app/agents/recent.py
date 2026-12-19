@@ -83,8 +83,8 @@ def _who(args: dict, result: dict) -> str:
 def note(tool: str, args: dict, result: Any) -> None:
     """After every tool call. Never raises: a follow-up is a bonus."""
     try:
-        if tool in _SKIP or tool.startswith("ask_") or not isinstance(result, dict) or result.get("error") \
-                or result.get("did_you_mean"):
+        an_agent = tool.startswith("ask_") and tool.endswith("_agent")
+        if tool in _SKIP or an_agent or not isinstance(result, dict) or result.get("error") or result.get("did_you_mean"):
             return
         args = args or {}
         _did.append((clock(), tool, args))

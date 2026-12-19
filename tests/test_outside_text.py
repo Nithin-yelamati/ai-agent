@@ -40,6 +40,9 @@ def test_known_tools_exist():
         mod = importlib.import_module("app.tools." + m.name)
         if callable(getattr(mod, "get_tools", None)):
             names |= {t.name for t in mod.get_tools()}
+    from app.agents.deep import Deep
+
+    names |= {t.name for t in Deep(None).tools()}
     assert set(OUTSIDE_TEXT_TOOLS) <= names, set(OUTSIDE_TEXT_TOOLS) - names
 
 
