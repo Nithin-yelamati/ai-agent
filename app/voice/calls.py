@@ -3,8 +3,12 @@ finishing calls (summary + report back to the owner)."""
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import logging
+import os
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app.config import Settings
@@ -18,6 +22,17 @@ log = logging.getLogger(__name__)
 
 NOT_CONNECTED = {"busy", "no-answer", "failed", "canceled"}
 TERMINAL = NOT_CONNECTED | {"completed"}
+RETRY_STATUSES = {"busy", "no-answer"}  # worth one more try; "failed" (bad number) and "canceled" aren't
+MAX_ATTEMPTS = 2  # the call and one retry
+
+
+def retry_minutes() -> int:
+    """CALL_RETRY_MINUTES in .env: when nobody answers, try once more after this many minutes.
+    Default 5; 0 or off = don't retry."""
+    value = os.environ.get("CALL_RETRY_MINUTES", "5").strip().lower()
+    if value in ("off", "no", "false"):
+        return 0
+    return int(value) if value.isdigit() else 5
 
 
 def context_from_record(rec: CallRecord) -> CallContext:
@@ -47,6 +62,7 @@ class OutboundRequest:
     report_to: str | None = None  # defaults to OWNER_PHONE_NUMBER
     report_via: str = "sms"  # sms | call | telegram | none
     mode: str | None = None  # realtime | simple; default VOICE_MODE
+    attempt: int = 0  # set by the retry after nobody answered
 
 
 class OutboundService:
@@ -85,6 +101,7 @@ class OutboundService:
             task=req.task,
             report_to=req.report_to or s.owner_phone_number or None,
             report_via=req.report_via,
+            attempt=req.attempt,
         )
         await self.store.create_call(rec)
         base = s.public_base_url
@@ -101,10 +118,35 @@ class OutboundService:
 class CallFinalizer:
     """Runs exactly once per call, whichever of (stream closed, status webhook) comes first."""
 
-    def __init__(self, store: CallStore, brain: Brain, telephony: Telephony) -> None:
+    def __init__(self, store: CallStore, brain: Brain, telephony: Telephony,
+                 retry_call: Callable[[CallRecord], Awaitable[object]] | None = None,
+                 clock: Callable[[], dt.datetime] = dt.datetime.now) -> None:
         self.store = store
         self.brain = brain
         self.telephony = telephony
+        self.retry_call = retry_call  # places the same call again (set by the container)
+        self.clock = clock
+        self._retries: set[asyncio.Task] = set()
+
+    def _should_retry(self, rec: CallRecord, status: str) -> bool:
+        return (self.retry_call is not None and retry_minutes() > 0 and status in RETRY_STATUSES
+                and rec.direction == "outbound" and rec.purpose == "assistant" and bool(rec.task)
+                and rec.attempt + 1 < MAX_ATTEMPTS)
+
+    def _retry_later(self, rec: CallRecord) -> dt.datetime:
+        minutes = retry_minutes()
+
+        async def again() -> None:
+            await asyncio.sleep(minutes * 60)
+            try:
+                await self.retry_call(rec)
+            except Exception:
+                log.exception("retrying the call to %s failed", rec.to_number)
+
+        task = asyncio.get_running_loop().create_task(again(), name=f"retry-{rec.call_id}")
+        self._retries.add(task)
+        task.add_done_callback(self._retries.discard)
+        return self.clock() + dt.timedelta(minutes=minutes)
 
     async def finalize(self, call_id: str, status: str = "completed") -> CallResult | None:
         if not await self.store.claim_finalize(call_id):
@@ -114,9 +156,13 @@ class CallFinalizer:
             return None
         turns = await self.store.get_turns(call_id)
         if status in NOT_CONNECTED and not turns:
-            result = CallResult(
-                summary=f"Call to {rec.to_number} was not answered ({status}).", outcome=status
-            )
+            summary = f"Call to {rec.to_number} was not answered ({status})."
+            if self._should_retry(rec, status):
+                at = self._retry_later(rec)
+                summary += f" I'll try once more at {at:%H:%M}."
+            elif rec.attempt:
+                summary = f"Call to {rec.to_number} was not answered again ({status}), so I stopped trying."
+            result = CallResult(summary=summary, outcome=status)
         else:
             try:
                 result = await self.brain.summarize(context_from_record(rec), turns)

@@ -281,3 +281,78 @@ def test_gather_waits_longer_when_asked_and_expects_the_owners_name(monkeypatch)
         assert 'speechTimeout="auto"' in await c.simple.turn(rec.call_id, None, silent=1)
 
     asyncio.run(scenario())
+
+
+class ThinkingBrain:
+    """Takes a moment to answer, like Gemini on a busy day."""
+
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+
+    async def opening(self, ctx):
+        yield "Are you free to talk?"
+
+    async def respond(self, ctx, history, user_text):
+        await asyncio.sleep(self.delay)
+        yield f"Got it: {user_text}."
+
+    async def summarize(self, ctx, history):
+        from app.contracts import CallResult
+
+        return CallResult(summary="ok")
+
+
+def simple_call(brain):
+    settings = SETTINGS.__class__(**{**SETTINGS.__dict__, "voice_mode": "simple"})
+    return build_container(settings, store=MemoryCallStore(), brain=brain,
+                           telephony=FakeTelephony(), stt=FakeSTT(), tts=FakeTTS())
+
+
+def test_a_slow_reply_gets_a_filler_first_then_the_answer(monkeypatch):
+    monkeypatch.setenv("CALL_FILLER_AFTER", "0.05")
+
+    async def scenario():
+        c = simple_call(ThinkingBrain(0.3))
+        rec = await c.outbound.place_call(OutboundRequest(to="+919000000000", task="Free?", language="te-IN",
+                                                          mode="simple"))
+        await c.answer(rec.call_id)
+        first = await c.simple.turn(rec.call_id, "అవును")
+        assert "<Redirect" in first and f"/voice/simple/reply?cid={rec.call_id}" in first
+        assert any(f in first for f in ("సరే...", "హా, ఒక్క క్షణం...", "అలాగా...")) and "<Gather" not in first
+        answer = await c.simple.reply(rec.call_id)
+        assert "Got it: అవును." in answer and "<Gather" in answer
+        turns = [t.role for t in await c.store.get_turns(rec.call_id)]
+        assert turns == ["assistant", "user", "assistant"]  # the filler isn't part of the conversation
+
+    asyncio.run(scenario())
+
+
+def test_a_quick_reply_needs_no_filler(monkeypatch):
+    monkeypatch.setenv("CALL_FILLER_AFTER", "1")
+
+    async def scenario():
+        c = simple_call(ThinkingBrain(0))
+        rec = await c.outbound.place_call(OutboundRequest(to="+919000000000", task="Free?", mode="simple"))
+        await c.answer(rec.call_id)
+        out = await c.simple.turn(rec.call_id, "yes")
+        assert "Got it: yes." in out and "/voice/simple/reply" not in out
+
+    asyncio.run(scenario())
+
+
+def test_filler_can_be_switched_off_and_a_lost_reply_asks_again(monkeypatch):
+    from app.voice import simple
+
+    monkeypatch.setenv("CALL_FILLER_AFTER", "off")
+    assert simple.filler_after() is None
+    monkeypatch.setenv("CALL_FILLER_AFTER", "soon")
+    assert simple.filler_after() == 1.0
+    assert simple.filler("te-IN", 0) != simple.filler("te-IN", 1)  # not the same word every turn
+
+    async def scenario():
+        c = simple_call(ThinkingBrain(0))
+        rec = await c.outbound.place_call(OutboundRequest(to="+919000000000", task="Free?", mode="simple"))
+        out = await c.simple.reply(rec.call_id)  # nothing pending (e.g. Jarvis restarted)
+        assert "<Gather" in out
+
+    asyncio.run(scenario())

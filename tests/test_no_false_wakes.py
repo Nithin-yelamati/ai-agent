@@ -38,6 +38,7 @@ FRAME = b"\x01\x00" * 1280
 
 
 def detector(monkeypatch, scores, hears):
+    pytest.importorskip("numpy")  # with the laptop extras (requirements-desktop.txt), not in CI
     left, asked = list(scores), []
     model = types.SimpleNamespace(predict=lambda pcm: {"hey_jarvis": left.pop(0)}, reset=lambda: None)
     monkeypatch.setattr(wakeword.OpenWakeWordDetector, "_load", lambda self, *a: model)

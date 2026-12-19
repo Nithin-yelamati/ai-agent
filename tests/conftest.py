@@ -182,3 +182,10 @@ def nothing_said_before():
     for var, value in ((SAID, ""), (ANSWERING, False), (SENDS, None), (WORKING_IN, ""), (LANGUAGE, "en-IN")):
         var.set(value)
     yield
+
+
+@pytest.fixture(autouse=True)
+def no_call_retries(monkeypatch):
+    """A test that finishes an unanswered call doesn't leave a retry waiting 5 minutes behind it.
+    The retry tests switch it back on themselves."""
+    monkeypatch.setenv("CALL_RETRY_MINUTES", "0")

@@ -166,6 +166,9 @@ Calls fall back to simple mode automatically when realtime keys are missing or t
 language has no streaming STT configured (`stt_code=None` in `app/voice/languages.py`).
 They also fall back when ElevenLabs refuses (no credits / 401), so the caller never hears silence
 (`OutboundService._mode`). Telugu calls use Twilio's `Google.te-IN-Chirp3-HD-Charon` voice.
+When a reply takes more than `CALL_FILLER_AFTER` seconds (default 1), the caller hears a short
+"సరే..." at once and Twilio fetches the answer from `/voice/simple/reply` when it's ready, so there's
+no dead air while Gemini thinks.
 
 ## Voice track roadmap (Nithin)
 
@@ -186,5 +189,6 @@ They also fall back when ElevenLabs refuses (no credits / 401), so the caller ne
 - [x] Telegram bot inside Jarvis (`app/tools/telegram_voice.py`): text + voice notes, answers by text + voice
 - [x] Call server + free Cloudflare quick tunnel started by the laptop app (`app/desktop/call_server.py`)
 - [x] Reminder calls to the owner (`notify.ps1`) and scheduled calls to others (one-off routines)
+- [x] Busy / no answer: the call is tried once more after `CALL_RETRY_MINUTES` (5), and the owner is told
 - [ ] Deploy (Cloud Run fits with Firebase), move `StreamTokens` to Firestore if >1 instance
       (so Telegram and calls keep working with the laptop off)

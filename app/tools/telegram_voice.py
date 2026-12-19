@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app.tools import telegram
-from app.voice.languages import detect_language
+from app.voice.languages import detect_language, looks_garbled
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +37,9 @@ DIDNT_HEAR = {
     "te-IN": "క్షమించండి, ఆ వాయిస్ నోట్‌లో ఏమీ వినిపించలేదు.",
     "hi-IN": "माफ़ कीजिए, उस वॉइस नोट में कुछ सुनाई नहीं दिया।",
 }
+NOT_SURE = ("I'm not sure I heard that right (I got: \"{heard}\"), so I didn't do anything. "
+            "Please say it again, or type it.\n"
+            "సరిగ్గా వినిపించలేదు, అందుకే ఏమీ చేయలేదు. మళ్ళీ చెప్పండి, లేదా టైప్ చేయండి.")
 SOMETHING_WRONG = {
     "en-IN": "Sorry, something went wrong. Please try again.",
     "te-IN": "క్షమించండి, ఏదో తప్పు జరిగింది. దయచేసి మళ్ళీ ప్రయత్నించండి.",
@@ -103,6 +106,10 @@ async def handle_voice(audio: bytes, handle_text: HandleText, *, transcribe_fn, 
     if not heard:
         return VoiceReply(heard="", language=language, text=DIDNT_HEAR["en-IN"])
     log.info("telegram voice: %r (%s)", heard, language)
+    if looks_garbled(heard, languages or LANGUAGES):
+        # Acting on a mishearing is worse than asking: a garbled clip once became a stray reminder.
+        log.warning("telegram voice: looks misheard, asking again: %r", heard)
+        return VoiceReply(heard=heard, language="en-IN", text=NOT_SURE.format(heard=heard[:60]))
     try:
         reply = (await handle_text(heard, language)).strip()
     except Exception:
