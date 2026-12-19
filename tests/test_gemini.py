@@ -439,3 +439,11 @@ def test_the_brain_falls_back_to_the_specialists_model_first():
                         gemini_fallback_models="big")
     assert GeminiLLM.from_settings(settings, coordinator=True).fallback_models == ["small", "big"]
     assert GeminiLLM.from_settings(settings).fallback_models == ["big"]
+
+
+def test_one_google_client_for_each_key(monkeypatch):
+    made = []
+    monkeypatch.setattr("app.agents.gemini.genai.Client", lambda **kw: made.append(kw["api_key"]) or FakeClient())
+    a, b = GeminiLLM(model="x", api_key="k1"), GeminiLLM(model="y", api_key="k1")
+    other = GeminiLLM(model="x", api_key="k2")
+    assert a.client is b.client and a.client is not other.client and made == ["k1", "k2"]

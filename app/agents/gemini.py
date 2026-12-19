@@ -14,6 +14,7 @@ Try it with your own key (GEMINI_API_KEY in .env):
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import time
@@ -117,6 +118,13 @@ def _load_out(fingerprint: str) -> None:
 NOT_OURS = b"skip_thought_signature_validator"
 
 
+@functools.lru_cache(maxsize=8)
+def _client(make: Any, key: str, timeout: float) -> Any:
+    """One Google client for each key, shared by every GeminiLLM. Making one reads all the security certificates twice,
+    1.2 s (19 Dec), and Jarvis made four: two while starting, two more while the first command waited."""
+    return make(api_key=key, http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+
+
 class GeminiLLM:
     """One instance can be shared by all agents (it holds no per-conversation state
     except a small cache of thought signatures, keyed by tool-call id)."""
@@ -147,7 +155,7 @@ class GeminiLLM:
         backup_clients: list[Any] | tuple[Any, ...] = (),
     ) -> None:
         def make(key: str) -> Any:
-            return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+            return _client(genai.Client, key, timeout)
 
         if client is None:
             if not api_key:
