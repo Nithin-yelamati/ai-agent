@@ -78,7 +78,7 @@ def test_a_message_without_words(said):
 
 
 @pytest.mark.parametrize("said", [
-    "send hi to daddy", "Send a message to Nithin home in WhatsApp. That I am late", "send an email to Ravi", "send the file", "send this photo", "send it to my phone", "say it again", "say that again", "tell me a joke", "type a letter to my boss",
+    "టెర్మినల్‌లో జైసూర్య అని టైప్ చేయండి", "విఎస్ కోడ్ టెర్మినల్లో జైసూర్యా అని టైప్ చేయండి", "नोटपैड में हेलो टाइप करो", "send hi to daddy", "Send a message to Nithin home in WhatsApp. That I am late", "send an email to Ravi", "send the file", "send this photo", "send it to my phone", "say it again", "say that again", "tell me a joke", "type a letter to my boss",
     "type hello in notepad", "write an essay about dogs", "delete the file", "delete my 6 am alarm", "remove Ravi from contacts", "clear my history", "open Daddy chat", "what is the time",
     "what type of phone is this", "cancel the shutdown", "send my location", "అమ్మకి హాయ్ అని పంపు", "डैडी को हाय भेजो", "close tab", "scroll down", "undo"])
 def test_other_requests_are_left_alone(said):

@@ -1,19 +1,16 @@
-"""Tool search for the laptop Coordinator (Hemanth, GAIA plan #4).
+"""Tool search for the laptop Coordinator (Hemanth, GAIA plan #4; Jai Surya since 19 Dec).
 
-The laptop Coordinator has ~50 tools. Sending every declaration on every Gemini call costs ~4k
-input tokens and gives the model more to choose from (and get wrong). Now each call gets:
+The laptop Coordinator has every tool of the laptop, daily and communication agents (~150). Each Gemini call gets:
 
-  core tools      always: the agents, confirm_action, memory, the most common commands,
-                  find_tool and run_tool (CORE_TOOLS below)
-  matched tools   the few whose name/description match what the owner just said, found here with
-                  plain word matching (no LLM call): "turn on bluetooth" -> set_bluetooth
+  core tools      always: confirm_action, find_tool, run_tool, contacts, memory and the plainest commands (CORE_TOOLS)
+  hinted tools    the few the owner's words point to, in English, Telugu or Hindi (app/agents/tool_words.py), and with
+                  them their know-how (GUIDES), so the instructions stay short
+  matched tools   up to three more by plain word matching over names and descriptions, for what the hints don't know
   found tools     tools the model looked up with find_tool (or used) earlier in this request
 
-So the common case still takes one step, with fewer tokens. find_tool is the fallback when the
-word match misses (e.g. Telugu words vs English descriptions): the model calls find_tool, and the
-tools it found are declared on the next step, so it calls them directly. run_tool runs a found
-tool by name; a tool that needs the owner's OK is never run through it (the model must call it
-directly, so the usual "Should I...?" question still comes first).
+No AI call is made to choose. find_tool is the fallback: what it finds is declared on the next step. run_tool runs a
+found tool by name; a tool that needs the owner's OK is never run through it (the model must call it directly, so the
+usual "Should I...?" question still comes first).
 """
 
 from __future__ import annotations
@@ -24,17 +21,17 @@ from collections.abc import Callable
 from typing import Any
 
 from app.agents.base import LLM, LLMMessage, Tool, ToolCall, params
+from app.agents.tool_words import LONG_JOB, guides, hinted
 
 # Always declared. Everything else is matched or looked up.
 CORE_TOOLS = frozenset({
     "confirm_action", "find_tool", "run_tool",
-    # memory (contacts and facts): small, used in many requests
-    "find_contact", "save_contact", "delete_contact", "remember", "recall", "forget",
+    "find_contact", "remember", "recall",
     # the most common one-step commands
-    "open_app", "close_app", "switch_to_app", "open_website", "web_search", "play_youtube",
-    "set_volume", "change_volume", "set_reminder", "set_alarm", "get_weather", "list_emails",
+    "open_app", "close_app", "switch_to_app", "open_website", "web_search", "play_youtube", "find_file", "open_file",
 })
-MATCHED = 5  # matched tools added per step
+HINTED = 12  # tools the words point to, per step
+MATCHED = 3  # more of them by word matching
 MATCH_SCORE = 2  # a name word (3) or two description words: one shared word is noise
 FOUND = 5  # results of one find_tool call
 
@@ -99,8 +96,10 @@ def words(text: str) -> list[str]:
 class ToolIndex:
     """Plain word matching over tool names (counted 3x) and descriptions."""
 
-    def __init__(self, tools: dict[str, Tool], skip: frozenset[str] = CORE_TOOLS) -> None:
+    def __init__(self, tools: dict[str, Tool], skip: frozenset[str] = CORE_TOOLS,
+                 spare: frozenset[str] = frozenset()) -> None:
         self.tools = tools
+        self.spare = spare  # ask_..._agent of agents whose tools are all here: shown only for a long job
         self._bags: dict[str, dict[str, int]] = {}
         for name, tool in tools.items():
             if name in skip or name.startswith("ask_"):  # agents are always declared
@@ -144,8 +143,21 @@ def _used_or_found(messages: list[LLMMessage]) -> set[str]:
 
 def choose(declarations: list[dict], messages: list[LLMMessage], index: ToolIndex) -> list[dict]:
     """The declarations to send on this step: core + matched + found/used in this request."""
-    keep = set(CORE_TOOLS) | set(index.search(_request_text(messages), MATCHED, MATCH_SCORE)) | _used_or_found(messages)
-    return [d for d in declarations if d["name"] in keep or d["name"].startswith("ask_")]
+    said = _request_text(messages)
+    hints = [n for n in hinted(said, _working_in(messages)) if n in index.tools][:HINTED]
+    used = _used_or_found(messages)
+    keep = set(CORE_TOOLS) | set(hints) | set(index.search(said, MATCHED, MATCH_SCORE)) | used
+    if LONG_JOB.search(said):
+        keep |= index.spare
+    return [d for d in declarations if d["name"] in keep
+            or (d["name"].startswith("ask_") and d["name"] not in index.spare)]
+
+
+def _working_in(messages: list[LLMMessage]) -> str:
+    """The window the owner is in, from this request's Context."""
+    last = next((m.content for m in reversed(messages) if m.role == "user" and "\n\nContext:" in (m.content or "")), "")
+    found = re.search(r'"working_in": "([^"]*)"', last)
+    return found[1] if found else ""
 
 
 class ToolSearchLLM:
@@ -158,8 +170,9 @@ class ToolSearchLLM:
         return getattr(self.inner, name)
 
     async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]):
-        return await self.inner.generate(system=system, messages=messages,
-                                         tools=choose(tools, messages, self.index))
+        chosen = choose(tools, messages, self.index)
+        return await self.inner.generate(system=system + guides({d["name"] for d in chosen} - CORE_TOOLS),
+                                         messages=messages, tools=chosen)
 
 
 TOOL_SEARCH_RULE = """
@@ -174,7 +187,9 @@ def search_tools(index: ToolIndex, execute: Callable[[ToolCall], Any]) -> list[T
         from app.agents.base import SAID
 
         # some models call it with no query (qwen, 19 Dec log: the provider refused the whole answer for that)
-        found = index.search(query or SAID.get(), FOUND)
+        asked = query or SAID.get()
+        pointed = [n for n in hinted(asked) if n in index.tools]
+        found = list(dict.fromkeys([*index.search(asked, FOUND), *pointed]))[:FOUND]
         if not found:
             return {"tools": [], "note": "Nothing matched. Try other words, or ask one of the agents."}
         return {"tools": [{"name": n, "description": index.tools[n].description,

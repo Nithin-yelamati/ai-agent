@@ -10,14 +10,46 @@ note to explain, anything unexpected).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
 Reply = Callable[[dict[str, Any], dict[str, Any]], "str | None"]
 
 
+_NEEDS_READING = re.compile(r"\b(?:read|say|said|what|any|new|last|latest|tell|summar\w+|reply|replied|messages?)\b|చదువు|ఏం|ఏమ|పంప|पढ़|क्या|बता", re.I)  # noqa: E501
+# Opening, switching or copying is often only the first step.
+_FIRST_STEPS = {"open_app", "switch_to_app", "open_website", "open_folder", "open_file", "open_browser_profile", "press_shortcut",  # noqa: E501
+                "read_whatsapp", "open_whatsapp_chat", "cut_or_copy_file", "switch_tab_to", "take_screenshot"}
+_MORE = re.compile(
+    r"\b(?:type|write|send|paste|click|press|scroll|read|search|tell|message|reply|delete|rename|move|comment|post|fill|download|summari[sz]e|"
+    r"how many|what|which)\b|టైప్|రాయ|పంప|పేస్ట్|నొక్క|స్క్రోల్|చదువు|వెతుకు|ఏం|టైప|टाइप|लिख|भेज|पेस्ट|दबा|स्क्रॉल|पढ़|खोज|क्या", re.I)
+
+
+def more_to_do(names: list[str], said: str) -> bool:
+    """Was this only the first step of what was asked?"""
+    words = said or ""
+    if set(names) & {"press_shortcut"}:
+        words = re.sub(r"\b(?:paste|press|copy|cut)\b|పేస్ట్|నొక్క|पेस्ट|दबा", "", words, flags=re.I)
+    if set(names) & {"cut_or_copy_file"}:
+        words = re.sub(r"\bwhich\b", "", words, flags=re.I)
+    return bool(set(names) & _FIRST_STEPS) and bool(_MORE.search(words))
+
+
+def _only_opens() -> bool:
+    from app.agents.base import SAID
+
+    return not _NEEDS_READING.search(SAID.get())
+
+
+def _folder(path: str) -> str:
+    from pathlib import PureWindowsPath
+
+    return PureWindowsPath(path).name or str(path)
+
+
 def _clean(result: dict) -> bool:
-    return isinstance(result, dict) and not result.get("error") and not result.get("note")
+    return isinstance(result, dict) and not result.get("error") and (not result.get("note") or bool(result.get("deleted")))  # noqa: E501
 
 
 def _where(folder: str) -> str:
@@ -33,8 +65,6 @@ def _browser(result: dict) -> str:
     return f" in {b.title()}" if isinstance(b, str) and b and b != "default" else ""
 
 
-# After the owner's yes: "Sent it to ...", in the tool's own words
-SENDS = {"send_whatsapp_to", "send_whatsapp", "send_whatsapp_file"}
 
 INSTANT_REPLIES: dict[str, Reply] = {
     "send_whatsapp_to": lambda a, r: r.get("not_seen") or f"Sent it to {r['sent_whatsapp_to']}."
@@ -47,6 +77,34 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "clear_typed_text": lambda a, r: ("I emptied the message box. A message that was already sent, I can't "
                                        "delete." if r.get("emptied") else "Removed what was typed.")
     if r.get("removed") else None,
+    "new_folder": lambda a, r: f"Made the folder {r['made_folder']}." if r.get("made_folder") else None,
+    "copy_file": lambda a, r: f"Copied {r['copied']} to {_folder(r['to'])}." if r.get("copied") and r.get("to") else None,  # noqa: E501
+    "move_file": lambda a, r: f"Moved {r['moved']} to {_folder(r['to'])}." if r.get("moved") and r.get("to") else None,
+    "paste_file": lambda a, r: f"Pasted {r['moved']} in {_folder(r['to'])}." if r.get("moved") and r.get("to") else None,  # noqa: E501
+    "rename_file": lambda a, r: f"Renamed it to {r['to']}." if r.get("renamed") and r.get("to") else None,
+    "delete_file": lambda a, r: f"Deleted {r['deleted']}. It's in the Recycle Bin." if r.get("deleted") else None,
+    "undo_file_change": lambda a, r: f"Put {r['name']} back." if r.get("undone") and r.get("name") else None,
+    "cancel_shutdown": lambda a, r: "Cancelled." if r.get("cancelled") else None,
+    "click_on_screen": lambda a, r: f"Clicked {r['clicked']}." if r.get("clicked") else None,
+    "social_action": lambda a, r: f"{r['done'][:1].upper()}{r['done'][1:]}."
+    if isinstance(r.get("done"), str) and r.get("checked") is not False else None,
+    "complete_todo": lambda a, r: f"Ticked off {r['completed']}." if r.get("completed") else None,
+    "remove_todo": lambda a, r: f"Took {r['removed']} off your list." if r.get("removed") else None,
+    "cancel_reminder": lambda a, r: f"Cancelled {r['cancelled']}." if isinstance(r.get("cancelled"), str) else None,
+    "snooze_reminder": lambda a, r: f"Again {r['when']}." if r.get("snoozed") and r.get("when") else None,
+    "open_folder": lambda a, r: f"Opened {r['opened']}." if r.get("opened") else None,
+    "scroll_window": lambda a, r: f"Scrolled {r['scrolled']}." if r.get("scrolled") else None,
+    "press_shortcut": lambda a, r: {"copy": "Copied.", "cut": "Cut it.", "paste": "Pasted.", "undo": "Undone.", "redo": "Redone.",  # noqa: E501
+                                    "save": "Saved.", "select_all": "Selected everything."}.get(r.get("pressed")),
+    "browser_control": lambda a, r: {"go_back": "Gone back.", "go_forward": "Gone forward.", "reload": "Reloaded.",
+                                     "new_tab": "New tab open.", "next_tab": "Next tab.", "previous_tab": "Previous tab.",  # noqa: E501
+                                     "scroll_down": "Scrolled down.", "scroll_up": "Scrolled up.", "zoom_in": "Zoomed in.",  # noqa: E501
+                                     "zoom_out": "Zoomed out.", "pause": "Paused.", "next_track": "Next one.",
+                                     "previous_track": "Previous one."}.get(r.get("done")),
+    "cut_or_copy_file": lambda a, r: f"Copied {r['copied']}." if r.get("copied") else f"Cut {r['cut']}." if r.get("cut") else None,  # noqa: E501
+    "read_whatsapp": lambda a, r: f"Opened the chat with {a.get('name') or r['opened_chat']}."
+    if r.get("opened_chat") and _only_opens() else None,
+    "open_whatsapp_chat": lambda a, r: "Opened the chat." if r.get("opened_chat_with") else None,
     "open_app": lambda a, r: f"Opening {r['opened']}." if r.get("opened") else None,
     "close_app": lambda a, r: f"Closed {r['closed']}." if r.get("closed") else None,
     "switch_to_app": lambda a, r: f"Switched to {a.get('name') or 'it'}." if r.get("switched_to") else None,

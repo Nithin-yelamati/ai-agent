@@ -93,6 +93,8 @@ _SAY = _all(
     r"(?:\s+(?:saying|that|with))?\s*[:,.]?\s+(?P<text>.+?)",
     rf"(?P<text>.+?)\s+అని\s+(?:{_MSG}\s+)?{_SEND_TE}", rf"(?P<text>.+?)\s+(?:{_MSG}\s+)?{_SEND_HI}")
 _AT_THE_END = re.compile(rf"{_PLACE}$", re.I)
+# "టెర్మినల్‌లో జైసూర్య అని టైప్ చేయండి", "नोटपैड में ... टाइप करो": a place is named first (WhatsApp is taken off before).
+_PLACE_FIRST = re.compile(r"^\S+(?:\s\S+){0,2}?\s?(?:లో|లొ|లోకి|में|पर)\s", re.I)
 # Words to be made up, or another place: the AI's.
 _FOR_THE_AI = re.compile(
     r"^(?:an?|the|my|some)\s+(?:\w+\s+){0,3}(?:letter|email|mail|essay|poem|story|code|program|paragraph|article|summary|"
@@ -144,7 +146,8 @@ def parse(text: str, *, chat: str = "", typed: bool = False) -> Here | None:
     if chat and (_matches(_NOTHING_TO_SAY, t) or _matches(_SEND_TYPED, t) and t.lower() != "send"):
         return Here("what_to_say")
     whole = _POLITE.sub("", _lead_off(text).rstrip(". ।")).strip()  # their own "?" and "now" stay in the words
-    if (m := _matches(_TYPE, whole) or _matches(_TYPE, t)) and not _FOR_THE_AI.search(m["text"]):
+    if (m := _matches(_TYPE, whole) or _matches(_TYPE, t)) and not _FOR_THE_AI.search(m["text"]) \
+            and not _PLACE_FIRST.match(m["text"]):
         words = _words_of(m)
         return Here("type", words) if words else Here("what_to_type")
     m = (_matches(_SAY, whole) or _matches(_SAY, t)) if chat else None

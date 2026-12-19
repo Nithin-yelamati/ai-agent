@@ -250,7 +250,47 @@ class Recorder:
         self.asked: list[str] = []
 
 
+def _hands_off(monkeypatch) -> None:
+    """Nothing here may reach the real laptop. Replacing the tools' handlers isn't enough: the commands understood
+    without an AI call the same functions directly (19 Dec: one of them typed into the owner's window)."""
+    import subprocess
+
+    async def no_shell(*a, **k):
+        return types.SimpleNamespace(stdout="", stderr="", returncode=1)
+
+    async def typed(text):
+        return {"typed_characters": len(text)}
+
+    async def nothing(*a, **k):
+        return {"ok": True}
+
+    async def no_task(*a, **k):
+        return None
+
+    def refuse(*a, **k):
+        raise OSError("a live test may not touch the laptop")
+
+    import os as _os
+
+    for name, value in (
+            ("app.tools.keyboard._send", lambda events: None), ("app.tools.keyboard.type_text", typed),
+            ("app.tools.keyboard.clear_typed_text", nothing), ("app.tools._shell._bring_up", lambda hwnd, title: ""),
+            ("app.tools._shell.powershell", no_shell), ("app.tools.apps.powershell", no_shell),
+            ("app.tools.files.powershell", no_shell), ("app.tools.share.powershell", no_shell),
+            ("app.tools.doctor._powershell", no_shell), ("app.tools.files._open", lambda path: None),
+            ("app.tools.screen._click", lambda x, y: None), ("app.tools.screen.send_now", nothing),
+            ("app.tools.windows._wheel", lambda box, across, n: None), ("app.tools.windows._show", lambda h, n: None),
+            ("app.tools.whatsapp._open", lambda link: None), ("app.tools.whatsapp._whatsapp_chat", nothing),
+            ("app.desktop.workplace._front", lambda: None), ("app.desktop.window_words.run", nothing),
+            ("app.tools.diagnostics.check_laptop", nothing), ("app.tools.diagnostics.scan_for_viruses", nothing),
+            ("app.tools.diagnostics.open_settings", nothing), ("app.desktop.offline_brain.LocalFirst.now", no_task)):
+        monkeypatch.setattr(name, value)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(_os, "startfile", refuse, raising=False)
+
+
 def _install(monkeypatch, rec: Recorder, agents) -> None:
+    _hands_off(monkeypatch)
     from app.agents import base
     from app.desktop import offline
     from app.tools import dialogs

@@ -54,8 +54,13 @@ def _tools(tools: list[dict], messages: list[LLMMessage]) -> list[dict]:
         name = set(words(tool["name"].replace("_", " ")))
         return 3 * len(asked & name) + len(asked & set(words(tool.get("description", ""))) - name)
 
+    from app.agents.tool_words import hinted
+
+    here = {t["name"] for t in tools}
+    pointed = [n for n in hinted(_request_text(messages)) if n in here][:TOOLS]
     ranked = sorted((t for t in tools if not t["name"].startswith("ask_")), key=lambda t: -score(t))
-    wanted = {t["name"] for t in ranked[:TOOLS] if score(t) >= 2} | used | set(ALWAYS)
+    wanted = ({t["name"] for t in ranked[:max(2, TOOLS - len(pointed))] if score(t) >= 2} | set(pointed) | used
+              | set(ALWAYS))
     if not any(t["name"] == "find_tool" for t in tools) and len(wanted & {t["name"] for t in tools}) < 2:
         wanted |= {t["name"] for t in ranked[:TOOLS]}  # a specialist has no find_tool: give it its best guesses
     return [_short(t) for t in tools if t["name"] in wanted]
