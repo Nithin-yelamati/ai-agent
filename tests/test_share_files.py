@@ -112,6 +112,8 @@ def test_a_path_is_never_sent_as_a_message(laptop_files):
     for name, args in (("send_whatsapp_to", {"name": "daddy", "text": str(laptop_files.video)}), ("send_whatsapp", {"phone": NUMBER, "text": str(laptop_files.video)})):
         got = share.prepare(ToolCall("1", name, args), tools)
         assert got.name == "send_whatsapp_file" and got.args["file"] == str(laptop_files.video) and "text" not in got.args
+    posix = share._PATH.match
+    assert posix("/tmp/a b/c.mp4") and not posix("/ see you") and not posix("and/or") and not posix("at 5/6 pm")
     assert "couldn't find" in share.prepare(ToolCall("1", "send_whatsapp_to", {"name": "daddy", "text": "D:\\gone.mp4"}), tools)
     assert "Who should I send" in share.prepare(ToolCall("1", "send_whatsapp_file", {"file": "the last video"}), tools)
 
