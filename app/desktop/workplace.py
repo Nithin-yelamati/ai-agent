@@ -300,7 +300,7 @@ SAY = {  # en, te, hi
     "emptied": ("I emptied the message box. A message that was already sent, I can't delete.",
                 "మెసేజ్ బాక్స్ ఖాళీ చేశాను. ఇప్పటికే పంపిన మెసేజ్‌ని నేను డిలీట్ చేయలేను.",
                 "मैसेज बॉक्स खाली कर दिया। जो मैसेज जा चुका है, उसे मैं डिलीट नहीं कर सकता।"),
-    "send_typed": ("Pressed Enter to send it.", "ఎంటర్ నొక్కి పంపాను.", "एंटर दबाकर भेज दिया।"),
+    "send_typed": ("Sent it.", "పంపాను.", "भेज दिया।"),
     "left": ("Okay, I typed nothing.", "సరే, ఏమీ టైప్ చేయలేదు.", "ठीक है, कुछ टाइप नहीं किया।"),
 }
 
@@ -325,5 +325,10 @@ async def do(here: Here, place: Workplace, language: str) -> str:
         return out.get("error") or say("clear" if mine else "emptied", language)
     if (capped := limits.check("send_whatsapp")) is not None:
         return capped.get("error", "")
+    text = keyboard.unsent(place.window.hwnd) if place.window else ""
     out = await screen.send_now("Enter")
-    return out.get("error") or say("send_typed", language)
+    if out.get("error"):
+        return out["error"]
+    if not await whatsapp._seen_in_chat(text):
+        return whatsapp.NOT_SEEN.get(language, whatsapp.NOT_SEEN["en-IN"])
+    return say("send_typed", language)

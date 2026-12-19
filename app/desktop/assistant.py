@@ -405,6 +405,7 @@ class LocalAssistant:
         self._sure: float | None = None  # how sure the speech-to-text was of them
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._said_now: list[str] = []  # the sentences of the reply being said, then of the last one
+        self._last_heard, self._last_word_at = "", 0.0  # when the last new word came, for the log
         self._echo_until = 0.0  # after a reply, its tail may still come back through the mic
         self._timer: asyncio.Task | None = None
         self._hold: asyncio.Task | None = None  # waiting for the rest of a sentence (sounds_unfinished)
@@ -576,6 +577,8 @@ class LocalAssistant:
                     and not self._words and is_echo(text, self._recent_words()):
                 return  # the end of our own reply, heard late
             if text:
+                if text != self._last_heard:
+                    self._last_heard, self._last_word_at = text, time.monotonic()
                 self._restart_timer(self.opts.max_turn_seconds)  # they're talking: stop the no-speech timer
             if event.is_final and text:
                 self._cancel_hold()  # more words came: the sentence goes on
@@ -635,6 +638,9 @@ class LocalAssistant:
             await self._go_idle(beep=False)
             return
         self._cancel_timer()
+        if self._last_word_at:
+            log.info("timing heard=%.2fs after the last new word", time.monotonic() - self._last_word_at)
+            self._last_heard, self._last_word_at = "", 0.0
         if not self.opts.barge_in:
             self._close_stt()  # half-duplex: stop streaming (and paying) while we answer
         elif self._stt is not None and getattr(self.stt, "should_reopen", lambda session: False)(self._stt):
@@ -747,8 +753,12 @@ class LocalAssistant:
         self._asked = sentence.rstrip().endswith(("?", "？"))  # the last sentence said decides
         self._status("assistant", sentence)
         self._said_now.append(sentence)
+        asked_at, first = time.monotonic(), True
         self._said.append((time.monotonic(), sorted(_spoken_words(sentence))))
         async for pcm in self.tts.stream(sentence, self.lang.code):
+            if first:
+                first = False
+                log.info("timing voice=%.2fs", time.monotonic() - asked_at)
             self.output.play(pcm)  # queued; we fetch the next sentence while this one plays
 
     async def _interrupt(self) -> None:

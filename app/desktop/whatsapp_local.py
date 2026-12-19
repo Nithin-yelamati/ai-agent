@@ -262,6 +262,10 @@ class LocalWhatsApp:
             return None
         if near := out.get("did_you_mean"):
             return self._ask_name(call_id, request, near[0], language)
+        if out.get("not_seen"):
+            from app.tools.whatsapp import NOT_SEEN
+
+            return NOT_SEEN.get(language, NOT_SEEN["en-IN"])
         return _problem(out) or say("sent", language, request)
 
 

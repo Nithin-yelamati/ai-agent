@@ -206,7 +206,7 @@ def test_the_conversation_from_the_log_now(chat_open):
     assert say("Okay. Type") == "What should I type?"
     assert say("never mind") == "Okay, I typed nothing." and len(keys) == 2
     assert say("Type earphones.") == 'Typed "earphones".'
-    assert say("send it") == "Pressed Enter to send it." and keys[-1] == keyboard.chord((keyboard.VK_RETURN,))
+    assert say("send it") == "Sent it." and keys[-1] == keyboard.chord((keyboard.VK_RETURN,))
     assert say("delete the message").startswith("I emptied the message box. A message that was already sent")
     assert chat_open["ai"].said == []
 

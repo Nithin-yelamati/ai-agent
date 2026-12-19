@@ -36,8 +36,9 @@ def _browser(result: dict) -> str:
 SENDS = {"send_whatsapp_to", "send_whatsapp"}  # after the owner's yes: "Sent it to ...", in the tool's own words
 
 INSTANT_REPLIES: dict[str, Reply] = {
-    "send_whatsapp_to": lambda a, r: f"Sent it to {r['sent_whatsapp_to']}." if r.get("sent_whatsapp_to") else None,
-    "send_whatsapp": lambda a, r: "Sent it." if r.get("sent_whatsapp_to") else None,
+    "send_whatsapp_to": lambda a, r: r.get("not_seen") or f"Sent it to {r['sent_whatsapp_to']}."
+    if r.get("sent_whatsapp_to") else None,
+    "send_whatsapp": lambda a, r: r.get("not_seen") or "Sent it." if r.get("sent_whatsapp_to") else None,
     "type_text": lambda a, r: (f'Typed "{a["text"]}".' if len(a.get("text", "")) <= 60 else "Typed it.")
     if r.get("typed_characters") and a.get("text") and not r.get("not_done") else None,
     "clear_typed_text": lambda a, r: "Removed what was typed." if r.get("removed") else None,
@@ -129,6 +130,10 @@ BATTERY = {"te-IN": "బ్యాటరీ {}% ఉంది.", "hi-IN": "बै�
 
 def _localized(call: Any, result: dict, language: str) -> str:
     a = call.args or {}
+    if result.get("not_seen"):
+        from app.tools.whatsapp import NOT_SEEN
+
+        return NOT_SEEN[language]
     if call.name == "open_website" and a.get("site"):
         return OPENED[language].format(a["site"])
     if call.name == "open_app" and result.get("opened"):

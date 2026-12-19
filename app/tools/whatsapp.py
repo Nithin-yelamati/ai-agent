@@ -112,6 +112,53 @@ async def _wait_until_in_front(load: float | None = None) -> bool:
     return True
 
 
+NOT_SEEN = {
+    "en-IN": "I pressed Enter, but I can't see the message in the chat. Please check it.",
+    "te-IN": "ఎంటర్ నొక్కాను, కానీ మెసేజ్ చాట్‌లో కనిపించడం లేదు. ఒకసారి చూడండి.",
+    "hi-IN": "मैंने एंटर दबाया, पर मैसेज चैट में नहीं दिख रहा। एक बार देख लीजिए।",
+}
+SEEN_AFTER, SEEN_LOOKS = 0.6, 3  # seconds before each look at the chat, and how many
+
+
+def message_seen(words: list[dict], text: str, box: tuple[int, int, int, int]) -> bool:
+    """Is `text` in the open chat, and no longer in the message box? The chat list on the left doesn't count, nor do
+    words the screen reader can't read (Telugu, Hindi): then the empty box ("Type a message") decides."""
+    from app.tools import screen
+
+    left, top, right, bottom = box
+    chat = [w for w in words if w["x"] >= left + 0.3 * (right - left)]
+    typing_from = bottom - 0.12 * (bottom - top)  # the message box is the lowest part
+    emptied = any(m["y"] >= typing_from for m in screen.find_text(chat, "type a message"))
+    start = " ".join(re.findall(r"[A-Za-z0-9']+", text)[:4])
+    if len(start) < max(2, 0.5 * len(text.split()[0])) or not text.isascii() and not emptied:
+        return emptied
+    places = [m["y"] for m in screen.find_text(chat, start)]
+    return any(y < typing_from for y in places) and not any(y >= typing_from for y in places)
+
+
+async def _seen_in_chat(text: str, browser: str = "") -> bool:
+    from app.tools import screen
+
+    for _ in range(SEEN_LOOKS):
+        await asyncio.sleep(SEEN_AFTER)
+        words = await _whatsapp_words(browser)
+        if isinstance(words, dict):
+            return False  # another window is in front
+        try:
+            box = await asyncio.to_thread(screen._window_box)
+        except LookupError:
+            return False
+        if message_seen(words, text, box):
+            return True
+    log.info("pressed Enter, but the message isn't seen in the chat")
+    return False
+
+
+async def _sent(to: str, text: str, browser: str = "") -> dict:
+    out = {"sent_whatsapp_to": to}
+    return out if await _seen_in_chat(text, browser) else {**out, "not_seen": NOT_SEEN["en-IN"]}
+
+
 async def send_whatsapp(phone: str, text: str) -> dict:
     if not text.strip():
         return {"error": "The message is empty."}
@@ -122,7 +169,7 @@ async def send_whatsapp(phone: str, text: str) -> dict:
         return {"error": "I typed the message in WhatsApp but it wasn't in front, so I didn't send it. "
                          "Press Enter in WhatsApp to send it."}
     await asyncio.to_thread(_press_enter)
-    return {"sent_whatsapp_to": phone}
+    return await _sent(phone, text)
 
 
 async def open_whatsapp_chat(phone: str) -> dict:
@@ -470,7 +517,7 @@ async def _whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
         return {"error": "WhatsApp went out of the front before I pressed Enter, so the message is typed "
                          "but not sent."}
     await asyncio.to_thread(_press_enter)
-    return {"sent_whatsapp_to": chat["line"], "in": browser or "WhatsApp app"}
+    return {**await _sent(chat["line"], text, browser), "in": browser or "WhatsApp app"}
 
 
 async def send_whatsapp_to(name: str, text: str, browser: str = "") -> dict:

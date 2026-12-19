@@ -107,6 +107,10 @@ def no_watchers(monkeypatch):
     monkeypatch.setattr(workplace, "_front", lambda: None)  # never the owner's real windows
     monkeypatch.setattr(workplace, "_bring_back", lambda window: True)
     monkeypatch.setattr(workplace, "SETTLE", 0)
+    async def seen(text, browser=""):
+        return True
+
+    monkeypatch.setattr(whatsapp, "_seen_in_chat", seen)  # (test_sent_is_seen.py tests the real one)
     monkeypatch.setattr(whatsapp, "opened", {"chat": ""})
     monkeypatch.setattr(keyboard, "_typed", {"hwnd": 0, "text": ""})
     monkeypatch.setattr(windows, "_show", lambda hwnd, how: None)
