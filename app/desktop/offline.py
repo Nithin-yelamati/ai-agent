@@ -229,10 +229,11 @@ async def _scroll(m: re.Match) -> str:
         return "Stopped." if browser.stop_scrolling() else "I wasn't scrolling."
     action = "auto_scroll_up" if " up" in said else "auto_scroll_down"
     if await asyncio.to_thread(browser._foreground_browser) is None:  # "open downloads. scroll": that window
+        from app.agents.coordinator import WORKING_IN
         from app.tools import windows
 
         out = await windows.scroll_window("up" if " up" in said else "down")
-        if "nothing to scroll" not in out.get("error", ""):
+        if "nothing to scroll" not in out.get("error", "") or WORKING_IN.get():  # never off to the browser (19 Dec)
             return out.get("error") or "Scrolled."
     return _done(await browser.browser_control(action), "Scrolling. Say stop when you want me to stop.")
 
@@ -562,7 +563,9 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
         r"skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
-    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:down|up))?(?: the page)?|keep scrolling|stop scrolling"), _scroll),
+    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:it|this|that|more|again|a (?:bit|little)))*(?: (?:down|up))?(?: (?:more|again|a (?:bit|little)))*"  # noqa: E501
+        r"(?: (?:in |on )?(?:the |this |that |my )?(?:page|whats ?app(?: window| chat)?|window|chats?|screen|list))*(?: (?:down|up))?|"  # noqa: E501
+        r"keep scrolling|stop scrolling"), _scroll),
     (_p(r"(?:rewind|fast forward|forward)(?: (?:it|the video|this|that))?(?:(?: by)? (?P<n>\d+|five|ten|fifteen|"
         r"twenty|thirty|forty|fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))?|"
         r"(?:go|skip|jump|move) (?:back|ahead|forward)(?: (?:by )?(?P<n2>\d+|five|ten|fifteen|twenty|thirty|forty|"
@@ -834,7 +837,7 @@ def spoken_fast(text: str) -> str | None:
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
     for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
-        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|please|can you|could you|will you)[,.!? ]+", "", t,
+        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|now|please|can you|could you|will you)[,.!? ]+", "", t,
                    flags=re.I)
     for _ in range(2):  # "go back, Jarvis, please" -> "go back"
         t = re.sub(r"[,.!? ]+(?:please|jarvis)$", "", t, flags=re.I)
@@ -1150,6 +1153,15 @@ class OfflineFallbackBrain:
             return ask(ctx.call_id, request, ctx.language)
         return await workplace.do(here, self.place, ctx.language)
 
+    def _as_meant(self, text: str) -> str:
+        """Small things the speech-to-text gets wrong in a way that only has one meaning here."""
+        text = re.sub(r"\b(?:[a-z] ){2,}[a-z]\b", lambda m: m[0].replace(" ", ""), text, flags=re.I)  # "m u m m y"
+        text = re.sub(r"[.,]\s*((?:in|on) whats\s?app)\b", r" \1", text, flags=re.I)  # "Open X chat. In WhatsApp."
+        if self.place.in_whatsapp or re.search(r"whats\s?app", text, re.I):
+            text = re.sub(r"\bchart\b", "chat", text, flags=re.I)
+        # "open downloads folder in File Explorer" opened File Explorer only
+        return re.sub(r"(\bfolder) in (?:the |my )?(?:file |windows )?explorer\b", r"\1", text, flags=re.I)
+
     async def respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         """_respond, in the window the owner works in (it stays the one until they say otherwise)."""
         if ctx.direction != "local" or await _locked_laptop(ctx):
@@ -1159,6 +1171,7 @@ class OfflineFallbackBrain:
         from app.agents.coordinator import WORKING_IN
 
         await self.place.hold(user_text)
+        user_text = self._as_meant(user_text)
         WORKING_IN.set(self.place.describe())
         try:
             async for out in self._respond(ctx, history, user_text):

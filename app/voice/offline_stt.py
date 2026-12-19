@@ -123,7 +123,8 @@ class VoskSTT:
 
     async def _session(self, path: Path, on_event: OnEvent, sample_rate: int) -> VoskSession:
         if path not in self._models:
-            self._models[path] = await asyncio.to_thread(self._load_model, path)
+            kept = _CHECKER["model"] if path.name == "en" and self._load_model is _vosk_model else None
+            self._models[path] = kept or await asyncio.to_thread(self._load_model, path)
         words = command_words(path.name)
         if path.name in COMMANDS_ONLY and words:
             # Offline, Telugu / Hindi are understood only as commands, so one recognizer limited to their words
@@ -323,6 +324,30 @@ def _vosk_model(path: Path):
 
     vosk.SetLogLevel(-1)
     return vosk.Model(str(path))
+
+
+_CHECKER: dict = {"model": None, "off": False}  # the English model, kept for short checks (the wake word)
+
+
+def hears(pcm: bytes, phrases: list[str]) -> str | None:
+    """Which of these phrases the offline model hears in 16 kHz sound ('' for none); None if it isn't installed."""
+    if _CHECKER["off"]:
+        return None
+    try:
+        import vosk
+
+        if _CHECKER["model"] is None:
+            path = model_dir("en")
+            if path is None or path.name != "en":
+                raise RuntimeError("no English model")
+            _CHECKER["model"] = _vosk_model(path)
+        recognizer = vosk.KaldiRecognizer(_CHECKER["model"], 16000, json.dumps([*phrases, UNKNOWN]))
+        recognizer.AcceptWaveform(pcm)
+        return json.loads(recognizer.FinalResult()).get("text", "")
+    except Exception as exc:
+        log.info("no offline check of the wake word: %s", exc)
+        _CHECKER["off"] = True
+        return None
 
 
 def _vosk_recognizer(model, sample_rate: int, words: str = ""):

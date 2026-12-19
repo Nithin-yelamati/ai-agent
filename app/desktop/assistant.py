@@ -298,6 +298,7 @@ ACTION_WORDS = re.compile(
     r"\b(?:volume|brightness|mute|unmute|youtube|alarm|remind|reminder|screenshot|bluetooth|wifi|wi-fi|pause|"
     r"rewind|skip|next song|play|open|close|search|google|call|whatsapp|message|email|jarvis|"
     # files and the window in front (18 Dec: 'How many files are there in the screen folder?' was dropped)
+    r"scroll|chat|chart|tabs?|windows?|switch|minimi[sz]e|maximi[sz]e|laptop|check|scan|settings?|"
     r"files?|folders?|documents?|downloads?|delete|rename|move|copy|paste|enter|post|comment|send|type)\b"
     r"|వాల్యూమ్|సౌండ్|బ్రైట్|యూట్యూబ్|అలార్మ్|అలారం|గుర్తు|స్క్రీన్‌?షాట్|ఓపెన్|ప్లే|వెతుకు|కాల్|మెసేజ్"
     r"|ఫైల్|ఫోల్డర్|డిలీట్|రీనేమ్|ఎంటర్|పోస్ట్|కామెంట్|సెండ్|టైప్"
@@ -305,10 +306,23 @@ ACTION_WORDS = re.compile(
     r"|फ़ाइल|फाइल|फ़ोल्डर|फोल्डर|डिलीट|एंटर|पोस्ट|कमेंट|भेज|टाइप", re.IGNORECASE)
 
 
+STRAY_WORDS = 2
+_SHORT_TALK = re.compile(
+    r"\b(?:what|who|when|where|why|how|which|okay|ok|thanks|thank|hello|hi|hey|repeat|again|continue|more|read|tell|fix)\b|\?"
+    r"|ఏంటి|ఏమిటి|ఎవరు|ఎక్కడ|ఎప్పుడు|ఎందుకు|ఎలా|థాంక్స్|మళ్ళీ|ఇంకా|చెప్పు|क्या|कौन|कहाँ|कब|क्यों|कैसे|शुक्रिया|फिर|और|बताओ", re.I)
+
+
 def addressed_to_jarvis(text: str) -> bool:
     """Heard without the wake word: for Jarvis (a short reply, "Jarvis ...", a command), or people talking?"""
-    return (len(_words(text)) <= FOLLOWUP_MAX_WORDS or mentions_jarvis(text) or is_command(text)
-            or bool(ACTION_WORDS.search(text)))
+    if mentions_jarvis(text) or is_command(text) or ACTION_WORDS.search(text):
+        return True
+    words = _words(text)
+    if len(words) <= STRAY_WORDS:  # "Love", "Don't" (19 Dec: the AI played a love song)
+        from app.agents.coordinator import _ASKS_TO_ACT, clear_answer
+
+        return bool(clear_answer(text) is not None or _ASKS_TO_ACT.search(text) or _SHORT_TALK.search(text)
+                    or is_goodbye(text))
+    return len(words) <= FOLLOWUP_MAX_WORDS
 
 
 def is_goodbye(text: str) -> bool:
@@ -431,6 +445,7 @@ class LocalAssistant:
         self._sure: float | None = None  # how sure the speech-to-text was of them
         self._said: deque[tuple[float, list[str]]] = deque()  # (when, words) of recent sentences: echo check
         self._said_now: list[str] = []  # the sentences of the reply being said, then of the last one
+        self._early: list[bytes] = []  # said right after "hey Jarvis", before we were listening
         self._quick: asyncio.Task | None = None  # a yes or no about to end the turn
         self._quick_words = ""
         self._answered: tuple[list[str], float] | None = None  # the quick answer given last, and when
@@ -469,12 +484,13 @@ class LocalAssistant:
         except Exception:
             log.warning("could not load key terms (contacts)", exc_info=True)
 
-    async def on_wake(self) -> None:
-        """Wake word heard (or push-to-talk pressed)."""
+    async def on_wake(self, said_after: list[bytes] | None = None) -> None:
+        """Wake word heard (or push-to-talk pressed). said_after: sound since then ("hey Jarvis, open WhatsApp")."""
         if self._closed or self.state is State.LISTENING:
             return
         if self.state is State.RESPONDING:
             await self._interrupt()
+        self._early = list(said_after or [])
         self._woken = True  # this turn began with the wake word (or the talk key): whatever is said counts
         await self._start_listening(self.opts.no_speech_seconds, beep=True)
 
@@ -537,6 +553,10 @@ class LocalAssistant:
         self._restart_timer(timeout + delay)
         if self._stt is None and not self._stt_opening:
             await self._open_stt()
+        elif self._stt is not None:
+            for frame in self._early:
+                await self._stt.send(frame)
+        self._early = []
 
     async def _open_stt(self) -> None:
         if self.stt is None:
@@ -547,6 +567,7 @@ class LocalAssistant:
         gen = self._stt_gen
         self._stt_opening = True
         self._pending_audio.clear()
+        self._pending_audio.extend(self._early)
 
         async def on_event(event: STTEvent) -> None:
             await self._on_stt(gen, event)

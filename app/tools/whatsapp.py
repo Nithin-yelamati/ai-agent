@@ -457,19 +457,31 @@ async def _still_whatsapp(browser: str) -> bool:
     return await _in_front()
 
 
-async def whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
+_SPELLINGS = [["mummy", "mommy", "mom", "amma", "mum", "mama", "mother", "maa"],
+              ["daddy", "dad", "papa", "nanna", "father", "appa"], ["bro", "brother", "anna"], ["sis", "sister", "akka"]]  # noqa: E501
+
+
+def other_spellings(name: str) -> list[str]:
+    """"mommy" may be saved as "Mummy" (19 Dec): the other ways to write the same person, the likeliest first."""
+    said = name.strip().lower()
+    group = next((g for g in _SPELLINGS if said in g), [])
+    return [g for g in group if g != said][:3]
+
+
+async def whatsapp_chat(name: str, text: str = "", browser: str = "", exact: bool = False) -> dict:
     """_whatsapp_chat; interrupted halfway ("no", "stop"), the name isn't left in the search box (19 Dec: it was,
     and the next request couldn't find the box)."""
     try:
-        return await _whatsapp_chat(name, text, browser)
+        return await _whatsapp_chat(name, text, browser, exact)
     except asyncio.CancelledError:
         if not browser and is_windows() and "whatsapp" in foreground_app().lower():
             _press_escape()
         raise
 
 
-async def _whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
-    """Open the chat with `name` (as saved in WhatsApp); send `text` if given, else read the chat."""
+async def _whatsapp_chat(name: str, text: str = "", browser: str = "", exact: bool = False) -> dict:
+    """Open the chat with `name` (as saved in WhatsApp); send `text` if given, else read the chat. With `exact`, and
+    whenever something is sent, another spelling that is found is asked about, not used."""
     if not is_windows():
         return NOT_WINDOWS
     from app.tools import uia
@@ -501,6 +513,23 @@ async def _whatsapp_chat(name: str, text: str = "", browser: str = "") -> dict:
     if isinstance(words, dict):
         return words
     chat = pick_chat(words, name, below)
+    for other in other_spellings(name) if chat is None else []:
+        if not await _still_whatsapp(browser):
+            return {"error": AWAY}
+        await _type(other)
+        await asyncio.sleep(SEARCH_SETTLE)
+        words = await _whatsapp_words(browser)
+        if isinstance(words, dict):
+            return words
+        found = pick_chat(words, other, below)
+        if isinstance(found, dict):
+            if text or exact:
+                if not browser:
+                    await _clear_search()
+                return {"error": f"There's no WhatsApp chat called {name!r}. Did you mean {other.title()}?",
+                        "did_you_mean": [other.title()]}
+            name, chat = other.title(), found
+            break
     if not isinstance(chat, dict) and not browser:
         await _clear_search()
     if chat is None:

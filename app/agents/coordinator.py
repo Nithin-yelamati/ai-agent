@@ -329,6 +329,9 @@ def clear_answer(text: str) -> bool | None:
     return None
 
 
+_GO_ON = re.compile(r"\b(?:send|go ahead|do it|do that|confirm|proceed|press|post|share|call|close|delete|remove|submit|fix)\b"  # noqa: E501
+                    r"|పంప|సెండ్|కానివ్వు|చేసేయ్|మూసేయ్|భేజ|भेज|सेंड|कर दो|बंद", re.IGNORECASE)
+_SOMETHING_NEW = re.compile(r"\b(?:open|search|play|show|find|what|who|switch|instead)\b|ఓపెన్|వెతుకు|खोल|ढूँढ", re.IGNORECASE)  # noqa: E501
 _YES_WORDS = frozenset(w for w in _YES if " " not in w)
 _NO_WORDS = frozenset({w for w in _NO if " " not in w} | {"not", "never", "కాదు", "వద్దండి", "मत"})
 
@@ -339,7 +342,9 @@ def may_approve(said: str) -> bool:
     if not said.strip():
         return True
     words = set(_STOP_PUNCT.sub(" ", said.lower()).split())
-    return not words & _NO_WORDS and bool(words & _YES_WORDS or _ASKS_TO_ACT.search(said))
+    if words & _NO_WORDS:
+        return False
+    return bool(words & _YES_WORDS or (_GO_ON.search(said) and not _SOMETHING_NEW.search(said)))
 
 
 def only_noise(text: str) -> bool:
@@ -867,6 +872,9 @@ class CoordinatorBrain:
     async def run_routine(self, routine: Routine) -> str:
         """Do a routine's steps. They were approved when the routine was saved, so confirmations
         that come up while running are answered yes automatically."""
+        from app.agents.base import SAID
+
+        SAID.set("")  # nobody is speaking now: its steps were agreed to when it was made
         coordinator = self.routine_coordinator
         context = {"now": self.clock().strftime("%A %d %B %Y, %I:%M %p"), "channel": "scheduled routine"}
         messages = [LLMMessage(role="user", content=routine_instruction(routine, self.owner)
@@ -1045,8 +1053,12 @@ class CoordinatorBrain:
                      inbox: Inbox | None = None) -> str:
         if inbox is not None:
             _INBOX.set(inbox)  # this task's own context: InboxLLM reads it before every step
-        from app.agents.base import SAID
+        from app.agents.base import ANSWERING, SAID, SENDS
 
+        sends: list[dict] = []
+        SENDS.set(sends)
+        last = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+        ANSWERING.set(last.rstrip().endswith(("?", "？")))
         SAID.set(user_text)  # tools that need certain words ("remember") check them (base.said_for)
         context: dict = {
             "language": LANGUAGE_NAMES.get(ctx.language, ctx.language),
@@ -1126,6 +1138,9 @@ class CoordinatorBrain:
         reply = result.summary or _localized(UNAVAILABLE, ctx.language)
         if (failed := failure(applied, ctx.language)) and not _ADMITS.search(reply.replace("’", "'")):
             reply = f"{failed} {reply}"
+        if sends and all(x["error"] for x in sends) and _SAYS_SENT.search(reply) and not _ADMITS.search(reply.replace("’", "'")):  # noqa: E501
+            # 19 Dec: "Sent that message to Mommy." - the send had failed
+            reply = _localized(FAILED, ctx.language).format(error=sends[-1]["error"])
         if not _asked_now(result):
             from app.agents.honesty import honest
 

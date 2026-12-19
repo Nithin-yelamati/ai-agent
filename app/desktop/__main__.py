@@ -531,7 +531,7 @@ async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.
         return  # muted from the tray or paused by voice: ignore the wake word
     if detector is not None and assistant.state is not State.LISTENING:
         if await asyncio.to_thread(detector.process, frame):
-            await assistant.on_wake()
+            await assistant.on_wake(getattr(detector, "said_after", None) or [])
             return
     await assistant.on_audio(frame)
 

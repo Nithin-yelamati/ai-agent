@@ -127,6 +127,15 @@ def no_watchers(monkeypatch):
         return {"error": "There's nothing to scroll in this window."}
 
     monkeypatch.setattr(windows, "scroll_window", nothing)
+    import types
+
+    async def no_shell(script, timeout=15, **args):
+        return types.SimpleNamespace(stdout="", stderr="", returncode=1)
+
+    monkeypatch.setattr("app.tools.apps.powershell", no_shell)  # never switch to, close or list the owner's real apps
+    monkeypatch.setattr("app.tools._shell._bring_up", lambda window, name: "")
+    monkeypatch.setattr(windows, "_wheel", lambda box, across, notches: None)  # never the owner's real mouse
+    monkeypatch.setattr(windows, "_picture", lambda box, across: b"same")
     from app.tools import doctor
 
     async def no_powershell(script, timeout=60, **args):
@@ -156,3 +165,15 @@ def no_search_index(monkeypatch):
     """find_file tests search their own temp folders, not the laptop's Windows Search index (test_files_index
     tests the index part itself)."""
     monkeypatch.setattr("app.tools.files.index_search", lambda words, roots: None)
+
+
+@pytest.fixture(autouse=True)
+def nothing_said_before():
+    """What one test's owner said, or the window they worked in, never reaches the next test."""
+    from app.agents.base import ANSWERING, SAID, SENDS
+    from app.agents.coordinator import WORKING_IN
+    from app.tools.doctor import LANGUAGE
+
+    for var, value in ((SAID, ""), (ANSWERING, False), (SENDS, None), (WORKING_IN, ""), (LANGUAGE, "en-IN")):
+        var.set(value)
+    yield

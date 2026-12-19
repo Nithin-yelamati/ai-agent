@@ -158,7 +158,7 @@ PREVIEW = [*row(1, 600, 700, "Add a caption")]
 def desk(monkeypatch, laptop_files):
     state = {"front": True, "screens": [CHAT, PREVIEW, CHAT], "did": []}
 
-    async def chat(name, text="", browser=""):
+    async def chat(name, text="", browser="", exact=False):
         state["did"].append(("open", name))
         return {"opened_chat": "Daddy"}
 

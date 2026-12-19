@@ -26,6 +26,7 @@ class Request:
     kind: str  # "open" | "send" | "file" (text is its path, '' while "Which file?" waits)
     name: str
     text: str = ""
+    unnamed: bool = False  # the name wasn't found: the next words are the name again
     then_send: bool = False  # "open Nithin chat and send a message": opened, then "What should I send?"
     shown: str = ""  # how the file is said: "the video from 30 June"
     sure: bool = False  # they said WhatsApp / chat: not an SMS or Telegram message, so no AI is needed
@@ -50,7 +51,7 @@ _TE_SEND = r"(?:పంపు|పంపండి|పంపించు|పంప�
 _WA = r"(?:వాట్సాప్|వాట్సప్|व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|whats\s?app)"
 _OPEN = [re.compile(rf"^(?:{p})$", re.I) for p in (
     rf"(?:open|show)(?:\s+me)?\s+(?:the\s+|my\s+)?(?:whats\s?app\s+)?chat\s+(?:of\s+|with\s+|for\s+)?{_NAME}{_ON}?",
-    rf"(?:open|show)(?:\s+me)?\s+(?:the\s+|my\s+)?{_NAME}(?:'s)?\s+(?:whats\s?app\s+)?chat{_ON}?",
+    rf"(?:open|show|go\s+to|switch\s+to)(?:\s+me)?\s+(?:the\s+|my\s+)?{_NAME}(?:'s)?\s+(?:whats\s?app\s+)?chat{_ON}?",
     rf"(?:{_WA}\s?(?:లో|లొ)\s+)?{_NAME}\s+(?:చాట్|కాంటాక్ట్|chat)(?:\s?(?:ని|ను))?\s+{_TE_OPEN}",
     rf"(?:{_WA}\s+(?:में|पर)\s+)?{_NAME}\s+(?:की\s+|का\s+)?(?:चैट|chat)\s+{_HI_OPEN}",
 )]
@@ -200,7 +201,7 @@ class LocalWhatsApp:
         if near := out.get("did_you_mean"):
             return self._ask_name(call_id, request, near[0], language)
         if problem := _problem(out):
-            return problem
+            return self._name_again(call_id, request, problem)
         from app.tools import whatsapp
 
         whatsapp._chat_opened(request.name)  # also when it was opened by number: "send hello" is for this chat
@@ -222,6 +223,12 @@ class LocalWhatsApp:
         request = Request("file", name, str(path), shown=share.describe(path, language), sure=True)
         self._waiting[call_id] = Waiting(request, self.clock())
         return say("ask_file", language, request)
+
+    def _name_again(self, call_id: str, request: Request, problem: str) -> str:
+        """"There's no chat called mommy. Say the name as it is saved": the next words are that name."""
+        if "no WhatsApp chat called" in problem:
+            self._waiting[call_id] = Waiting(replace(request, unnamed=True), self.clock())
+        return problem
 
     def _ask_name(self, call_id: str, request: Request, name: str, language: str) -> str:
         """"meeting home" for "Nithin home" (19 Dec): asked, never guessed."""
@@ -257,6 +264,20 @@ class LocalWhatsApp:
             return None
         from app.agents.coordinator import clear_answer
 
+        if waiting.request.unnamed:
+            from app.desktop.offline import spoken_fast, understands
+
+            request, t = replace(waiting.request, unnamed=False), _LEAD.sub("", text.strip()).strip(" .!?,")
+            if _DROP_IT.match(text.strip()) or len(text.split()) <= 2 and clear_answer(text) is not None:
+                return say("no", language, request) if request.kind != "open" else None
+            name = re.sub(r"^(?:it'?s|the name is|name is|saved as|i said)\s+|\s+chat$", "", t.split(",")[0], flags=re.I).strip()  # noqa: E501
+            if parse(text) or understands(t) or spoken_fast(text) or not 0 < len(name.split()) <= 4:
+                return None
+            request = replace(request, name=name)
+            if request.kind == "open":
+                return await self.open(call_id, request, language)
+            self._waiting[call_id] = Waiting(request, self.clock())
+            return say("ask_file" if request.kind == "file" else "ask", language, request)
         if waiting.meant:
             said = clear_answer(text)
             if said is None:
@@ -316,6 +337,8 @@ class LocalWhatsApp:
             return None
         if near := out.get("did_you_mean"):
             return self._ask_name(call_id, request, near[0], language)
+        if "no WhatsApp chat called" in str(out.get("error", "")):
+            return self._name_again(call_id, request, str(out["error"]))
         if out.get("not_seen"):
             from app.tools.whatsapp import NOT_SEEN
 

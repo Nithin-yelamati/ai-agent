@@ -217,7 +217,7 @@ async def send_whatsapp_file(file: str, name: str = "", phone: str = "", caption
             return {"error": "WhatsApp didn't come to the front, so I sent nothing."}
         to = whatsapp.name_of(phone) or name or phone
     elif name:
-        out = await whatsapp.whatsapp_chat(name)
+        out = await whatsapp.whatsapp_chat(name, exact=True)
         if out.get("error"):
             return out
         to = out.get("opened_chat") or name
