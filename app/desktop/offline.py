@@ -28,8 +28,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
+from app.agents import recent
 from app.contracts import BrainOutput, CallContext, CallResult, Turn
-from app.desktop import laptop_words
+from app.desktop import laptop_words, whatsapp_local, workplace
 from app.tools import apps, files, notes, reminders, screen, social, system
 from app.tools._shell import known_folder
 
@@ -370,7 +371,7 @@ async def _site_in_browser(m: re.Match) -> str:
 # "The video volume up" (వీడియో వాల్యూమ్ పెంచండి, वीडियो की आवाज़ कम करो): only the video / music app, never the
 # laptop. The words are taken out so the usual volume commands match, and the target rides along.
 _MEDIA_WORDS = re.compile(r"\b(?:the |this |my )?(?:youtube |video |song |music |movie |player )+(?:'s )?"
-                          r"|(?:వీడియో|యూట్యూబ్|పాట|సినిమా)(?:ని|లో| )?\s*|(?:वीडियो|यूट्यूब|गाने|गाना|फिल्म)(?: की| का| के)?\s*",
+                          r"|(?:వీడియో|యూట్యూబ్|పాట|సినిమా)(?:ని|లో| )?\s*|(?:वीडियो|यूट्यूब|गाने|गाना|फिल्म)(?: की| का| के)?\s*",  # noqa: E501
                           re.IGNORECASE)
 _VOLUME_WORDS = re.compile(r"volume|sound|వాల్యూమ్|సౌండ్|वॉल्यूम|आवाज|साउंड", re.IGNORECASE)
 VOLUME_TARGET: contextvars.ContextVar[str] = contextvars.ContextVar("volume_target", default="")
@@ -665,7 +666,7 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
     (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")", "volume down"),
     (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
-    (r"(?:వాట్సాప్|వాట్సప్|వాట్సాప్‌|[Ww]hats[Aa]pp)(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|తెరవండి)", "open whatsapp"),
+    (r"(?:వాట్సాప్|వాట్సప్|వాట్సాప్‌|[Ww]hats[Aa]pp)(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|తెరవండి)", "open whatsapp"),  # noqa: E501
     (r"(?:व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|[Ww]hats[Aa]pp) (?:खोलो|खोल दो|खोलिए|ओपन " + _HI_DO + ")", "open whatsapp"),
     (r"పాజ్ " + _TE_DO, "pause"),  # 'ప్లే చేయండి' is play, not pause (it was the same line before 18 Dec)
     (r"ప్లే " + _TE_DO, "play"),
@@ -710,7 +711,7 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
      "press enter"),
     (r"(?:एंटर|[Ee]nter) (?:दबाओ|दबा दो|दबाइए|दबाइये|मारो|(?:प्रेस|press) " + _HI_DO + ")", "press enter"),
     (r"(?:కామెంట్|పోస్ట్|రివ్యూ|రిప్లై)?\s?(?:పోస్ట్|పబ్లిష్) " + _TE_DO, "post it"),
-    (r"స్క్రీన్‌?షాట్(?:ల|లు|స్)? ఫోల్డర్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot folder"),
+    (r"స్క్రీన్‌?షాట్(?:ల|లు|స్)? ఫోల్డర్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot folder"),  # noqa: E501
     (r"(?:లాస్ట్ |చివరి )?స్క్రీన్‌?షాట్(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|చూపించు)", "open the screenshot"),
     (r"स्क्रीनशॉट(?:्स)? (?:का |वाला )?(?:फ़ोल्डर|फोल्डर) (?:खोलो|खोल दो|दिखाओ|ओपन " + _HI_DO + ")",
      "open the screenshot folder"),
@@ -721,7 +722,7 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
      "how many files are in this folder"),
     (r"(?:कमेंट|पोस्ट|रिव्यू|रिप्लाई)?\s?(?:पोस्ट|पब्लिश) " + _HI_DO, "post it"),
     # 'ఈరోజు ఏం తప్పు జరిగింది', 'आज क्या गलत हुआ': Jarvis's own day from the log
-    (r"(?:ఈరోజు|ఈ రోజు|ఇవాళ) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)|(?:ఈరోజు|ఇవాళ) (?:ఏం|ఏమి) పని చేయలేదు",
+    (r"(?:ఈరోజు|ఈ రోజు|ఇవాళ) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)|(?:ఈరోజు|ఇవాళ) (?:ఏం|ఏమి) పని చేయలేదు",  # noqa: E501
      "what went wrong today"),
     (r"(?:నిన్న) (?:ఏం|ఏమి|ఏమేం) (?:తప్పు|తప్పులు) (?:జరిగింది|జరిగాయి)", "what went wrong yesterday"),
     (r"आज (?:क्या|क्या क्या) (?:गलत|ग़लत) (?:हुआ|हुआ है)|आज क्या (?:काम )?नहीं (?:हुआ|चला)", "what went wrong today"),
@@ -747,9 +748,9 @@ SAID_IN = {
     "Scrolling. Say stop when you want me to stop.": ("స్క్రోల్ చేస్తున్నాను. ఆపమంటే ఆపుతాను.",
                                                        "स्क्रॉल कर रहा हूँ। रोकना हो तो बोलिए।"),
     "Pressed Enter.": ("ఎంటర్ నొక్కాను.", "एंटर दबा दिया।"), "Clicked Post.": ("పోస్ట్ నొక్కాను.", "पोस्ट दबा दिया।"),
-    "Clicked Comment.": ("కామెంట్ నొక్కాను.", "कमेंट दबा दिया।"), "Clicked Send.": ("సెండ్ నొక్కాను.", "सेंड दबा दिया।"),
-    "Clicked Reply.": ("రిప్లై నొక్కాను.", "रिप्लाई दबा दिया।"), "Clicked Submit.": ("సబ్మిట్ నొక్కాను.", "सबमिट दबा दिया।"),
-    "Opening the Screenshots folder.": ("స్క్రీన్‌షాట్స్ ఫోల్డర్ ఓపెన్ చేస్తున్నాను.", "स्क्रीनशॉट फ़ोल्डर खोल रहा हूँ।"),
+    "Clicked Comment.": ("కామెంట్ నొక్కాను.", "कमेंट दबा दिया।"), "Clicked Send.": ("సెండ్ నొక్కాను.", "सेंड दबा दिया।"),  # noqa: E501
+    "Clicked Reply.": ("రిప్లై నొక్కాను.", "रिप्लाई दबा दिया।"), "Clicked Submit.": ("సబ్మిట్ నొక్కాను.", "सबमिट दबा दिया।"),  # noqa: E501
+    "Opening the Screenshots folder.": ("స్క్రీన్‌షాట్స్ ఫోల్డర్ ఓపెన్ చేస్తున్నాను.", "स्क्रीनशॉट फ़ोल्डर खोल रहा हूँ।"),  # noqa: E501
     "Muted the video.": ("వీడియో మ్యూట్ చేశాను.", "वीडियो म्यूट कर दिया।"),
     "Unmuted the video.": ("వీడియో అన్‌మ్యూట్ చేశాను.", "वीडियो अनम्यूट कर दिया।"),
     "Done.": ("అయిపోయింది.", "हो गया।"),
@@ -802,7 +803,7 @@ _MUTE_SAID = re.compile(r"మ్యూట్|म्यूट|\bmute\b", re.IGNOR
 _VIDEO_SAID = re.compile(r"వీడియో|యూట్యూబ్|వీడియో|वीडियो|यूट्यूब|\bvideo\b|\byoutube\b", re.IGNORECASE)
 _NTH_SAID = {"ఫస్ట్": 1, "మొదటి": 1, "ఒకటో": 1, "సెకండ్": 2, "రెండో": 2, "రెండవ": 2, "థర్డ్": 3, "మూడో": 3,
              "మూడవ": 3, "ఫోర్త్": 4, "నాలుగో": 4, "నాలుగవ": 4, "ఫిఫ్త్": 5, "ఐదో": 5, "ఐదవ": 5,
-             "पहला": 1, "पहली": 1, "फर्स्ट": 1, "फ़र्स्ट": 1, "दूसरा": 2, "दूसरी": 2, "सेकंड": 2, "तीसरा": 3, "तीसरी": 3,
+             "पहला": 1, "पहली": 1, "फर्स्ट": 1, "फ़र्स्ट": 1, "दूसरा": 2, "दूसरी": 2, "सेकंड": 2, "तीसरा": 3, "तीसरी": 3,  # noqa: E501
              "थर्ड": 3, "चौथा": 4, "चौथी": 4, "पांचवा": 5, "पांचवीं": 5, "पाँचवाँ": 5}
 _NTH_VIDEO = re.compile(
     r"^(?:ప్లే\S*\s+|प्ले\s+)?(?P<o>" + "|".join(sorted(_NTH_SAID, key=len, reverse=True)) + r")\s*"
@@ -932,6 +933,12 @@ def _stops_what_we_started(text: str) -> bool:
     return browser.stop_scrolling()
 
 
+def local_stop(text: str) -> bool:
+    from app.agents.coordinator import is_stop
+
+    return is_stop(text) and not _ONLY_NO.match(text.strip())
+
+
 LOCKED_HELP = "The laptop is locked, so I can only change the volume or brightness, or pause or skip a song."
 
 
@@ -962,6 +969,16 @@ def _there_is(name: str) -> bool:
                 or apps.find_app(name))
 
 
+IT_WITHIN = 180.0  # seconds "send it to Ravi" means what was just sent or opened
+_ONLY_YES = re.compile(r"^(?:yes|yeah|yep|yes please|go ahead|అవును|हाँ|हां|जी हाँ)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
+NOTHING_WAITS = ("I'm not waiting for a yes to anything. What should I do?", "ఏ ప్రశ్నా పెండింగ్‌లో లేదు. ఏం చేయమంటారు?",  # noqa: E501
+                 "कोई सवाल बाकी नहीं है। क्या करूँ?")
+ALL_STOPPED = ("Okay, everything is cancelled.", "సరే, అన్నీ ఆపేశాను.", "ठीक है, सब रोक दिया।")
+ONLY_SO_MANY = ("I only listed {n}.", "{n} మాత్రమే ఉన్నాయి.", "सिर्फ़ {n} ही हैं।")
+CALLED = ("Okay, {nick} is the chat {chat}.", "సరే, {nick} అంటే {chat} చాట్.", "ठीक है, {nick} मतलब {chat} की चैट।")
+WHAT_WAS_IT = ("I don't know what it was before. Say a number.", "ముందు ఎంత ఉందో తెలియదు. నంబర్ చెప్పండి.",
+               "पहले कितना था, पता नहीं। नंबर बोलिए।")
+PUT_BACK = ("Put {name} back.", "{name} మళ్ళీ అక్కడే పెట్టాను.", "{name} वापस रख दिया।")
 CONFIRM_WITHIN = 60.0  # seconds "Close this tab?" waits for its yes
 BETWEEN_STEPS = 1.0  # between two commands said together
 NOT_THAT = {"en-IN": "I couldn't do that part.", "te-IN": "ఆ భాగం చేయలేకపోయాను.", "hi-IN": "वह हिस्सा नहीं कर पाया।"}
@@ -988,6 +1005,7 @@ class OfflineFallbackBrain:
         self.place = Workplace()  # the window the owner works in
         self._ask_words: dict[str, float] = {}  # conversation -> when "What should I type?" was asked
         self._closing: dict[str, float] = {}  # conversation -> when "Close this tab?" was asked
+        self._last_command: tuple[str, float] | None = None  # for "do it again"
 
     # ---- what the laptop does by itself, one command at a time ------------------------------------------
 
@@ -995,7 +1013,7 @@ class OfflineFallbackBrain:
         """Could _by_itself do this? (Nothing is run.)"""
         from app.desktop import whatsapp_local, window_words
 
-        t = clean(text)
+        t = clean(media_volume(text)[1])
         if laptop_words.local(text):
             return True
         if window_words.window_command(text) or spoken_fast(text):
@@ -1043,10 +1061,12 @@ class OfflineFallbackBrain:
                 fast = said_in(fast, ctx.language)
         if fast is not None:
             log.info("fast command, no AI call: %s", text)
-            return fast
+            return said_in(fast, ctx.language)
         if local and not locked and (chat := whatsapp_local.parse(text)) and chat.kind == "open":
             return await self.whatsapp().open(ctx.call_id, chat, ctx.language)  # "open daddy chat": no AI needed
-        now = getattr(self.primary, "now", None)
+        now, asks = getattr(self.primary, "now", None), getattr(self.primary, "asks", None)
+        if callable(asks) and asks(text) and not await self.is_online():
+            return None  # with no internet nothing is closed or switched off, so it isn't asked either
         return await now(ctx, text) if callable(now) and not locked else None
 
     async def _doctor(self, what: str, part: str) -> str | None:
@@ -1120,6 +1140,11 @@ class OfflineFallbackBrain:
     def opening(self, ctx: CallContext) -> AsyncIterator[BrainOutput]:
         return self.primary.opening(ctx)
 
+    def _running(self, ctx: CallContext) -> bool:
+        """A request of the AI still runs in the background, or that can't be told."""
+        jobs = getattr(self.primary, "_jobs", None)
+        return not isinstance(jobs, dict) or bool(jobs.get(ctx.call_id))
+
     def _ai_waits(self, ctx: CallContext) -> bool:
         """The AI's own question ("Close Chrome?") is waiting for an answer."""
         get_pending = getattr(self.primary, "_get_pending", None)
@@ -1170,6 +1195,22 @@ class OfflineFallbackBrain:
             text = re.sub(r"\bchart\b", "chat", text, flags=re.I)
         # "open downloads folder in File Explorer" opened File Explorer only
         return re.sub(r"(\bfolder) in (?:the |my )?(?:file |windows )?explorer\b", r"\1", text, flags=re.I)
+
+    def _said_plainly(self, ctx: CallContext, text: str) -> str:
+        """A simple command with a false start, words too many or in other letters, as the laptop knows it."""
+        from app.desktop import compound, plainly, workplace
+
+        if self._question_waits(ctx):  # an answer stays as it was said
+            return text
+
+        def knows(said: str) -> bool:
+            return bool(self._knows(said) or compound.split(said, self._knows)
+                        or workplace.parse(said, chat=self.place.chat, typed=self.place.typed))
+
+        plain = plainly.plainly(text, knows, plainly.last_level())
+        if plain != text:
+            log.info("%r is %r", text, plain)
+        return plain
 
     def _makes_sense(self, text: str) -> bool:
         """Does this mean something to Jarvis as it is?"""
@@ -1223,6 +1264,14 @@ class OfflineFallbackBrain:
 
         await self.place.hold(user_text)
         user_text = self._as_meant(user_text)
+        user_text = self._said_plainly(ctx, user_text)
+        before, waited = recent.count(), self._question_waits(ctx)
+        done, user_text = await self._follow(ctx, history, user_text)
+        if done is not None:
+            recent.look()  # the file just opened is "it" now, not the list it came from
+            yield done
+            await self.place.settle(user_text)
+            return
         user_text, question = await asyncio.to_thread(self._as_heard, ctx, history, user_text)
         if question:
             yield question
@@ -1232,7 +1281,125 @@ class OfflineFallbackBrain:
             async for out in self._respond(ctx, history, user_text):
                 yield out
         finally:
+            recent.look()
+            if not waited and not (_ONLY_OKAY.match(user_text.strip()) or _ONLY_NO.match(user_text.strip())):
+                # for "do it again": this request if it did something, else nothing (never an older one)
+                here = workplace.parse(user_text, chat=self.place.chat, typed=self.place.typed)
+                did = recent.count() > before or self._knows(user_text) or here is not None and here.kind == "type"
+                self._last_command = (user_text, recent.clock()) if did else None
             await self.place.settle(user_text)
+
+    def _question_waits(self, ctx: CallContext) -> bool:
+        """Some question of ours waits for its answer: the next words are for that."""
+        now = time.monotonic()
+        return bool(self._ai_waits(ctx) or self.whatsapp().waits(ctx.call_id) or ctx.call_id in self._ask_words
+                    or any(now - at <= CONFIRM_WITHIN for at in (self._closing.get(ctx.call_id, float("-inf")),
+                                                                  self._guessed.get(ctx.call_id, ("", float("-inf")))[1])))  # noqa: E501
+
+    async def _follow(self, ctx: CallContext, history: list[Turn], text: str) -> tuple[str | None, str]:
+        """(what was done or asked, text) for a follow-up done here, else (None, the request to go on with)."""
+        from app.desktop import follow_up
+        from app.tools import whatsapp
+
+        follow = follow_up.parse(text)
+        if follow is None:
+            return None, text
+        recent.look()
+        i = {"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)
+        if follow.kind == "cancel_all":
+            return self._cancel_all(ctx, i), text
+        if follow.kind == "say_again":
+            said = next((t.text for t in reversed(history) if t.role == "assistant"), "").strip()
+            return said or None, text
+        if self._question_waits(ctx):
+            return None, text
+        if follow.kind == "again":
+            at = recent.when("message")
+            command, then = self._last_command or ("", float("-inf"))
+            if re.search(r"\bmore$|కొంచెం$|थोड़ा$|और$", follow_up.tidy(text), re.I) and not self._knows(command):
+                return None, text  # "more" after an answer: more of the answer, the AI's
+            if command and then >= at and recent.clock() - then <= recent.REMEMBER:
+                log.info("again: %s", command)
+                return None, command
+            if recent.clock() - at > IT_WITHIN:
+                return None, text
+            follow = follow_up.Follow("same_to", (recent.last("message") or {}).get("to", ""))
+        if follow.kind == "undo":
+            return await self._undo(text, i)
+        if follow.kind == "close_it":
+            return None, f"close {recent.last('app')}" if recent.newest("app", "site", "file", "chat") == "app" else text  # noqa: E501
+        if follow.kind == "search_there":
+            on = " on youtube" if re.search(r"you\s?tube", str(recent.last("site") or ""), re.I) else ""
+            return None, f"search for {follow.text}{on}"
+        if follow.kind == "nth":
+            if recent.newest("found", "search", "site") != "found":
+                return None, text
+            listed = recent.last("found")
+            if follow.number > len(listed):
+                return ONLY_SO_MANY[i].format(n=len(listed)), text
+            out = await files.open_file(str(listed[follow.number - 1]))
+            return said_in(_done(out, f"Opening {out.get('opened')}."), ctx.language), text
+        if follow.kind == "nickname":
+            chat = whatsapp.opened["chat"] if re.fullmatch(r"this|the open|this whats\s?app", follow.text, re.I) else follow.text  # noqa: E501
+            if not chat:
+                return None, text
+            whatsapp.save_nickname(follow.name, chat)
+            return CALLED[i].format(nick=follow.name, chat=chat), text
+        return await self._give(ctx, follow), text
+
+    async def _give(self, ctx: CallContext, follow) -> str | None:
+        """"The same to Daddy", "send it to Ravi", "tell him ...": the question to ask, or None (the AI's)."""
+        what, name = None, follow.name
+        if follow.kind == "to_them":
+            person = recent.last("person")
+            if self.place.chat or not person or re.match(r"(?:the |that )?(?:same|it|that|this)\b", follow.text, re.I):
+                return None
+            what, name = {"text": follow.text}, person
+        elif follow.kind == "same_to":
+            what = recent.last("message")
+        elif follow.kind == "it_to" and (kind := recent.newest("message", "file", "found")):
+            if recent.clock() - recent.when(kind) <= IT_WITHIN:
+                found = recent.last(kind)
+                if kind == "found" and len(found) > 1:
+                    return self.whatsapp().ask_which(ctx.call_id, found, name, ctx.language)
+                if kind != "message":
+                    found = {"file": str(found[0] if kind == "found" else found)}
+                what = found
+        if not what or not name:
+            return None
+        if not await self.is_online():
+            return NO_SENDING.get(ctx.language, NO_SENDING["en-IN"])
+        log.info("a follow-up, no AI call: %s", follow.kind)
+        if what.get("file"):
+            return await self.whatsapp().ask_file(ctx.call_id, what["file"], name, ctx.language)
+        request = whatsapp_local.Request("send", name, what.get("text", ""), sure=True)
+        return self.whatsapp().ask(ctx.call_id, request, ctx.language)
+
+    def _cancel_all(self, ctx: CallContext, i: int) -> str:
+        """No question of ours waits any more, and nothing of ours keeps running."""
+        from app.tools import browser, doctor
+
+        self.whatsapp().drop(ctx.call_id)
+        for waiting in (self._guessed, self._closing, self._ask_words, getattr(self.primary, "_pending", {})):
+            waiting.pop(ctx.call_id, None)
+        doctor.WAITING.update(at=0.0, asked="", fixes=[])
+        stop = getattr(self.primary, "stop_background", None)
+        if callable(stop):
+            stop(ctx.call_id)
+        browser.stop_scrolling()
+        return ALL_STOPPED[i]
+
+    async def _undo(self, text: str, i: int) -> tuple[str | None, str]:
+        """The change of just now taken back: the volume, the brightness, or a moved file. Anything else: as before."""
+        from app.desktop import plainly
+
+        level, moved = plainly.put_back(), files._last_change.get("at")
+        if level and (moved is None or level[1] > moved):
+            return (None, level[0]) if level[0] else (WHAT_WAS_IT[i], text)
+        if moved is not None and time.monotonic() - moved <= IT_WITHIN:
+            out = await files.undo_file_change()
+            return out.get("error") or PUT_BACK[i].format(name=out.get("name", "it")), text
+        return None, text
 
     async def _respond(self, ctx: CallContext, history: list[Turn], user_text: str) -> AsyncIterator[BrainOutput]:
         self._last_text = user_text
@@ -1267,6 +1434,9 @@ class OfflineFallbackBrain:
                 if _ONLY_OKAY.match(user_text.strip()) and not last.rstrip().endswith(("?", "？")):
                     yield OKAY.get(ctx.language, OKAY["en-IN"])  # 19 Dec: the AI was asked for a "Sure, sir."
                     return
+                if _ONLY_YES.match(user_text.strip()) and last and not last.rstrip().endswith(("?", "？")):
+                    yield NOTHING_WAITS[{"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)]  # never a yes to an old question  # noqa: E501
+                    return
                 if _ONLY_NO.match(user_text.strip()) and last and not last.rstrip().endswith(("?", "？")):
                     from app.desktop import workplace  # 19 Dec: "No." made the AI open another folder
 
@@ -1276,6 +1446,9 @@ class OfflineFallbackBrain:
                     chat.sure = True  # WhatsApp is in front: it's a WhatsApp message
                 if (done := await self._here(ctx, user_text)) is not None:
                     yield done
+                    return
+                if local_stop(user_text) and not self._running(ctx):
+                    yield OKAY.get(ctx.language, OKAY["en-IN"])  # nothing of ours is running: no AI for that
                     return
         steps = compound.split(user_text, self._knows) if ctx.direction == "local" else []
         if steps:  # "open downloads. scroll": one after the other

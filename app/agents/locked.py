@@ -31,6 +31,7 @@ LOCKED_ERROR = ("The laptop is locked, so I won't do that for a voice at the lap
 
 def refusal(tool: str) -> dict | None:
     """An error for this tool if the request came from the locked laptop, else None."""
-    if not LOCKED.get() or tool in LOCKED_OK or tool in PASS_THROUGH or tool.startswith("ask_"):
+    an_agent = tool.startswith("ask_") and tool.endswith("_agent")  # not ask_ai_website: that opens a browser
+    if not LOCKED.get() or tool in LOCKED_OK or tool in PASS_THROUGH or an_agent:
         return None
     return {"error": LOCKED_ERROR, "locked": True}

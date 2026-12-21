@@ -173,6 +173,8 @@ def train(model: str = "hey_jarvis", trainer=None, root: Path | None = None) -> 
         import openwakeword
 
         trainer = openwakeword.train_custom_verifier
+        if trainer is None:  # loaded without it (wakeword._without_training)
+            from openwakeword.custom_verifier_model import train_custom_verifier as trainer
     out = verifier_path()
     # A full path with this OS's separators: openWakeWord names the model by splitting on
     # os.sep, so "resources/models/hey_jarvis_v0.1.onnx" on Windows gave a KeyError.

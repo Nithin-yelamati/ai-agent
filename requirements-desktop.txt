@@ -14,3 +14,4 @@ miniaudio>=1.59         # decodes the free voice (MP3) for the laptop speaker (a
 piper-tts>=1.3          # Telugu and Hindi with no internet: Piper's male voices (app/voice/piper_voice.py)
 pycaw==20251023; sys_platform == "win32"  # other apps' own volume: "volume down" lowers the video, not Jarvis
 # vosk>=0.3.45        # optional: hearing with no internet (app/voice/offline_stt.py), plus a model in ~/.ai-agent/vosk/en
+pypdf>=5.0             # the text in PDF files (app/tools/read_files.py)

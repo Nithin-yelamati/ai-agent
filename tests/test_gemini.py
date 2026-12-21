@@ -405,3 +405,64 @@ def test_log_lines_are_short():
 
     assert _short(rate_limited()) == "429 RESOURCE_EXHAUSTED"
     assert _short(RuntimeError("line one\nline two")) == "line one"
+
+
+# ---- 19 Dec: a stuck model, and models at their limit --------------------------------------------------------
+
+
+def test_a_stuck_model_is_helped_by_another_one():
+    llm = hedged(SlowFirstModels(reply(types.Part(text="fast"))))
+    llm.fallback_models = ["other"]
+    assert generate(llm, [LLMMessage(role="user", content="hi")]).text == "fast"
+    assert [r["model"] for r in llm.client.aio.models.requests] == [llm.model, "other"]
+
+
+def test_a_model_at_its_limit_isnt_asked_again_until_it_rests(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("app.agents.gemini.time.monotonic", lambda: now[0])
+    llm = with_fallbacks([rate_limited()] * 3, reply(types.Part(text="back")))
+    with pytest.raises(genai_errors.ClientError):
+        generate(llm, [LLMMessage(role="user", content="hi")])
+    asked = len(llm.client.aio.models.requests)
+    assert asked == 3
+    with pytest.raises(genai_errors.ClientError):  # at once, so the backup can answer
+        generate(llm, [LLMMessage(role="user", content="hi")])
+    assert len(llm.client.aio.models.requests) == asked
+    now[0] += 301
+    assert generate(llm, [LLMMessage(role="user", content="hi")]).text == "back"
+
+
+def test_the_brain_falls_back_to_the_specialists_model_first():
+    from app.config import Settings
+
+    settings = Settings(gemini_api_key="k", gemini_model="small", gemini_coordinator_model="main",
+                        gemini_fallback_models="big")
+    assert GeminiLLM.from_settings(settings, coordinator=True).fallback_models == ["small", "big"]
+    assert GeminiLLM.from_settings(settings).fallback_models == ["big"]
+
+
+def test_one_google_client_for_each_key(monkeypatch):
+    made = []
+    monkeypatch.setattr("app.agents.gemini.genai.Client", lambda **kw: made.append(kw["api_key"]) or FakeClient())
+    a, b = GeminiLLM(model="x", api_key="k1"), GeminiLLM(model="y", api_key="k1")
+    other = GeminiLLM(model="x", api_key="k2")
+    assert a.client is b.client and a.client is not other.client and made == ["k1", "k2"]
+
+
+def test_the_helpers_refusal_is_not_the_main_models(monkeypatch):
+    """The main model had a hiccup (503) while its helper was at today's limit: only the helper rests."""
+
+    class Models(FakeModels):
+        async def generate_content(self, *, model, contents, config):
+            self.requests.append({"model": model})
+            if model == "other":
+                await asyncio.sleep(0.1)
+                raise rate_limited()
+            await asyncio.sleep(0.08)
+            raise server_error()
+
+    llm = hedged(Models())
+    llm.fallback_models = ["other"]
+    with pytest.raises(genai_errors.APIError):
+        generate(llm, [LLMMessage(role="user", content="hi")])
+    assert llm._ready(llm.model) and not llm._main_out_for_day and not llm._ready("other")

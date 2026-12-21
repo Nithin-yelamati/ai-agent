@@ -116,6 +116,7 @@ def _best(heard: str, options: list[tuple[str, bool]], sure: float, maybe: float
 
 
 _OPEN = re.compile(r"^(?:open|hope in|often|open up)\s+(?:the\s+|my\s+)?(?P<what>.+)$")
+_SURE_NAMES = frozenset("dad daddy papa nanna father mom mum mummy mommy amma mother brother sister anna akka".split())
 _CHAT = re.compile(r"\s+(?:chat|chats|check|chart|jack|chad|charge|shirt|cherry|church)$|\s?(?:we|me)chat$|cha$")
 
 
@@ -140,6 +141,8 @@ def meant(text: str, chats: list[str] | tuple[str, ...] = (), exists=lambda name
             name = _CHAT.sub("", " " + what).strip()
             if name.lower() in {c.lower() for c in chats}:
                 return Guess(f"open {name} chat", True) if not heard.endswith(" chat") else None
+            if name in _SURE_NAMES:  # "open daddy chat", with only Mummy's known: asked "open mummy chat?" (19 Dec)
+                return None
             found = _best(name, [(c.lower(), True) for c in chats], 0.80, 0.50) if name else None
             return Guess(f"open {found[0]} chat", False) if found else None  # a person: always asked
         found = _best(what, [(o, True) for o in OPENS], 0.78, 0.62)

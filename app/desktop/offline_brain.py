@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 
 from app.desktop import offline_chat
@@ -37,6 +38,48 @@ INSTANT = frozenset({
     "open_app", "open_website", "switch_to_app", "set_volume", "change_volume", "toggle_mute", "set_brightness",
     "change_brightness", "set_bluetooth", "take_screenshot", "lock_screen", "set_alarm", "set_reminder", "add_todo",
     "add_note", "web_search", "play_youtube"})
+
+
+# These ask first, always, and one sentence can only mean them: the question needs no AI, and neither does the yes
+# (CoordinatorBrain._told_at_once). Online only: with no internet nothing is closed or switched off.
+ASKED_HERE = {  # en, te, hi; English is the tool's own question
+    "close_app": ("", "{name} మూసేయమంటారా? సేవ్ చేయనివి పోవచ్చు.", "{name} बंद कर दूँ? जो सेव नहीं है वह जा सकता है।"),
+    "shutdown_computer": ("", "ల్యాప్‌టాప్ షట్ డౌన్ చేయమంటారా? సేవ్ చేయనివి పోతాయి.", "लैपटॉप बंद कर दूँ? जो सेव नहीं है वह चला जाएगा।"),
+    "restart_computer": ("", "ల్యాప్‌టాప్ రీస్టార్ట్ చేయమంటారా? సేవ్ చేయనివి పోతాయి.", "लैपटॉप रीस्टार्ट कर दूँ? जो सेव नहीं है वह चला जाएगा।"),
+    "sleep_computer": ("", "ల్యాప్‌టాప్‌ని స్లీప్‌లో పెట్టమంటారా?", "लैपटॉप को स्लीप में डाल दूँ?"),
+    "quit_jarvis": ("", "జార్విస్‌ని ఆపేయమంటారా? మళ్ళీ స్టార్ట్ మెనూ నుంచి తెరవాలి.", "जार्विस बंद कर दूँ? फिर स्टार्ट मेन्यू से खोलना होगा।"),
+}
+_QUIT = re.compile(r"(?:(?:ok|okay|now|please|can you|hey)[,.! ]+)*"
+                   r"(?:quit|exit|close|shut ?down) (?:yourself|jarvis)(?: please| now)?[.!? ]*", re.I)
+# Not now, not only this, or not at all: the AI's.
+_NOT_PLAIN = re.compile(
+    r"\b(?:don'?t|do not|never|not|mat|vaddu|all|every\w*|except|and|then|after|before|when|if|in \d+|at \d+|"
+    r"minutes?|hours?|later|tonight|tomorrow|who|why|how|is|was|did|i|he|she|they|the (?:door|window|deal|book))\b"
+    r"|వద్దు|(?:య|యొ)కు\b|చెయ్యకు|చేయకు|మూసేయకు|అన్ని|తర్వాత|मत\b|नहीं|सब\b|सारे|बाद", re.I)
+
+
+# Switching the laptop off: every word must be about that ("restart the discussion" and "it went to sleep" aren't).
+_POWER_WORDS = frozenset(
+    "shut down shutdown turn off power switch restart reboot sleep hibernate put to the my this laptop computer pc "
+    "system please now go mode in into jarvis ok okay can you could will just karo kar do kardo de band chey cheyyi "
+    "cheyi cheyandi cheyyandi mein me lo loki pettu pettandi ko ni ki daalo dalo daal "
+    "షట్ డౌన్ షట్డౌన్ రీస్టార్ట్ రీబూట్ స్లీప్ ఆఫ్ ల్యాప్టాప్ లాప్టాప్ కంప్యూటర్ సిస్టమ్ సిస్టం మోడ్ లో చేయి చేయండి చెయ్యి చెయ్యండి చెయ్ చేయ్ "
+    "పెట్టు పెట్టండి జార్విస్ शट डाउन शटडाउन रीस्टार्ट रीबूट स्लीप ऑफ बंद लैपटॉप कंप्यूटर कम्प्यूटर सिस्टम मोड में को कर करो दो कीजिए "
+    "डालो जार्विस".split())
+_THE_LAPTOP = re.compile(r"laptop|computer|\bpc\b|system|ల్యాప్టాప్|లాప్టాప్|కంప్యూటర్|సిస్ట|लैपटॉप|कंप्यूटर|कम्प्यूटर|सिस्टम", re.I)
+
+
+def _only_power(text: str) -> bool:
+    plain = re.sub(r"[\u200c\u200d]", "", text.lower())
+    words = [re.sub("(?:ని|ను)$", "", w) for w in re.sub(r"[,.!?।]+", " ", plain).split()]
+    return all(w in _POWER_WORDS for w in words) and bool(
+        _THE_LAPTOP.search(plain) or " ".join(words) in ("shut down", "shutdown", "reboot"))
+
+
+def asks_here(call: dict, text: str) -> bool:
+    if call["tool"] not in ASKED_HERE or len(text.split()) > 8 or _NOT_PLAIN.search(text.replace("’", "'")):
+        return False
+    return call["tool"] == "close_app" or _only_power(text)
 
 
 def enabled() -> bool:
@@ -121,12 +164,13 @@ class LocalFirst:
             return None
         return await self.chat(user_text, ctx.language or "en-IN", getattr(self.primary, "owner", "") or "")
 
-    def _may_answer(self, ctx, user_text: str) -> bool:
+    def _may_answer(self, ctx, user_text: str, new: bool = False) -> bool:
+        """new: the words are a whole new command, so a question still waiting doesn't matter."""
         if not enabled() or ctx.direction != "local" or getattr(ctx, "task", None):
             return False
         p = self.primary
         get_pending = getattr(p, "_get_pending", None)
-        if callable(get_pending) and get_pending(ctx.call_id):  # "yes" to a question Gemini asked
+        if not new and callable(get_pending) and get_pending(ctx.call_id):  # "yes" to a question Gemini asked
             return False
         inbox = getattr(p, "_inboxes", {}).get(ctx.call_id)
         if inbox is not None and not inbox.closed:  # a request is still running: it joins that one
@@ -141,6 +185,8 @@ class LocalFirst:
     async def _command(self, ctx, user_text: str, *, online: bool, only: frozenset | None = None) -> str | None:
         """Do the command if it's a simple one (and one of `only`), and say so; None: someone else's to answer."""
         try:
+            if online and (asked := self.asks(user_text)):
+                return await self._ask(ctx, user_text, asked)
             call = self.understand(user_text)
             if call["tool"] == "none" or call["tool"] in NEVER or (only is not None and call["tool"] not in only):
                 return None
@@ -161,6 +207,27 @@ class LocalFirst:
         except Exception:
             log.exception("the offline command step failed")
             return None
+
+    def asks(self, user_text: str) -> dict | None:
+        """The command, if it is one of ASKED_HERE said plainly."""
+        if not enabled():
+            return None
+        if _QUIT.fullmatch(user_text.strip()):
+            return {"tool": "quit_jarvis", "args": {}}
+        call = self.understand(user_text)
+        return call if asks_here(call, user_text) else None
+
+    async def _ask(self, ctx, user_text: str, call: dict) -> str | None:
+        """The tool's own "Close Chrome?", waiting for its yes exactly as if the AI had asked it."""
+        ask = getattr(self.primary, "ask_owner", None)
+        if not callable(ask) or not self._may_answer(ctx, user_text, new=True) or await _locked(ctx):
+            return None
+        question = ask(ctx.call_id, call["tool"], dict(call["args"]), user_text)
+        if question:
+            log.info("asked on the laptop, no AI: %s -> %s %s", user_text, call["tool"], call["args"])
+            here = ASKED_HERE[call["tool"]][{"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)]
+            return here.format(**call["args"]) or question
+        return None
 
     async def _say(self, ctx, user_text: str, call, result, *, online: bool) -> str:
         from app.agents.instant import DONE, instant_reply

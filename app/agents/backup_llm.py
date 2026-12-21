@@ -16,6 +16,7 @@ a provider's models (comma-separated, tried in order); BACKUP_LLM=off switches i
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -44,6 +45,8 @@ ANSWER_TOKENS = 700  # room kept for the answer (and the thinking before it)
 REST_FOR = 60.0  # a model that failed rests this long: the free limits are mostly per minute
 MODELS_FOR = 6 * 3600.0  # seconds a provider's list of models is trusted
 TIMEOUT = 30.0
+KEEP_OPEN = 90.0
+SILENT_AFTER = 6.0  # seconds without any answer from Gemini (two of its models asked): the backup is asked too
 
 
 class NoBackup(Exception):
@@ -86,7 +89,8 @@ class BackupLLM:
         if self.client is None:
             import httpx
 
-            self.client = httpx.AsyncClient(timeout=TIMEOUT)
+            # kept open between two things the owner says (httpx's 5 s meant a new one nearly every time: ~60 ms)
+            self.client = httpx.AsyncClient(timeout=TIMEOUT, limits=httpx.Limits(keepalive_expiry=KEEP_OPEN))
         return self.client
 
     async def _drop_retired(self, p: Provider) -> None:
@@ -260,25 +264,43 @@ def gemini_cant_answer(exc: Exception) -> bool:
 
 
 class WithBackup:
-    """Gemini first; the backup providers when Gemini can't answer. Anything else is Gemini's."""
+    """Gemini first; the backup providers when Gemini can't answer, or says nothing. Anything else is Gemini's."""
 
-    def __init__(self, primary, backup: BackupLLM) -> None:
+    def __init__(self, primary, backup: BackupLLM, silent_after: float = SILENT_AFTER) -> None:
         self.primary = primary
         self.backup = backup
+        self.silent_after = silent_after
 
     def __getattr__(self, name: str):  # model, fallback_models, ... stay Gemini's
         return getattr(self.primary, name)
 
     async def generate(self, *, system: str, messages: list[LLMMessage], tools: list[dict]) -> LLMResponse:
+        request = {"system": system, "messages": messages, "tools": tools}
+        gemini = asyncio.ensure_future(self.primary.generate(**request))
+        backup: asyncio.Future | None = None
         try:
-            return await self.primary.generate(system=system, messages=messages, tools=tools)
-        except Exception as exc:
-            if not gemini_cant_answer(exc):
-                raise
+            await asyncio.wait({gemini}, timeout=self.silent_after)
+            if not gemini.done():
+                log.warning("no answer from Gemini in %.0fs; asking the backup alongside", self.silent_after)
+                backup = asyncio.ensure_future(self.backup.generate(**request))
+                await asyncio.wait({gemini, backup}, return_when=asyncio.FIRST_COMPLETED)
+                if not gemini.done() and backup.exception() is None:
+                    return backup.result()
             try:
-                return await self.backup.generate(system=system, messages=messages, tools=tools)
-            except NoBackup:
-                raise exc from None
+                return await gemini
+            except Exception as exc:
+                if not gemini_cant_answer(exc):
+                    raise
+                try:
+                    return await (backup or self.backup.generate(**request))
+                except NoBackup:
+                    raise exc from None
+        finally:
+            for task in (gemini, backup):
+                if task is not None and not task.done():
+                    task.cancel()
+                elif task is not None and not task.cancelled():
+                    task.exception()  # looked at, so asyncio doesn't complain about the one not needed
 
 
 def with_backup(llm, backup: BackupLLM | None = None):

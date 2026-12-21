@@ -180,3 +180,23 @@ def test_the_free_voice_gets_a_second_try_before_windows_voice():
         return b"".join([c async for c in voice.stream("సరే సర్", "te-IN")])
 
     assert asyncio.run(say()) == b"free" and Flaky.calls == 2
+
+
+def test_used_up_credits_are_remembered_over_a_restart():
+    def eleven(key):
+        voice = Voice(fail="401 quota_exceeded: You have 0 credits remaining")
+        voice._key = key
+        return voice
+
+    first, after_restart, new_key = eleven("k1"), eleven("k1"), eleven("k2")
+    assert say(fv.LaptopVoice(first, Voice(b"free"))) == b"free" and first.calls == 1
+    assert say(fv.LaptopVoice(after_restart, Voice(b"free"))) == b"free" and after_restart.calls == 0
+    say(fv.LaptopVoice(new_key, Voice(b"free")))
+    assert new_key.calls == 1  # another account: asked
+
+
+def test_another_refusal_isnt_kept():
+    busy, after_restart = Voice(fail="500 try later"), Voice(b"el")
+    busy._key = after_restart._key = "k1"
+    say(fv.LaptopVoice(busy, Voice(b"free")))
+    assert say(fv.LaptopVoice(after_restart, Voice(b"free"))) == b"el"

@@ -25,6 +25,7 @@ _FREE_TEXT = re.compile(
     r"\b(?:remind|reminder|note|remember|type|write|send|message|text|tell|search|google|look up|play|add|email|say)\b"
     r"|గుర్తు|నోట్|టైప్|పంపు|మెసేజ్|వెతుకు|సెర్చ్|याद|नोट|टाइप|भेज|मैसेज|खोज|सर्च", re.IGNORECASE)
 MOST = 4
+_ONLY_FILLER = re.compile(r"(?:(?:ok|okay|alright|so|now|well|jarvis|sir|please|సరే|ఓకే|ఇప్పుడు|ठीक है|अब)[\s,]*)+", re.I)
 
 
 def pieces(text: str) -> list[str]:
@@ -32,7 +33,7 @@ def pieces(text: str) -> list[str]:
     for pattern, with_verb in _HAVING:
         text = pattern.sub(with_verb, text)
     out = [p.strip(" .,!?।") for line in text.split("\n") for p in _JOIN.split(line)]
-    return [p for p in out if p]
+    return [p for p in out if p and not _ONLY_FILLER.fullmatch(p)] or [p for p in out if p]
 
 
 def split(text: str, knows: Callable[[str], bool]) -> list[str]:

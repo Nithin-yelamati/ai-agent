@@ -379,6 +379,7 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         # load the wake word first: "ready" (and the green tray icon) must mean it can hear you
         detector = await wake if wake is not None else None
         await assistant.start()
+        asyncio.get_running_loop().call_later(WARM_UP_AFTER, warm_up, real_brain)
         if text_mode:
             await _text_loop(assistant)
         else:
@@ -395,6 +396,20 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         output.close()
         await stop_routines(brain)
     return 0
+
+
+WARM_UP_AFTER = 1.0  # seconds after "ready"
+
+
+def warm_up(brain) -> None:
+    """Build the brain's tools and word lists now (~0.3 s), not while the owner waits for the first command."""
+    try:
+        getattr(brain, "coordinator", None)
+        from app.desktop.offline_commands import understand
+
+        understand("warm up")
+    except Exception:
+        log.debug("warming up failed", exc_info=True)
 
 
 async def _text_loop(assistant: LocalAssistant) -> None:

@@ -32,7 +32,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from app.agents.base import (
     LLM,
@@ -47,7 +47,7 @@ from app.agents.base import (
 )
 from app.agents.clock_answers import clock_answer
 from app.agents.instant import INSTANT_REPLIES, instant_reply, single_request
-from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, search_tools
+from app.agents.tool_search import TOOL_SEARCH_RULE, ToolIndex, ToolSearchLLM, is_agent, search_tools
 from app.agents.tool_words import guides
 from app.brain.memory import DEFAULT_USER, FileMemoryStore, FirestoreMemoryStore, InMemoryStore, Memory, memory_tools
 from app.brain.routines import (
@@ -81,7 +81,7 @@ How to reply:
 - Never mention agents, tools or confirmation ids. Call people by the name {owner} used; don't translate names.
 
 How to work:
-- Time, date (in Context), maths, general knowledge, chat: answer yourself, no tool.
+- Time, date (in Context), simple maths, general knowledge, chat: answer yourself, no tool. A hard one: think_hard.
 - To do something, call the tool for it now, yourself. Only an ask_..._agent does its own long job (a task worked
   through on a website: compare prices or trains, look inside a site, fill a cart; a job application): give it one
   complete instruction with every detail, because it cannot see this conversation.
@@ -94,6 +94,9 @@ How to work:
 - "Open my <name> repository": open_website with github.com/<username>/<repo>, digits as digits. The username may be in
   remembered_facts or recall; if not, ask for it (never guess one) and save it with remember. A spoken username is every
   word joined, lowercase, numbers as digits.
+- Context.recent is what was just done: "it", "that", "him", "the same", "the other one", "again", "instead" mean these.
+  "The same to Ravi" is last_message_sent word for word; "the second one" is in files_listed; "make it 7" changes the
+  last action in did (cancel the old one if it would stay). If two things fit, ask which; never guess a person.
 - Right after you ask {owner} a question, their next words are the answer to it (a name, which one), not a new request.
 - "Ok", "good", "thanks": a few words back; never repeat or start a task for them. Words that aren't a request ("I don't
   know", "hmm", talk to someone else in the room) get a short reply or none: never repeat the last action for them.
@@ -713,8 +716,10 @@ class CoordinatorBrain:
         memory: Memory | None = None,
         user_id: str = DEFAULT_USER,  # one owner until Firebase Auth exists
         routines: RoutineStore | None = None,
+        deep: Any = None,
     ) -> None:
         self.llm = llm
+        self.deep = deep  # thinks longer, and answers about files (app/agents/deep.py); None: no such tools
         self.owner_address = owner_address
         self.call_llm = call_llm or llm  # outbound task calls: cheap model, no tools
         self.owner = owner_name
@@ -770,6 +775,7 @@ class CoordinatorBrain:
             log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
             store = FileMemoryStore()
             routines = FileRoutineStore()
+        from app.agents.deep import Deep
         from app.agents.fast_first import fast_first
 
         main = with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup)
@@ -777,7 +783,7 @@ class CoordinatorBrain:
                    call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),
-                   routines=routines)
+                   routines=routines, deep=Deep.from_settings(settings))
 
     def _all_agents(self) -> list[Agent]:
         if self._built_agents is None:
@@ -798,7 +804,7 @@ class CoordinatorBrain:
         coordinator = Coordinator(owner=self.owner, registry=registry, llm=self.llm,
                                   usage=self.usage, extra_tools=tools, address=self.owner_address)
         for name, tool in list(coordinator.tools.items()):
-            if name.startswith("ask_"):
+            if is_agent(name):
                 coordinator.tools[name] = with_tools_used(tool)
             elif name == "type_text":
                 coordinator.tools[name] = honest_typing(tool)
@@ -821,6 +827,8 @@ class CoordinatorBrain:
         if self._coordinator is None:
             tools = memory_tools(self.memory, self.user_id) + routine_tools(
                 self.routines, self.user_id, run_now=self.scheduler.run_one, clock=self.clock)
+            if self.deep is not None:
+                tools += self.deep.tools()
             tools += fast_tools(self._all_agents())  # laptop only: the phone coordinator never gets these
             self._coordinator = self._build(self._all_agents(), tools, search=self.tool_search)
         return self._coordinator
@@ -1040,6 +1048,11 @@ class CoordinatorBrain:
         on_laptop = ctx.direction == "local"
         if on_laptop and (where := WORKING_IN.get()):
             context["working_in"] = where  # "send hello", "type ...": there, unless the owner names another place
+        if on_laptop:
+            from app.agents import recent
+
+            if back := recent.context(user_text):
+                context["recent"] = back  # what "it", "the same" and "the other one" are
         started = time.monotonic()
         try:
             context.update(await self.memory.context_for(self.user_id, user_text))
@@ -1145,6 +1158,19 @@ class CoordinatorBrain:
             if inbox is not None:
                 self._close_inbox(ctx.call_id, inbox)
         return told
+
+    def ask_owner(self, call_id: str, tool: str, args: dict, request: str) -> str | None:
+        """Ask a tool's own question without the AI choosing it (app/desktop/offline_brain.py); it waits for its yes
+        like any other. None if there's no such tool, or it doesn't ask."""
+        coordinator = self.coordinator
+        if tool not in coordinator.tools or not coordinator.tools[tool].confirm:
+            return None
+        if old := self._pending.pop(call_id, None):  # a new command: the next "yes" is for this one, never the old one
+            coordinator._pending.pop(old[0].get("confirmation_id"), None)
+        call = ToolCall(id=f"asked_{tool}", name=tool, args=args)
+        result = coordinator._ask_first([LLMMessage(role="user", content=request)], [call], [call], 1)
+        self._update_pending(call_id, result, request)
+        return result.summary if result.needs_confirmation else None
 
     def _get_pending(self, call_id: str) -> dict | None:
         entry = self._pending.get(call_id)

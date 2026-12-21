@@ -76,6 +76,19 @@ def laptop_unlocked(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def nothing_done_lately(monkeypatch):
+    """"It" and "the same" never mean something of the test before."""
+    from app.agents import recent
+    from app.desktop import plainly
+    from app.tools import files
+
+    monkeypatch.setattr(files, "_recent", {"found": [], "last": None})
+    recent.reset()
+    plainly._level.update(what="", at=float("-inf"), by=0, before=None)
+    plainly._values.clear()
+
+
+@pytest.fixture(autouse=True)
 def fresh_send_limits():
     """Each test starts with no sends counted against the hourly limits."""
     from app.agents import limits

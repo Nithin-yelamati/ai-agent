@@ -6,8 +6,11 @@ Built-in models include "hey_jarvis", "alexa", "hey_mycroft". A custom name
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import sys
 import time
+import types
 from collections import deque
 from collections.abc import Callable
 from typing import Protocol
@@ -30,6 +33,24 @@ def _says_jarvis(pcm: bytes) -> bool | None:
 
     heard = hears(pcm, ["hey jarvis", "jarvis", *SOUNDS_LIKE_IT])
     return None if heard is None else "jarvis" in heard
+
+
+@contextlib.contextmanager
+def _without_training(skip: bool):
+    """openWakeWord also imports its voice training, and with it scikit-learn and scipy: 2.7 of the 3.5 s it takes to
+    start, and ~65 MB, for something only used with a verifier. An empty module stands in while it is imported."""
+    name = "openwakeword.custom_verifier_model"
+    if not skip or "openwakeword" in sys.modules:
+        yield
+        return
+    empty = types.ModuleType(name)
+    empty.train_custom_verifier = None
+    sys.modules[name] = empty
+    try:
+        yield
+    finally:
+        if sys.modules.get(name) is empty:
+            del sys.modules[name]  # whoever wants to train gets the real one
 
 
 class WakeWordDetector(Protocol):
@@ -61,7 +82,8 @@ class OpenWakeWordDetector:
         self._model = self._load(model, verifier, verifier_threshold)
 
     def _load(self, model: str, verifier: str | None, verifier_threshold: float):
-        from openwakeword.model import Model
+        with _without_training(not verifier):
+            from openwakeword.model import Model
 
         def make(verifier_key: str | None = None):
             kwargs = {}

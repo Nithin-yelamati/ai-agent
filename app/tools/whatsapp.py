@@ -219,6 +219,23 @@ def known_chats() -> list[str]:
     return list(JsonStore(KNOWN_CHATS, {"names": []}).load().get("names", []))
 
 
+NICKNAMES = "nicknames.json"  # what the owner calls a chat -> the name it is saved under
+
+
+def nickname(name: str) -> str:
+    """The chat the owner means by this name ("remember that Mummy means Amma Jio"), or the name itself."""
+    from app.tools._shell import JsonStore
+
+    return JsonStore(NICKNAMES, {}).load().get(name.strip().lower(), name)
+
+
+def save_nickname(name: str, chat: str) -> None:
+    from app.tools._shell import JsonStore
+
+    store = JsonStore(NICKNAMES, {})
+    store.save({**store.load(), name.strip().lower(): chat.strip()})
+
+
 def _chat_opened(name: str) -> None:
     """Remembered, so a half-heard name can be asked about, and so the speech-to-text listens for it."""
     from app.tools._shell import JsonStore
@@ -486,7 +503,7 @@ async def _whatsapp_chat(name: str, text: str = "", browser: str = "", exact: bo
         return NOT_WINDOWS
     from app.tools import uia
 
-    name = (name or "").strip()
+    name = nickname((name or "").strip())
     if not name:
         return {"error": "Whose chat? Say the name as it is saved in WhatsApp."}
     if problem := await _open_whatsapp(browser):
