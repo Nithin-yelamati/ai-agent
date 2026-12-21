@@ -45,7 +45,7 @@ MAX_BYTES = 2 * 1024 ** 3  # WhatsApp's own limit
 LOOK_AT_MOST, LOOK_SECONDS = 20_000, 4.0
 # A name a camera or a program made up: said by its date instead.
 _MADE_UP = re.compile(r"^(?:WIN|IMG|VID|DSC|PXL|MVI|screen\s?shot|assistant|whatsapp (?:image|video)|photo|video|\d)[\W_]*\d", re.I)
-_PATH = re.compile(r"^\s*\"?(?:[A-Za-z]:[\\/]|\\\\|~[\\/]).+", re.S)
+_PATH = re.compile(r"^\s*\"?(?:(?:[A-Za-z]:[\\/]|\\\\|~[\\/]).+|/(?:[^/\n]+/)+[^/\n]+\.\w{2,5}\"?\s*$)", re.S)
 
 
 def kind_said(text: str) -> str:
