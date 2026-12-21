@@ -141,6 +141,7 @@ class GeminiLLM:
     # After the main model keeps answering 503 "high demand", use the fallback models first for this long
     # (other models have their own capacity), instead of waiting through retries on every request.
     fallback_for = 120.0
+    thinking = ""  # "high": think longer before answering (app/agents/deep.py); "": the model's own choice
 
     def __init__(
         self,
@@ -208,6 +209,7 @@ class GeminiLLM:
             # We run tools ourselves in ToolLoopAgent; never let the SDK do it.
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=self.temperature,
+            thinking_config=types.ThinkingConfig(thinking_level=self.thinking) if self.thinking else None,
         )
         if out_for_now():
             raise OutForToday()  # nothing to gain from asking: every model said no for today
@@ -357,7 +359,8 @@ class GeminiLLM:
                     ))
                 contents.append(types.Content(role="model", parts=parts or [types.Part(text="")]))
             else:
-                contents.append(types.Content(role="user", parts=[types.Part(text=m.content)]))
+                shown = [types.Part.from_bytes(data=data, mime_type=kind) for kind, data in m.files]
+                contents.append(types.Content(role="user", parts=[*shown, types.Part(text=m.content)]))
         return contents
 
     # ---- Gemini -> framework -------------------------------------------------

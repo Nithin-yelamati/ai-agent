@@ -32,7 +32,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from app.agents.base import (
     LLM,
@@ -81,7 +81,7 @@ How to reply:
 - Never mention agents, tools or confirmation ids. Call people by the name {owner} used; don't translate names.
 
 How to work:
-- Time, date (in Context), maths, general knowledge, chat: answer yourself, no tool.
+- Time, date (in Context), simple maths, general knowledge, chat: answer yourself, no tool. A hard one: think_hard.
 - To do something, call the tool for it now, yourself. Only an ask_..._agent does its own long job (a task worked
   through on a website: compare prices or trains, look inside a site, fill a cart; a job application): give it one
   complete instruction with every detail, because it cannot see this conversation.
@@ -716,8 +716,10 @@ class CoordinatorBrain:
         memory: Memory | None = None,
         user_id: str = DEFAULT_USER,  # one owner until Firebase Auth exists
         routines: RoutineStore | None = None,
+        deep: Any = None,
     ) -> None:
         self.llm = llm
+        self.deep = deep  # thinks longer, and answers about files (app/agents/deep.py); None: no such tools
         self.owner_address = owner_address
         self.call_llm = call_llm or llm  # outbound task calls: cheap model, no tools
         self.owner = owner_name
@@ -773,6 +775,7 @@ class CoordinatorBrain:
             log.info("USE_FIRESTORE is off: contacts, memories and routines are kept in files on this laptop")
             store = FileMemoryStore()
             routines = FileRoutineStore()
+        from app.agents.deep import Deep
         from app.agents.fast_first import fast_first
 
         main = with_backup(GeminiLLM.from_settings(settings, coordinator=True), backup)
@@ -780,7 +783,7 @@ class CoordinatorBrain:
                    call_llm=specialist,
                    agents=agents, owner_name=settings.owner_name, owner_address=settings.owner_address,
                    usage=usage, memory=Memory(store),
-                   routines=routines)
+                   routines=routines, deep=Deep.from_settings(settings))
 
     def _all_agents(self) -> list[Agent]:
         if self._built_agents is None:
@@ -824,6 +827,8 @@ class CoordinatorBrain:
         if self._coordinator is None:
             tools = memory_tools(self.memory, self.user_id) + routine_tools(
                 self.routines, self.user_id, run_now=self.scheduler.run_one, clock=self.clock)
+            if self.deep is not None:
+                tools += self.deep.tools()
             tools += fast_tools(self._all_agents())  # laptop only: the phone coordinator never gets these
             self._coordinator = self._build(self._all_agents(), tools, search=self.tool_search)
         return self._coordinator

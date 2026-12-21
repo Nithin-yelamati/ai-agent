@@ -44,6 +44,7 @@ class LLMMessage:
     tool_calls: list[ToolCall] = field(default_factory=list)  # assistant asking for tools
     tool_call_id: str | None = None  # tool result: which call it answers
     name: str | None = None  # tool result: tool name
+    files: list[tuple[str, bytes]] = field(default_factory=list)  # (type, content) shown with it: a photo, a scan
 
 
 @dataclass

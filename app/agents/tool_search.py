@@ -152,7 +152,9 @@ def choose(declarations: list[dict], messages: list[LLMMessage], index: ToolInde
     said = _request_text(messages)
     hints = [n for n in hinted(said, _working_in(messages)) if n in index.tools][:HINTED]
     used = _used_or_found(messages)
-    if recent.points_back(said):  # "do the same for Ravi", "make it 7": the tools of just now
+    asked = next((m.content for m in reversed(messages) if m.role == "assistant" and m.content), "").rstrip()
+    if recent.points_back(said) or asked.endswith(("?", "？")):  # (an answer, as in a quiz)
+        # "do the same for Ravi", "make it 7": the tools of just now
         used |= set(recent.tools())
     keep = set(CORE_TOOLS) | set(hints) | set(index.search(said, MATCHED, MATCH_SCORE)) | used
     if LONG_JOB.search(said):

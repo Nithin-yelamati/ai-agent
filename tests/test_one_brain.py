@@ -12,6 +12,7 @@ from app.agents.base import SAID, LLMMessage, ToolCall
 from app.agents.communication import CommunicationAgent
 from app.agents.coordinator import CoordinatorBrain
 from app.agents.daily import DailyAgent
+from app.agents.deep import Deep
 from app.agents.instant import instant_reply, more_to_do
 from app.agents.laptop import LaptopAgent
 from app.agents.tool_search import CORE_TOOLS, choose
@@ -30,7 +31,7 @@ def whole():
     """The real brain with the real agents and their ~150 tools, and an AI that is never asked."""
     llm, settings = types.SimpleNamespace(generate=None), Settings()
     agents = [CommunicationAgent(types.SimpleNamespace(settings=settings, store=None), llm), LaptopAgent(llm), DailyAgent(llm), WebAgent(llm)]
-    b = CoordinatorBrain(llm=llm, agents=agents, owner_name="Sir", memory=Memory(InMemoryStore()), routines=InMemoryRoutineStore())
+    b = CoordinatorBrain(deep=Deep(None), llm=llm, agents=agents, owner_name="Sir", memory=Memory(InMemoryStore()), routines=InMemoryRoutineStore())
     search = b.coordinator.llm.inner.inner
     tools = [t.declaration() for t in b.coordinator.tools.values()]
 
