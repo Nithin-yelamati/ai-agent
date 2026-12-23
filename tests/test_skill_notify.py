@@ -313,3 +313,14 @@ def test_setup_keeps_only_the_token_from_a_messy_paste(notify):
     messy = "python notify.py setup\x1a\x1a 123456789:AAF" + "x" * 32 + " "
     assert notify.bot_token(messy) == "123456789:AAF" + "x" * 32
     assert notify.bot_token("python notify.py setup") == ""
+
+
+def test_a_program_named_by_its_folder_path_is_found_without_exe(notify, monkeypatch, tmp_path):
+    exe = tmp_path / ".venv" / "Scripts" / "python.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(notify.shutil, "which", lambda name: None)  # like Python 3.10 on Windows
+    monkeypatch.setenv("PATHEXT", ".com;.exe;.bat;.cmd")
+    assert notify.find_program(".venv/Scripts/python") == str(exe)
+    assert notify.find_program(".venv/Scripts/nothing") is None and notify.find_program("nothing") is None

@@ -152,6 +152,20 @@ def _decode(raw: bytes) -> str:
 CMD_OWN = frozenset("call cd copy del dir echo exit md mkdir move rd ren rmdir set start type ver".split())  # not files
 
 
+def find_program(name: str) -> str | None:
+    """The program's full path. Python before 3.12 doesn't add .exe to a name with a folder in it
+    (.venv/Scripts/python), so the Windows endings are tried here too."""
+    found = shutil.which(name)
+    if found or not os.path.dirname(name):
+        return found
+    for ending in [""] + os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";"):
+        if ending and name.lower().endswith(ending.lower()):
+            continue
+        if os.path.isfile(name + ending):
+            return os.path.abspath(name + ending)
+    return None
+
+
 def to_argv(command: list[str]) -> list[str] | str:
     """What to start. One quoted string ("npm run build && npm test") goes to the command shell,
     called by name; npm, yarn and other .cmd programs are found by their full path on Windows."""
@@ -163,7 +177,7 @@ def to_argv(command: list[str]) -> list[str] | str:
         return command
     if command[0].lower() in CMD_OWN:
         return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/c", *command]
-    found = shutil.which(command[0])
+    found = find_program(command[0])
     if found is None:
         raise LookupError(f"There is no program {command[0]!r}.")
     return [found, *command[1:]]

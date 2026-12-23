@@ -40,7 +40,10 @@ Don't wrap short commands, and don't add a phone call unless the user asked for 
 
 ## How to use it
 
-Run the command through the script instead of directly. Everything after `--` is the command:
+Run the command through the script instead of directly. Everything after `--` is the command, exactly
+as you would run it without this skill. Use the project's own tools: for Python projects the
+virtual environment's Python (`.venv/Scripts/python` on Windows, `.venv/bin/python` elsewhere) if
+there is one, not the system `python`:
 
 ```bash
 python <skill-dir>/scripts/notify.py run --name "the build" -- npm run build
