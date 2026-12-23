@@ -53,7 +53,9 @@ $places = @{ Downloads = $sh.Namespace('shell:Downloads').Self.Path; Documents =
   Pictures = [Environment]::GetFolderPath('MyPictures'); Music = [Environment]::GetFolderPath('MyMusic') }
 $startup = Get-CimInstance Win32_StartupCommand | ForEach-Object { $_.Name }
 $mp = Get-MpComputerStatus
-$plan = (powercfg /getactivescheme) -replace '^.*\((.*)\).*$','$1'
+$scheme = "$(powercfg /getactivescheme)"
+$plan = $scheme -replace '^.*\((.*)\).*$','$1'
+$plan_id = ([regex]'[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}').Match($scheme).Value
 $bin = 0; try { $bin = ($sh.Namespace(10).Items() | Measure-Object -Property Size -Sum).Sum } catch {}
 @{
   computer = $env:COMPUTERNAME
@@ -62,9 +64,24 @@ $bin = 0; try { $bin = ($sh.Namespace(10).Items() | Measure-Object -Property Siz
   procs = @($procs); disks = @($disks); physical = @($phys); startup = @($startup)
   battery = if ($bat) { @{ percent = [int]$bat.EstimatedChargeRemaining; plugged = ($bat.BatteryStatus -eq 2); design = [double]$design; full = [double]$full } } else { $null }
   defender = if ($mp) { @{ on = [bool]$mp.RealTimeProtectionEnabled; days_old = [int]$mp.AntivirusSignatureAge } } else { $null }
-  power_plan = "$plan".Trim(); recycle_bin = [double]$bin; places = $places
+  power_plan = "$plan".Trim(); power_plan_id = "$plan_id".ToLower(); recycle_bin = [double]$bin; places = $places
 } | ConvertTo-Json -Depth 4 -Compress
 """
+
+# If the full check takes too long (a busy or very slow laptop), this smaller one still answers.
+BASIC_PROBE = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$os = Get-CimInstance Win32_OperatingSystem
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$disks = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { @{ drive = $_.DeviceID; size = [double]$_.Size; free = [double]$_.FreeSpace } }
+@{
+  computer = $env:COMPUTERNAME
+  ram_total = [double]$os.TotalVisibleMemorySize * 1KB; ram_free = [double]$os.FreePhysicalMemory * 1KB
+  booted = $os.LastBootUpTime.ToString('o'); cpu_load = [int]$cpu.LoadPercentage; disks = @($disks)
+} | ConvertTo-Json -Depth 3 -Compress
+"""
+POWER_SAVER = "a1841308-3334-4e3d-b9f9-be8fb5c5f2c7"  # the same on every Windows, whatever its language
+SKIPPED_WHEN_BASIC = "the programs using memory, battery, startup apps, power plan and virus protection"
 
 # How a running program is called in the report.
 NAMES = {"chrome": "Chrome", "msedge": "Edge", "brave": "Brave", "firefox": "Firefox", "code": "VS Code", "teams": "Teams",
@@ -78,12 +95,20 @@ SYSTEM = {"system", "registry", "memory compression", "smss", "csrss", "wininit"
           "fontdrvhost", "sihost", "ctfmon", "audiodg", "wmiprvse", "conhost", "powershell", "runtimebroker", "secure system"}
 
 
-def run_probe(timeout: float = 60) -> dict:
-    """What Windows says, as a dict. Raises RuntimeError when PowerShell can't answer."""
+def run_probe(timeout: float = 60, script: str | None = None) -> dict:
+    """What Windows says, as a dict. If the full check takes too long, a smaller one answers instead
+    (marked "basic": True). Raises RuntimeError when PowerShell can't answer at all."""
     if os.name != "nt":
         raise RuntimeError("This skill is for Windows laptops.")
+    if script is None:
+        try:
+            return run_probe(timeout, PROBE)
+        except RuntimeError as exc:
+            if "TimeoutExpired" not in str(exc):
+                raise
+            return dict(run_probe(30, BASIC_PROBE), basic=True)
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PROBE],
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
                              capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -229,7 +254,7 @@ def findings(data: dict, folders: list[dict], cores: int | None = None, now: dat
         else:
             fine.append(f"battery health ({min(health, 1):.0%})")
     plan = str(data.get("power_plan") or "")
-    if "saver" in plan.lower():
+    if "saver" in plan.lower() or str(data.get("power_plan_id") or "").lower() == POWER_SAVER:
         problems.append({"weight": 40, "problem": "The power plan is Power saver.", "why": "It slows the processor on purpose.",
                          "do": "Choose Balanced in Settings, System, Power."})
     defender = data.get("defender")
@@ -242,12 +267,23 @@ def findings(data: dict, folders: list[dict], cores: int | None = None, now: dat
     elif defender:
         fine.append("virus protection")
     problems.sort(key=lambda p: -p["weight"])
-    return [{k: v for k, v in p.items() if k != "weight"} for p in problems], fine
+    return [dict({k: v for k, v in p.items() if k != "weight"}, points=round(p["weight"] / 3)) for p in problems], fine
+
+
+def score(problems: list) -> tuple[int, str]:
+    """A health score out of 100 and a word for it. Each finding takes off points by how much it slows
+    the laptop (a full memory or a failing disk about 30, many startup apps about 12)."""
+    value = max(0, 100 - sum(p.get("points", 10) for p in problems))
+    word = "good" if value >= 90 else "OK" if value >= 75 else "needs some care" if value >= 50 else "struggling"
+    return value, word
 
 
 def report(data: dict, folders: list[dict], problems: list, fine: list, now: datetime | None = None) -> str:
     when = (now or datetime.now()).strftime("%d %b %Y, %H:%M")
     lines = [f"Laptop health: {data.get('computer') or platform.node()}, {when}", ""]
+    value, word = score(problems)
+    count = f"{len(problems)} thing{'s' * (len(problems) != 1)} to look at" if problems else "nothing to fix"
+    lines += [f"Health score: {value}/100 ({word}), {count}.", ""]
     if problems:
         lines.append("Why it may be slow (most likely first):")
         for n, p in enumerate(problems, 1):
@@ -261,6 +297,9 @@ def report(data: dict, folders: list[dict], problems: list, fine: list, now: dat
         lines.append("Biggest folders: " + ", ".join(f"{f['name']} {f['gb']:g} GB{'+' * (not f['complete'])}" for f in folders[:5]))
     if fine:
         lines += ["", "Fine: " + ", ".join(fine) + "."]
+    if data.get("basic"):
+        lines += ["", f"Windows was slow to answer, so a shorter check ran: {SKIPPED_WHEN_BASIC} weren't checked. "
+                      "Run it again in a few minutes for the full report."]
     lines += ["", "Nothing was changed. Ask before closing programs or deleting files."]
     return "\n".join(lines)
 
@@ -283,7 +322,9 @@ def main(argv: list[str] | None = None) -> int:
     folders = [] if args.quick else big_folders(where=data.get("places"))
     problems, fine = findings(data, folders)
     if args.json:
-        print(json.dumps({"computer": data.get("computer"), "problems": problems, "fine": fine, "folders": folders,
+        value, word = score(problems)
+        print(json.dumps({"computer": data.get("computer"), "score": value, "score_word": word, "basic": bool(data.get("basic")),
+                          "problems": problems, "fine": fine, "folders": folders,
                           "top_memory": programs(data.get("procs", []))[:8]}, indent=2))
     else:
         print(report(data, folders, problems, fine))

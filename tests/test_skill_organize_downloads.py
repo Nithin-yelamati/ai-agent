@@ -123,3 +123,62 @@ def test_the_command_line(org, downloads, capsys):
 
 def test_an_empty_folder_is_tidy(org, tmp_path):
     assert "already tidy" in org.describe(org.plan(tmp_path))
+
+
+# ---- OneDrive, files in use, before and after -------------------------------------------------------
+
+
+def test_online_only_onedrive_files_move_but_are_never_read(org, downloads, monkeypatch):
+    monkeypatch.setattr(org, "cloud_only", lambda stat: stat.st_size == 4)  # the two "pdf1" files are "in the cloud"
+    read = []
+    monkeypatch.setattr(org, "_digest", lambda path: read.append(path.name) or "same")
+    p = org.plan(downloads)
+    assert p["cloud_only"] == 2 and "notes.pdf" not in read and "notes (copy).pdf" not in read
+    assert {m["from"] for m in p["moves"]} >= {"notes.pdf", "notes (copy).pdf"}
+    assert "2 of them are online-only OneDrive files" in org.describe(p)
+
+
+def test_duplicates_say_how_much_space_they_take(org, downloads):
+    (downloads / "big.zip").write_bytes(b"z" * 3 * 1024 ** 2)
+    (downloads / "big (1).zip").write_bytes(b"z" * 3 * 1024 ** 2)
+    for name in ("big.zip", "big (1).zip"):
+        os.utime(downloads / name, (OLD, OLD))
+    p = org.plan(downloads)
+    assert p["duplicate_bytes"] == 3 * 1024 ** 2 + 4 and "Exact duplicates, 3 MB you could free" in org.describe(p)
+
+
+def test_a_file_open_in_another_program_is_skipped_and_the_rest_still_move(org, downloads, monkeypatch, capsys):
+    org.save_preview(org.plan(downloads))
+    real_move = org.shutil.move
+
+    def move(src, dst):
+        if src.endswith("song.mp3"):
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(org.shutil, "move", move)
+    out = org.apply(downloads)
+    assert out["moved"] == 7 and out["skipped"] == [{"file": "song.mp3", "why": "it's open in another program; close it and run this again"}]
+    assert (downloads / "song.mp3").exists() and out["loose_before"] == 10 and out["loose_after"] == 3
+
+
+def test_apply_says_before_and_after(org, downloads, capsys):
+    assert org.main(["--folder", str(downloads)]) == 0
+    capsys.readouterr()
+    assert org.main(["--folder", str(downloads), "--apply"]) == 0
+    assert "Moved 8 files. Downloads: 10 loose files -> 2 left." in capsys.readouterr().out
+
+
+def test_undo_skips_a_file_in_use_instead_of_crashing(org, downloads, monkeypatch):
+    org.save_preview(org.plan(downloads))
+    org.apply(downloads)
+    real_move = org.shutil.move
+
+    def move(src, dst):
+        if src.endswith("song.mp3"):
+            raise PermissionError(13, "in use")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(org.shutil, "move", move)
+    out = org.undo(downloads)
+    assert out["put_back"] == 7 and out["skipped"][0]["why"].startswith("it's open in another program")

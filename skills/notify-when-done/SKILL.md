@@ -57,6 +57,11 @@ python <skill-dir>/scripts/notify.py run --name "the tests" --min-seconds 60 -- 
   several commands in a row and the user only wants to hear about the slow ones.
 - The command's output still shows as usual, and the script exits with the command's own exit code,
   so you can read the result and continue exactly as if you had run it directly.
+- `--every-minutes 60` also sends "still running: 2 h so far" every hour. Use it for jobs of hours
+  (training, overnight builds) so the user knows it hasn't frozen.
+- When a job fails, the message shows the first lines that look like an error (often far above the end)
+  as well as the last lines.
+- No internet when the job ends? The message is kept and sent, marked as late, with the next one.
 - For a job you can't wrap (already running, or in another terminal), send a message when you see
   it end: `python <skill-dir>/scripts/notify.py send "Deploy finished"` (add `--call` if asked).
 
@@ -108,6 +113,7 @@ bot's messages; otherwise setup can't see your "hi".
 - One settings file: `%APPDATA%\notify-when-done\.env` on Windows, `~/.config/notify-when-done/.env`
   on macOS and Linux. A `.env` next to the script is read too, if there is one.
 - A copy of `notify.py` in the same folder, so the setup command it prints always works.
+- `unsent.json` in the same folder, only while a message is waiting for the internet to come back.
 - Nothing else. It doesn't install anything or run anything in the background.
 
 ## Requirements

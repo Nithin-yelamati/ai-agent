@@ -3,6 +3,8 @@
 
 import importlib.util
 import json
+import os
+import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -108,3 +110,52 @@ def test_the_probe_is_read_only(health):
     words = health.PROBE.lower()
     assert not any(verb in words for verb in ("stop-process", "set-", "clear-", "new-item", "rename-", "kill", "uninstall"))
     assert words.count("remove-item") == 1 and "remove-item $t" in words  # (only its own temporary battery report)
+
+
+# ---- the score, a slow Windows, other languages ------------------------------------------------------
+
+
+def test_a_healthy_laptop_scores_100_and_problems_take_points_off(health):
+    problems, _ = health.findings(windows(), [], cores=8, now=NOW)
+    assert health.score(problems) == (100, "good")
+    busy, _ = health.findings(windows(ram_free=0.5 * GB, startup=["a"] * 12), [], cores=8, now=NOW)
+    value, word = health.score(busy)
+    assert value == 100 - 30 - 12 and word == "needs some care"
+
+
+def test_the_report_starts_with_the_score_and_the_main_thing_to_fix(health):
+    data = windows(startup=["a"] * 15)
+    problems, fine = health.findings(data, [], cores=8, now=NOW)
+    text = health.report(data, [], problems, fine)
+    assert "Health score: 88/100 (OK), 1 thing to look at." in text and "  1. 15 programs start with Windows." in text
+
+
+def test_power_saver_is_found_on_windows_in_any_language(health):
+    problems, _ = health.findings(windows(power_plan="Energiesparmodus", power_plan_id=health.POWER_SAVER), [], cores=8, now=NOW)
+    assert any("Power saver" in p["problem"] for p in problems)
+
+
+def test_a_slow_windows_still_gets_a_shorter_report(health, monkeypatch, capsys):
+    # only the script's own view of the system says Windows (changing os.name itself breaks pathlib on Linux)
+    monkeypatch.setattr(health, "os", types.SimpleNamespace(name="nt", environ=os.environ, cpu_count=os.cpu_count))
+    asked = []
+
+    def fake_run(cmd, **kw):
+        script = cmd[-1]
+        asked.append(script)
+        if script == health.PROBE:
+            raise health.subprocess.TimeoutExpired(cmd, 60)
+        basic = {k: v for k, v in windows().items() if k in ("computer", "ram_total", "ram_free", "booted", "cpu_load", "disks")}
+        return health.subprocess.CompletedProcess(cmd, 0, json.dumps(basic), "")
+
+    monkeypatch.setattr(health.subprocess, "run", fake_run)
+    data = health.run_probe()
+    assert asked == [health.PROBE, health.BASIC_PROBE] and data["basic"] and data["computer"] == "TEST-PC"
+    problems, fine = health.findings(data, [], cores=8, now=NOW)
+    text = health.report(data, [], problems, fine)
+    assert "Health score: 100/100 (good), nothing to fix." in text and "a shorter check ran" in text
+
+
+def test_the_short_check_is_read_only_too(health):
+    words = health.BASIC_PROBE.lower()
+    assert not any(verb in words for verb in ("stop-process", "set-", "clear-", "new-item", "rename-", "kill", "remove-item"))

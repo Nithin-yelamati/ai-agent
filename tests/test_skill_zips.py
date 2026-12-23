@@ -76,3 +76,18 @@ def test_programs_and_a_bad_header_are_caught_and_nothing_is_zipped(mz, tmp_path
     assert any("name should be" in p for p in problems) and any("summary missing" in p for p in problems)
     assert mz.main([]) == 1 and not (tmp_path / "dist" / "tidy-things.zip").exists()
     assert "not zipped" in capsys.readouterr().out
+
+
+def test_the_demo_folder_never_clears_a_real_downloads_folder(tmp_path):
+    spec = importlib.util.spec_from_file_location("demo_downloads", SKILLS / "demo" / "make_demo_downloads.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    real = tmp_path / "home" / "Downloads"
+    real.mkdir(parents=True)
+    (real / "my photo.jpg").write_bytes(b"precious")
+    with pytest.raises(SystemExit):
+        demo.make(tmp_path / "home")
+    assert (real / "my photo.jpg").read_bytes() == b"precious"
+    made = demo.make(tmp_path / "demo")
+    assert len([p for p in made.iterdir() if not p.name.startswith(".")]) == 29
+    demo.make(tmp_path / "demo")  # its own folder: made fresh again

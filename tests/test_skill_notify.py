@@ -325,3 +325,58 @@ def test_a_program_named_by_its_folder_path_is_found_without_exe(notify, monkeyp
     monkeypatch.setenv("PATHEXT", ".com;.exe;.bat;.cmd")
     assert notify.find_program(".venv/Scripts/python") == str(exe)
     assert notify.find_program(".venv/Scripts/nothing") is None and notify.find_program("nothing") is None
+
+
+# ---- the first errors, "still running", messages kept when offline ---------------------------------
+
+
+def test_a_failure_shows_the_first_errors_even_when_they_scrolled_away(notify):
+    script = ("import sys\nprint('Traceback (most recent call last):')\n"
+              "print('ValueError: the model file is missing')\n"
+              "for i in range(20): print('cleaning up', i)\nsys.exit(2)")
+    result = notify.run_command([sys.executable, "-c", script], echo=False)
+    text = notify.report("training", result)
+    assert "First errors:\nTraceback (most recent call last):\nValueError: the model file is missing" in text
+    assert text.index("First errors") < text.index("Last lines") and "cleaning up 19" in text
+
+
+def test_a_success_has_no_error_section_and_harmless_words_are_not_errors(notify):
+    result = notify.run_command([sys.executable, "-c", "print('10 passed, 0 failed'); print('no errors found')"],
+                                echo=False)
+    assert result["error_lines"] == [] and "First errors" not in notify.report("x", result)
+
+
+def test_offline_messages_are_kept_and_sent_late_with_the_next_one(notify, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:T")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    offline = FakePost({"sendMessage": {"error": "no connection (x)", "status": 0}})
+    first = notify.deliver("✅ the build finished", post=offline)
+    assert "kept" in first["problem"] and notify.outbox().is_file()
+    online = FakePost()
+    assert "error" not in notify.deliver("✅ the tests finished", post=online)
+    texts = [data["text"] for _, data, _ in online.calls]
+    assert texts[0].startswith("📬 Sent late") and "the build finished" in texts[0]
+    assert texts[1] == "✅ the tests finished"
+    assert not notify.outbox().exists()
+
+
+def test_a_wrong_token_is_not_kept_for_later(notify, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:T")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    notify.deliver("x", post=FakePost({"sendMessage": {"error": "HTTP 401", "status": 401, "detail": {}}}))
+    assert not notify.outbox().exists()
+
+
+def test_still_running_messages_come_until_the_job_ends(notify, monkeypatch):
+    import threading as real_threading
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:T")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    post = FakePost()
+    stop = notify.start_pings("training", 30, post=post, unit=0.002)  # 30 "minutes" of 2 ms
+    real_threading.Event().wait(0.3)
+    stop.set()
+    count = len(post.calls)
+    real_threading.Event().wait(0.1)
+    assert count >= 2 and len(post.calls) <= count + 1
+    assert post.calls[0][1]["text"].startswith("⏳ training is still running: 30 min so far")

@@ -4,6 +4,7 @@
     python notify.py setup                               # one time: connects your Telegram, saves .env
     python notify.py test [--call]                       # checks everything works
     python notify.py run [--call] [--name "the build"] [--min-seconds 60] -- npm run build
+    python notify.py run --every-minutes 60 -- python train.py   # also a 'still running' message each hour
     python notify.py send [--call] "Deploy finished"     # just a message
 
 When the command ends you get a Telegram message: success or failure, how long it took, on which
@@ -35,6 +36,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -46,6 +48,11 @@ from xml.sax.saxutils import escape, quoteattr
 TAIL_LINES = 5
 LINE_LIMIT = 300  # characters kept from each output line
 TELEGRAM_LIMIT = 4000  # Telegram allows 4096 characters per message
+ERROR_LINES = 6  # the first lines that look like an error, shown when a job fails
+ERROR = re.compile(r"\b(?:error|exception|traceback|fatal|panic|failed|failure|cannot|denied)\b"
+                   r"|\b[A-Z]\w*(?:Error|Exception)\b|^E\s{2,}|^FAILED\b",
+                   re.IGNORECASE)
+NOT_ERROR = re.compile(r"\b0 (?:failed|errors?)\b|\bno errors?\b|\berrors?: 0\b|\bwarnings?\b", re.IGNORECASE)
 
 
 def settings_folder(name: str) -> Path:
@@ -190,6 +197,7 @@ def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dic
         echo = getattr(sys.stdout, "buffer", None)
     started = time.time()
     last: deque[str] = deque(maxlen=tail)
+    errors: list[str] = []
     try:
         argv = to_argv(command)
     except LookupError as exc:  # said plainly, not as "not recognized ... exit 1" as if it had run and failed
@@ -207,12 +215,14 @@ def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dic
             line = _decode(raw).rstrip()
             if line.strip():
                 last.append(line[:LINE_LIMIT])
+                if len(errors) < ERROR_LINES and ERROR.search(line) and not NOT_ERROR.search(line):
+                    errors.append(line.strip()[:LINE_LIMIT])
         code = proc.wait()
     except KeyboardInterrupt:
         proc.kill()
         code = 130
     return {"ok": code == 0, "exit_code": code, "seconds": round(time.time() - started),
-            "last_output": list(last)}
+            "last_output": list(last), "error_lines": errors}
 
 
 def took(seconds: int) -> str:
@@ -220,7 +230,7 @@ def took(seconds: int) -> str:
         return f"{seconds} s"
     minutes, s = divmod(seconds, 60)
     if minutes < 60:
-        return f"{minutes} min {s} s"
+        return f"{minutes} min {s} s" if s else f"{minutes} min"
     hours, minutes = divmod(minutes, 60)
     return f"{hours} h {minutes} min"
 
@@ -241,7 +251,13 @@ def report(name: str, result: dict) -> str:
     else:
         head = f"❌ {name} failed (exit code {result['exit_code']}) after {took(result['seconds'])}"
     lines = result.get("last_output") or []
-    text = f"{head} ({where()})." + ("\n\nLast lines:\n" + "\n".join(lines) if lines else "")
+    text = f"{head} ({where()})."
+    # When it failed, the first error lines are often far above the last ones: show those too.
+    first = [e for e in result.get("error_lines") or [] if e not in {x.strip() for x in lines}]
+    if not result["ok"] and first:
+        text += "\n\nFirst errors:\n" + "\n".join(first)
+    if lines:
+        text += "\n\nLast lines:\n" + "\n".join(lines)
     return text[:TELEGRAM_LIMIT]
 
 
@@ -334,6 +350,51 @@ def send_telegram(text: str, post=_post) -> dict:
     if not env("TELEGRAM_CHAT_ID") or not env("TELEGRAM_BOT_TOKEN"):
         return {"error": "Telegram isn't set up.", "problem": "Telegram isn't set up yet. Run: " + command_for("setup")}
     return telegram("sendMessage", {"chat_id": env("TELEGRAM_CHAT_ID"), "text": text}, post=post)
+
+
+def outbox() -> Path:
+    return ENV_FILE.parent / "unsent.json"  # messages that couldn't go out, sent with the next one
+
+
+def deliver(text: str, post=None) -> dict:
+    """Send the message; if there's no internet, keep it and send it next time. Messages kept from
+    before go first, marked as late."""
+    kw = {"post": post} if post else {}
+    box = outbox()
+    try:
+        waiting = json.loads(box.read_text(encoding="utf-8")) if box.is_file() else []
+    except ValueError:
+        waiting = []
+    still = []
+    for old in waiting:
+        if still or "error" in send_telegram("📬 Sent late (there was no internet then):\n\n" + old["text"], **kw):
+            still.append(old)
+    sent = send_telegram(text, **kw) if not still else {"error": "no connection (older messages still waiting)",
+                                                             "status": 0}
+    if sent.get("status") == 0 and "error" in sent:
+        still.append({"text": text, "at": time.strftime("%Y-%m-%d %H:%M")})
+        sent = dict(sent, problem=problem(sent) + " The message is kept and will be sent with the next one.")
+    if still:
+        box.parent.mkdir(parents=True, exist_ok=True)
+        box.write_text(json.dumps(still[-20:], ensure_ascii=False, indent=1), encoding="utf-8")
+    elif box.is_file():
+        box.unlink()
+    return sent
+
+
+def start_pings(name: str, every_minutes: int, post=_post, unit: float = 60) -> threading.Event:
+    """A 'still running' message every N minutes until the returned event is set."""
+    stop = threading.Event()
+
+    def ping() -> None:
+        n = 0
+        while not stop.wait(every_minutes * unit):
+            n += 1
+            send_telegram(f"⏳ {name} is still running: {took(n * every_minutes * 60)} so far ({where()}).", post=post)
+
+    if every_minutes > 0:
+        threading.Thread(target=ping, daemon=True).start()
+    return stop
 
 
 def call_twiml(text: str, lang: str) -> str:
@@ -470,6 +531,8 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--call", action="store_true", help="also phone the owner (Twilio)")
     run_p.add_argument("--min-seconds", type=int, default=0,
                        help="only notify about a success if it took at least this long; failures always notify")
+    run_p.add_argument("--every-minutes", type=int, default=0,
+                       help="also send a 'still running' message every N minutes (for jobs of hours)")
     run_p.add_argument("command", nargs=argparse.REMAINDER, help="the command, after --")
     send_p = sub.add_parser("send", help="send a message now")
     send_p.add_argument("text")
@@ -484,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "test":
         return test(args.call)
     if args.action == "send":
-        sent = send_telegram(args.text)
+        sent = deliver(args.text)
         print("Telegram:", "✓ sent" if "error" not in sent else "✗ " + problem(sent))
         if args.call:
             rang = phone_call(args.text)
@@ -495,9 +558,13 @@ def main(argv: list[str] | None = None) -> int:
     if not command:
         parser.error("give the command after --, e.g. notify.py run -- npm test")
     name = args.name or " ".join(command)[:60]
-    result = run_command(command)
+    pings = start_pings(name, args.every_minutes)
+    try:
+        result = run_command(command)
+    finally:
+        pings.set()
     if result["seconds"] >= args.min_seconds or not result["ok"]:
-        sent = send_telegram(report(name, result))
+        sent = deliver(report(name, result))
         if "error" in sent:
             print("notify: Telegram:", problem(sent), file=sys.stderr)
         if args.call:

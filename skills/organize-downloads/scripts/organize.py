@@ -47,6 +47,28 @@ RECENT_SECONDS = 120  # a file changed this recently may still be downloading
 OLD_INSTALLER_DAYS = 30
 STATE = ".organize-downloads"  # folder inside the organised one: the preview and the undo record
 HASH_LIMIT = 200 * 1024 ** 2  # duplicates are checked for files up to this size
+# Windows marks files kept only in the cloud (OneDrive "online-only"): reading one downloads it first.
+CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000  # offline, recall on open, recall on data access
+
+
+def cloud_only(stat: os.stat_result) -> bool:
+    return bool(getattr(stat, "st_file_attributes", 0) & CLOUD_ONLY)
+
+
+def why_not_moved(exc: OSError) -> str:
+    """What to tell the user when Windows refuses a move."""
+    if getattr(exc, "winerror", None) in (32, 33) or isinstance(exc, PermissionError):
+        return "it's open in another program; close it and run this again"
+    return f"Windows didn't allow it ({exc.strerror or exc})"
+
+
+def loose_files(folder: Path) -> int:
+    """Files lying loose in the folder (not in sub-folders, not hidden)."""
+    try:
+        return sum(1 for e in folder.iterdir() if e.is_file() and not e.name.startswith((".", "~$"))
+                   and e.name.lower() != "desktop.ini")
+    except OSError:
+        return 0
 
 
 def downloads_folder() -> Path:
@@ -104,7 +126,7 @@ def _digest(path: Path) -> str:
 def plan(folder: Path, by_month: bool = False, now: float | None = None) -> dict:
     """What would move where, plus what is only pointed out. Moves nothing."""
     now = now or time.time()
-    moves, left, by_size = [], [], {}
+    moves, left, by_size, in_cloud = [], [], {}, 0
     taken: set[str] = set()
     for entry in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
         if entry.is_dir() or entry.name.startswith((".", "~$")) or entry.name.lower() == "desktop.ini":
@@ -123,20 +145,24 @@ def plan(folder: Path, by_month: bool = False, now: float | None = None) -> dict
         taken.add(str(target).lower())
         moves.append({"from": entry.name, "to": str(target.relative_to(folder)), "kind": kind, "bytes": stat.st_size,
                       "changed": stat.st_mtime})
-        if 0 < stat.st_size <= HASH_LIMIT:
+        if cloud_only(stat):  # moving it is fine (it stays in the cloud); reading it would download it
+            in_cloud += 1
+        elif 0 < stat.st_size <= HASH_LIMIT:
             by_size.setdefault(stat.st_size, []).append(entry)
-    duplicates = []
-    for same in (files for files in by_size.values() if len(files) > 1):
+    duplicates, spare = [], 0
+    for size, same in ((s, files) for s, files in by_size.items() if len(files) > 1):
         groups: dict[str, list[str]] = {}
         for f in same:
             try:
                 groups.setdefault(_digest(f), []).append(f.name)
             except OSError:
                 continue
-        duplicates += [names for names in groups.values() if len(names) > 1]
+        for names in (n for n in groups.values() if len(n) > 1):
+            duplicates.append(names)
+            spare += size * (len(names) - 1)
     installers = [m["from"] for m in moves if m["kind"] == "Installers" and now - m["changed"] > OLD_INSTALLER_DAYS * 86400]
     return {"folder": str(folder), "made": now, "moves": moves, "left": left, "duplicates": duplicates,
-            "old_installers": installers}
+            "duplicate_bytes": spare, "old_installers": installers, "cloud_only": in_cloud, "loose": loose_files(folder)}
 
 
 def _gb(n: float) -> str:
@@ -158,8 +184,12 @@ def describe(p: dict, limit: int = 4) -> str:
         lines.append(f"  {kind} ({len(items)}, {_gb(sum(m['bytes'] for m in items))}): {names}")
     if p["left"]:
         lines += ["", f"Left where they are: {len(p['left'])} ({', '.join(sorted({x['why'] for x in p['left']}))})."]
+    if p.get("cloud_only"):
+        lines += ["", f"{p['cloud_only']} of them are online-only OneDrive files: they move without downloading, and "
+                      "weren't checked for duplicates."]
     if p["duplicates"]:
-        lines += ["", "Exact duplicates (you may delete the extra copies yourself; I don't delete anything):"]
+        lines += ["", f"Exact duplicates, {_gb(p.get('duplicate_bytes', 0))} you could free "
+                      "(delete the extra copies yourself if you like; I don't delete anything):"]
         lines += [f"  {' = '.join(names)}" for names in p["duplicates"][:5]]
     if p["old_installers"]:
         lines += ["", f"Installers older than {OLD_INSTALLER_DAYS} days, usually not needed once installed: "
@@ -193,7 +223,7 @@ def apply(folder: Path) -> dict:
     p = json.loads(preview_file.read_text(encoding="utf-8"))
     if time.time() - p["made"] > 3600:
         return {"error": "That preview is more than an hour old; make a new one first."}
-    done, skipped = [], []
+    done, skipped, before = [], [], loose_files(folder)
     for m in p["moves"]:
         src, dst = folder / m["from"], folder / m["to"]
         try:
@@ -211,7 +241,7 @@ def apply(folder: Path) -> dict:
         try:
             shutil.move(str(src), str(dst))
         except OSError as exc:
-            skipped.append({"file": m["from"], "why": f"Windows didn't allow it ({exc.strerror or exc})"})
+            skipped.append({"file": m["from"], "why": why_not_moved(exc)})
             continue
         done.append({"from": m["from"], "to": m["to"]})
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -219,7 +249,7 @@ def apply(folder: Path) -> dict:
         (_state(folder) / f"undo-{stamp}.json").write_text(json.dumps({"folder": str(folder), "moved": done}, indent=1),
                                                            encoding="utf-8")
     preview_file.unlink(missing_ok=True)  # one preview, done once
-    return {"moved": len(done), "skipped": skipped}
+    return {"moved": len(done), "skipped": skipped, "loose_before": before, "loose_after": loose_files(folder)}
 
 
 def undo(folder: Path) -> dict:
@@ -237,7 +267,11 @@ def undo(folder: Path) -> dict:
         elif dst.exists():
             skipped.append({"file": m["from"], "why": "a file with its old name is back"})
         else:
-            shutil.move(str(src), str(dst))
+            try:
+                shutil.move(str(src), str(dst))
+            except OSError as exc:
+                skipped.append({"file": m["to"], "why": why_not_moved(exc)})
+                continue
             back += 1
     for d in sorted({(folder / m["to"]).parent for m in data["moved"]}, key=lambda d: -len(d.parts)):
         for empty in (d, d.parent):  # the folders it made, if they are empty now
@@ -266,10 +300,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.undo:
         out = undo(folder)
-        text = out.get("error") or f"Put back {out['put_back']} files." + (f" {len(out['skipped'])} skipped." if out["skipped"] else "")
+        text = out.get("error") or f"Put back {out['put_back']} files." + (
+            "\nLeft alone: " + "; ".join(f"{s['file']} ({s['why']})" for s in out["skipped"][:5]) if out["skipped"] else "")
     elif args.apply:
         out = apply(folder)
-        text = out.get("error") or (f"Moved {out['moved']} files. Undo with: organize.py --undo"
+        text = out.get("error") or (f"Moved {out['moved']} files. {folder.name}: {out['loose_before']} loose files -> "
+                                    f"{out['loose_after']} left. Undo with: organize.py --undo"
                                     + ("\nLeft alone: " + "; ".join(f"{s['file']} ({s['why']})" for s in out["skipped"][:5])
                                        if out["skipped"] else ""))
     else:

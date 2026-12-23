@@ -61,7 +61,10 @@ Add `--json` to any of these to get the result as JSON.
   and all sub-folders.
 - Refuses whole drives, the home folder, Windows and program folders, and project folders (with .git, package.json...).
 - `--apply` only works within an hour of the preview, skips any file that changed since, and saves an undo record.
-- Points out exact duplicates and installers older than 30 days. **Don't delete them yourself**: tell the user; delete
+- A file that is open in another program is skipped (it says which); everything else still moves. Undo does the same.
+- Online-only OneDrive files move without being downloaded, and are never read (so not checked for duplicates).
+- After `--apply` it says how many loose files there were and how many are left.
+- Points out exact duplicates (with the space the extra copies take) and installers older than 30 days. **Don't delete them yourself**: tell the user; delete
   only the files they name, and only after they say yes.
 
 ## Network and data

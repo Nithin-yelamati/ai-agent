@@ -43,8 +43,10 @@ python <skill-dir>/scripts/health.py --json   # the same as JSON, if you want to
 python <skill-dir>/scripts/health.py --quick  # skip folder sizes (a few seconds faster)
 ```
 
-It takes about 10-15 seconds (`--quick`: about 5). Each problem comes with a "What to do". Tell the user the top one
-or two in a sentence each; don't paste the whole report unless they ask.
+It takes about 10-15 seconds (`--quick`: about 5). It starts with a health score out of 100 ("88/100 (OK), 1 thing
+to look at"); each problem comes with a "What to do". Tell the user the score and the top one or two problems in a
+sentence each; don't paste the whole report unless they ask. If Windows is too slow to answer, a shorter check runs
+and the report says what it left out.
 
 ## Safety
 

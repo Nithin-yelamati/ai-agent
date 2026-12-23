@@ -30,10 +30,11 @@ result in English, Telugu or Hindi.
 
 **What it does**
 - Sends a Telegram message when a build, test run, install, deploy or training run finishes
-- Shows success or failure, how long it took, and the last lines of output, where the error usually is
+- Shows success or failure, how long it took, and the first error lines, even when they scrolled far up
 - Rings your phone and reads the result in English, Telugu or Hindi, if you ask for a call
 - Keeps quick successes quiet with --min-seconds, while failures always notify
 - Connects your Telegram in one command that finds your chat by itself
+- Sends "still running" updates for jobs that take hours, so you know nothing froze
 
 **Who it's for:** Developers with long builds and test suites · ML engineers training models · DevOps engineers
 running deploys · Anyone who walks away while a job runs
@@ -54,6 +55,10 @@ stays hidden), and send your bot "hi". Setup finds your chat by itself and saves
 folder.
 
 **What makes it nice to use**
+- When a job fails, you see the first lines that look like an error as well as the last lines. You can often tell
+  what went wrong without opening the laptop.
+- For long training runs or overnight builds, add `--every-minutes 60` to get a "still running" message every hour.
+- If the internet is down when the job ends, the message is kept and sent, marked as late, with the next one.
 - The command's output still shows as usual.
 - The exit code is passed straight through, so your agent carries on exactly as if it had run the command itself.
 - Every problem comes with one plain sentence saying what to do.
@@ -132,7 +137,7 @@ processor, disk space, biggest folders, startup apps, battery health, days since
 protection. The most likely cause comes first, each with a safe next step.
 
 **What it does**
-- Finds what is slowing the laptop down and names the most likely cause first
+- Gives the laptop a health score out of 100 and names the most likely cause of slowness first
 - Shows which programs use the most memory and processor, counting all of Chrome's processes as one Chrome
 - Finds the biggest folders, including a Downloads or Documents folder moved to another drive
 - Checks battery wear, startup apps, days since restart, power plan and virus protection
@@ -150,6 +155,7 @@ covers memory, processor, disk space and health, the biggest folders, startup ap
 last restart, the power plan and Windows virus protection.
 
 **What you get**
+- A health score out of 100 at the top, such as "88/100 (OK), 1 thing to look at".
 - Findings sorted by how likely they are to be the cause.
 - Real numbers, such as "Memory is nearly full: Chrome 3.1 GB, VS Code 1.2 GB".
 - A safe next step for each finding.
@@ -158,6 +164,8 @@ last restart, the power plan and Windows virus protection.
 - It only looks: nothing is closed, changed or deleted, and no admin rights are needed.
 - It knows where Windows really keeps Downloads and Documents, even when they were moved to another drive.
 - It reads battery wear from Windows' own battery report.
+- On a very busy laptop where Windows is slow to answer, it still gives a shorter report and says what it left out.
+- The power plan check works on Windows in any language.
 - Agents also get the same report as JSON, so they can explain it and help with the fix after asking you.
 
 **Network:** none. Everything stays on the computer.
@@ -182,7 +190,7 @@ points out exact duplicates and old installers.
 - Sorts loose files into folders by type: PDFs, Documents, Images, Videos, Music, Archives, Installers and more
 - Shows a preview of every move before anything changes
 - Undoes a whole tidy-up with one command
-- Points out exact duplicate files and installers older than 30 days, without deleting them
+- Points out exact duplicates, with the space they take, and installers older than 30 days, without deleting them
 - Groups files by month as well, if you like
 
 **Who it's for:** Anyone with a cluttered Downloads folder · Students and office workers · People who are careful
@@ -201,7 +209,10 @@ preview showed.
 - It skips files that are still downloading or changed since the preview.
 - It refuses to work on system folders, whole drives or project folders.
 - One command undoes the whole tidy-up.
-- Exact duplicates and old installers are pointed out, so you can decide what to remove.
+- A file that is open in another program is skipped and named; everything else still moves.
+- Online-only OneDrive files are moved without being downloaded.
+- Exact duplicates (with the space they take) and old installers are pointed out, so you can decide what to remove.
+- When it's done, it says how many loose files there were and how many are left.
 
 **Also:** it finds your real Downloads folder even if it was moved to another drive, and can sort into month
 folders too.
