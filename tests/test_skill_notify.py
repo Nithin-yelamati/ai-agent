@@ -105,9 +105,10 @@ def test_no_command_goes_through_shell_true(notify):
 
 
 def test_settings_live_in_a_folder_of_your_own(notify, monkeypatch, tmp_path):
-    monkeypatch.setattr(notify.os, "name", "nt")
-    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
-    assert notify.settings_folder("notify-when-done") == tmp_path / "Roaming" / "notify-when-done"
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))  # Windows
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))  # macOS, Linux
+    expected = tmp_path / ("Roaming" if os.name == "nt" else "config") / "notify-when-done"
+    assert notify.settings_folder("notify-when-done") == expected
 
 
 def test_saving_makes_the_settings_folder(notify, tmp_path):
