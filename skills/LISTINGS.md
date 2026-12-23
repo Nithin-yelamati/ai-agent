@@ -65,7 +65,7 @@ folder.
 
 **Requirements (short):** Python 3.9+. A free Telegram bot. Optional: a Twilio account for phone calls.
 
-**Screenshots:** still to take, after the real test: a terminal running a job through it, and the Telegram message.
+**Screenshots:** `skills/screenshots/notify-when-done-telegram.png` (a real message from a real run).
 
 ---
 
