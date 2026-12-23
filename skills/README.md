@@ -26,8 +26,12 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
 
 - [x] `SKILL.md`, `scripts/notify.py`, `.env.example`, README (PR #75)
 - [x] Tests (`tests/test_skill_notify.py`) and the certificate fix for fresh Windows (PR #76)
-- [ ] Nithin: real test on Windows with Telegram (`python notify.py setup`, then `run -- ping -n 5 google.com`)
-- [ ] Nithin: real test of `--call` with Twilio in Telugu (`NOTIFY_LANGUAGE=te-IN`)
+- [x] v2: `setup` asks for the token and saves the token and chat id itself, `test` command, plain-English
+      errors (wrong token, blocked bot, Jarvis reading the same bot, Twilio trial/geo/auth), Telugu and Hindi
+      wording on calls, `--min-seconds`, computer name in messages, one retry on a dropped connection
+- [ ] Nithin: real test on Windows with Telegram (`python notify.py setup`, `python notify.py test`, then
+      `python notify.py run --name "test" -- ping -n 5 google.com`)
+- [ ] Nithin: real test of the call in Telugu (`NOTIFY_LANGUAGE=te-IN`, then `python notify.py test --call`)
 - [ ] Jai Surya: test it inside a coding agent: copy the folder to `~/.claude/skills/` (or Cursor's skills
       folder), ask "run the tests and ping me when done", check the agent uses the script by itself
 - [ ] Jai Surya: a 20-second demo GIF or video and 2 screenshots (terminal + Telegram message) for the listing
@@ -35,16 +39,19 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
       notifications, telegram, long-running jobs, Telugu), upload `notify-when-done.zip`
 - [ ] Nithin: share the listing link in the main README and on LinkedIn
 
-## Skill 2: telugu-reminder-call (Nithin) - next
+## Skill 2: telugu-reminder-call (Nithin) - built
 
-"Call me (or Amma) at 6 and remind me to take the tablets": the agent places a one-way call that
-reads the reminder in Telugu, Hindi or English. Reuses `call_twiml` from notify-when-done and
-`app/tools/notify.ps1`.
+"Call Amma at 9 tonight and remind her to take her tablets": the agent writes the reminder in Telugu
+(or Hindi or English), shows the plan, and the call reads it out twice. Folder: `skills/telugu-reminder-call/`.
 
-- [ ] Nithin: `SKILL.md` (when to use it, Twilio setup, never call numbers the user didn't give)
-- [ ] Nithin: `scripts/remind_call.py` (now, or at a time with the OS scheduler), standard library only
-- [ ] Nithin: tests with Twilio faked
-- [ ] Nithin: real test call, then list free on Agensi
+- [x] Nithin: `SKILL.md` (number with country code from the user only, reminder written in the call's
+      language, `--dry-run` plan shown and confirmed before calling)
+- [x] Nithin: `scripts/remind_call.py`: call now, `--at 9pm --date tomorrow` or `--in-minutes 30` through
+      Windows Task Scheduler (or `at`), `list`, `cancel`, `test`; one retry if nobody answers; Telegram
+      message if still not answered; reminders more than 30 min late are skipped, not made at a wrong time
+- [x] Nithin: 17 tests with Twilio, the scheduler and the clock faked (`tests/test_skill_reminder_call.py`)
+- [ ] Nithin: real test: `python remind_call.py test --to +91<your number>`, then a timed call 2 minutes ahead
+- [ ] Nithin: list free on Agensi (`telugu-reminder-call.zip`)
 
 ## Skill 3: windows-laptop-health (Jai Surya)
 

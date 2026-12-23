@@ -279,6 +279,8 @@ Parts of Jarvis packaged as agent skills (SKILL.md standard), in `skills/`:
 
 - **notify-when-done**: "run the tests and ping me when they're done". Telegram message with success
   or the error, optionally a phone call in English, Telugu or Hindi. Python standard library only.
+- **telugu-reminder-call**: "call Amma at 9 tonight and remind her to take her tablets". A call that
+  reads the reminder twice in Telugu, Hindi or English, now or at a set time, with a retry.
 
 We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-to: [skills/README.md](skills/README.md).
 
@@ -286,7 +288,9 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 - [x] notify-when-done: SKILL.md, script, tests, certificate fix (#75, #76)
 - [ ] notify-when-done: real test with Telegram, and a Telugu `--call` with Twilio
 - [ ] Create the Agensi account and list notify-when-done for free
-- [ ] Skill 2, telugu-reminder-call: SKILL.md, script, tests, real call, list free
+- [x] notify-when-done v2: guided setup, test command, plain-English errors, Telugu/Hindi call wording
+- [x] Skill 2, telugu-reminder-call: SKILL.md, script, tests
+- [ ] Skill 2: real test call, then list free
 
 **Jai Surya**
 - [ ] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots

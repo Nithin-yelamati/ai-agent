@@ -26,31 +26,30 @@ Run the command through the script instead of directly. Everything after `--` is
 ```bash
 python <skill-dir>/scripts/notify.py run --name "the build" -- npm run build
 python <skill-dir>/scripts/notify.py run --name "training" --call -- python train.py --epochs 50
+python <skill-dir>/scripts/notify.py run --name "the tests" --min-seconds 60 -- pytest
 ```
 
 - `--name` is what the message calls the job; keep it short and human ("the build", "the tests").
-- `--call` also phones the user (needs Twilio, see setup). Use it only when they asked for a call.
+- `--call` also phones the user (needs Twilio). Use it only when they asked for a call.
+- `--min-seconds 60` keeps quick successes quiet; a failure is always reported. Use it when you wrap
+  several commands in a row and the user only wants to hear about the slow ones.
 - The command's output still shows as usual, and the script exits with the command's own exit code,
   so you can read the result and continue exactly as if you had run it directly.
 - For a job you can't wrap (already running, or in another terminal), send a message when you see
   it end: `python <skill-dir>/scripts/notify.py send "Deploy finished"` (add `--call` if asked).
 
-If the script prints `notify: Telegram: Set TELEGRAM_BOT_TOKEN...`, the user hasn't set it up yet:
-tell them the setup steps below once, then carry on with the job.
+If the script prints `notify: Telegram: Telegram isn't set up yet`, tell the user once to run
+`python <skill-dir>/scripts/notify.py setup` themselves (it asks for their bot token, so don't run it
+for them), then carry on with the job. Every other problem is printed with what to do about it;
+pass that sentence on to the user as it is.
 
-## One-time setup (the user does this)
+## One-time setup (the user does this, about 2 minutes)
 
-1. In Telegram, open **@BotFather**, send `/newbot`, and copy the token it gives.
-2. Open the new bot, press **Start** and send it "hi".
-3. Put the token in `<skill-dir>/scripts/.env` (or the environment), then run
-   `python <skill-dir>/scripts/notify.py setup` and add the `TELEGRAM_CHAT_ID=...` line it prints:
-
-```
-TELEGRAM_BOT_TOKEN=123456:ABC...
-TELEGRAM_CHAT_ID=123456789
-```
-
-4. Optional, for phone calls: a Twilio account and number, then:
+1. In Telegram, open **@BotFather**, send `/newbot`, pick a name, and copy the token it gives.
+2. Run `python <skill-dir>/scripts/notify.py setup` and paste the token when asked (it stays hidden).
+3. When it says so, open the new bot in Telegram, press **Start** and send it "hi". Setup notices,
+   saves everything in `<skill-dir>/scripts/.env`, and the bot says hello.
+4. Optional, for phone calls: a Twilio account and number. Add to `.env`:
 
 ```
 TWILIO_ACCOUNT_SID=AC...
@@ -60,17 +59,21 @@ NOTIFY_PHONE=+91...        # the phone to ring
 NOTIFY_LANGUAGE=te-IN      # en-IN (default), te-IN or hi-IN
 ```
 
-5. Test it: `python <skill-dir>/scripts/notify.py send "Hello from my agent"`.
+5. Check everything: `python <skill-dir>/scripts/notify.py test` (add `--call` to test the phone too).
+
+Use a separate bot for this skill if another program (a chat bot, an assistant) already reads your
+bot's messages; otherwise setup can't see your "hi".
 
 ## Safety
 
 - Never print, log or commit the `.env` file or the tokens in it; the script hides them in its own
-  error messages.
+  messages.
 - The Telegram message includes the last 5 lines of output. If the job prints secrets, run it with
   output redirected to a file and use `send` with a plain summary instead.
-- Only the chat id in `TELEGRAM_CHAT_ID` gets messages, and only `NOTIFY_PHONE` gets calls.
+- Only the chat in `TELEGRAM_CHAT_ID` gets messages, and only `NOTIFY_PHONE` gets calls.
 
-If it prints `CERTIFICATE_VERIFY_FAILED` (common on a freshly installed Windows), run
-`python -m pip install certifi` once; the script then uses certifi's certificate list too.
+## Requirements
 
-Requirements: Python 3.9+, standard library only (`certifi` optional, see above).
+Python 3.9+, standard library only. If it says `CERTIFICATE_VERIFY_FAILED` (common on a freshly
+installed Windows), run `python -m pip install certifi` once; the script then uses that list too.
+Works on Windows, macOS and Linux.
