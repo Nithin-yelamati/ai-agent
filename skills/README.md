@@ -29,11 +29,14 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
 - [x] v2: `setup` asks for the token and saves the token and chat id itself, `test` command, plain-English
       errors (wrong token, blocked bot, Jarvis reading the same bot, Twilio trial/geo/auth), Telugu and Hindi
       wording on calls, `--min-seconds`, computer name in messages, one retry on a dropped connection
-- [ ] Nithin: real test on Windows with Telegram (`python notify.py setup`, `python notify.py test`, then
-      `python notify.py run --name "test" -- ping -n 5 google.com`)
+- [x] Nithin: real test on Windows with Telegram (`python notify.py setup`, `python notify.py test`, then
+      `python notify.py run --name "test" -- ping -n 5 google.com`). Done by Jai Surya on 23 Dec: setup, a
+      success and a failure message both arrived
 - [ ] Nithin: real test of the call in Telugu (`NOTIFY_LANGUAGE=te-IN`, then `python notify.py test --call`)
-- [ ] Jai Surya: test it inside a coding agent: copy the folder to `~/.claude/skills/` (or Cursor's skills
-      folder), ask "run the tests and ping me when done", check the agent uses the script by itself
+- [x] Jai Surya: test it inside a coding agent: copy the folder to `~/.claude/skills/` (or Cursor's skills
+      folder), ask "run the tests and ping me when done", check the agent uses the script by itself.
+      Done 23 Dec in Claude Code: it found the skill by itself; the test caught a bug (.venv/Scripts/python
+      not found on Python 3.10), fixed
 - [ ] Jai Surya: a 20-second demo GIF or video and 2 screenshots (terminal + Telegram message) for the listing
 - [ ] Nithin: create the Agensi account and list it **free** (title, short description, tags:
       notifications, telegram, long-running jobs, Telugu), upload `notify-when-done.zip`
@@ -73,7 +76,8 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 - [x] Jai Surya: `scripts/organize.py` with a dry run first (shows what will move) and an undo file
 - [x] Jai Surya: `SKILL.md` (always dry run first and ask; never deletes)
 - [x] Jai Surya: tests on a temporary folder
-- [ ] Jai Surya: real run, then hand the zip to Nithin to list
+- [x] Jai Surya: real run (23 Dec: a real Downloads folder, 192 files into 10 folders, the rest left alone)
+- [ ] List it on Agensi (`organize-downloads.zip`)
 
 ## Later (after the free listings get users)
 
