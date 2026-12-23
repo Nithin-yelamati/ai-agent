@@ -182,3 +182,36 @@ def test_undo_skips_a_file_in_use_instead_of_crashing(org, downloads, monkeypatc
     monkeypatch.setattr(org.shutil, "move", move)
     out = org.undo(downloads)
     assert out["put_back"] == 7 and out["skipped"][0]["why"].startswith("it's open in another program")
+
+
+def test_a_file_named_like_a_folder_doesnt_stop_the_tidy_up(org, downloads):
+    (downloads / "Images").write_bytes(b"no extension")  # a file, where the Images folder would go
+    os.utime(downloads / "Images", (OLD, OLD))
+    p = org.plan(downloads)
+    assert any(m["to"] == os.path.join("Images (sorted)", "photo.JPG") for m in p["moves"])
+    org.save_preview(p)
+    out = org.apply(downloads)
+    assert out["skipped"] == [] and (downloads / "Images (sorted)" / "photo.JPG").exists()
+    assert (downloads / "Other" / "Images").read_bytes() == b"no extension"
+
+
+def test_if_something_stops_it_halfway_what_moved_can_still_be_undone(org, downloads, monkeypatch):
+    org.save_preview(org.plan(downloads))
+    real_move, count = org.shutil.move, []
+
+    def move(src, dst):
+        if len(count) == 3:
+            raise KeyboardInterrupt  # the user pressed Ctrl+C, or anything unexpected
+        count.append(src)
+        return real_move(src, dst)
+
+    monkeypatch.setattr(org.shutil, "move", move)
+    with pytest.raises(KeyboardInterrupt):
+        org.apply(downloads)
+    monkeypatch.setattr(org.shutil, "move", real_move)
+    assert org.undo(downloads)["put_back"] == 3
+
+
+def test_a_name_too_long_for_windows_says_so(org):
+    assert "too long" in org.why_not_moved(FileNotFoundError(2, "The system cannot find the path specified"))
+    assert "open in another program" in org.why_not_moved(PermissionError(13, "in use"))

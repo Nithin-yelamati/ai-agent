@@ -380,3 +380,17 @@ def test_still_running_messages_come_until_the_job_ends(notify, monkeypatch):
     real_threading.Event().wait(0.1)
     assert count >= 2 and len(post.calls) <= count + 1
     assert post.calls[0][1]["text"].startswith("⏳ training is still running: 30 min so far")
+
+
+def test_setup_input_that_ends_at_once_is_no_crash(notify, monkeypatch):
+    """On Windows an empty input (an agent running setup) says it's a keyboard, then ends at once."""
+    monkeypatch.setattr(notify, "can_type", lambda: True)  # it looked like a keyboard
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    monkeypatch.setattr(notify.getpass, "getpass", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    assert notify.ask("token: ", secret=True) == "" and notify.ask("number: ") == ""
+
+
+def test_nobody_at_the_keyboard_means_no_question_is_asked(notify, monkeypatch):
+    monkeypatch.setattr(notify, "can_type", lambda: False)
+    monkeypatch.setattr(notify.getpass, "getpass", lambda prompt="": pytest.fail("it would wait forever"))
+    assert notify.ask("token: ", secret=True) == ""

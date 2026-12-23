@@ -153,7 +153,7 @@ def test_a_slow_windows_still_gets_a_shorter_report(health, monkeypatch, capsys)
     assert asked == [health.PROBE, health.BASIC_PROBE] and data["basic"] and data["computer"] == "TEST-PC"
     problems, fine = health.findings(data, [], cores=8, now=NOW)
     text = health.report(data, [], problems, fine)
-    assert "Health score: 100/100 (good), nothing to fix." in text and "a shorter check ran" in text
+    assert "Health score: 100/100 (good) from a short check only, nothing to fix." in text and "a shorter check ran" in text
 
 
 def test_the_short_check_is_read_only_too(health):

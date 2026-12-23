@@ -111,10 +111,33 @@ def save_env(key: str, value: str, path: Path | None = None) -> None:
     os.environ[key] = value
 
 
+def can_type() -> bool:
+    """Is someone at a keyboard? On Windows an empty input also says it's a keyboard, and the hidden
+    password prompt reads the keyboard directly (it would wait forever), so ask Windows itself."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(mode)))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def ask(prompt: str, secret: bool = False) -> str:
-    if not sys.stdin.isatty():
+    """What the user types, or "" when nobody can type (an agent ran it; on Windows an empty input
+    still looks like a keyboard, so the end of input is caught too)."""
+    if not can_type():
         return ""
-    return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    try:
+        return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
 
 
 SETUP_ASKS = (  # key, question, hidden
@@ -354,6 +377,13 @@ def pythonw() -> str:
     return str(quiet if on_windows() and quiet.is_file() else exe)
 
 
+def use_home(folder: Path) -> None:
+    """Keep settings, reminders and the log in this folder from now on."""
+    global HOME, ENV_FILE, JOBS, LOG
+    HOME, ENV_FILE, JOBS, LOG = folder, folder / ".env", folder / "reminders", folder / "reminders.log"
+    load_env(ENV_FILE)
+
+
 def kept_script() -> Path:
     """A copy of this script in the settings folder. Skill stores run a skill's script from a temporary
     file and delete it, so a command the user is told to run must point at a copy that stays."""
@@ -379,7 +409,8 @@ def schedule_command(job_id: str, moment: dt.datetime) -> list[str] | str:
     if on_windows():
         script = kept_script()
         ps = (
-            f"$a = New-ScheduledTaskAction -Execute '{pythonw()}' -Argument '\"{script}\" fire {job_id}' "
+            f"$a = New-ScheduledTaskAction -Execute '{pythonw()}' "
+            f"-Argument '\"{script}\" fire {job_id} --home \"{HOME}\"' "
             f"-WorkingDirectory '{HOME}'; "
             f"$t = New-ScheduledTaskTrigger -Once -At ([datetime]'{moment:%Y-%m-%dT%H:%M:%S}'); "
             "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries "
@@ -421,7 +452,7 @@ def schedule(job: dict, moment: dt.datetime, runner=run) -> str | None:
         return cmd
     save_job(job)
     if cmd[0] == "at":
-        line = f'"{sys.executable}" "{kept_script()}" fire {job["id"]}\n'
+        line = f'"{sys.executable}" "{kept_script()}" fire {job["id"]} --home "{HOME}"\n'
         done = runner(cmd, stdin=line)
     else:
         done = runner(cmd)
@@ -500,6 +531,7 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
     x.add_argument("id")
     f = sub.add_parser("fire", help=argparse.SUPPRESS)
     f.add_argument("id")
+    f.add_argument("--home", default="", help=argparse.SUPPRESS)  # the settings folder it was set up in
     args = parser.parse_args(argv)
 
     if args.action == "setup":
@@ -523,6 +555,9 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
         print(f"✓ Cancelled {args.id}.")
         return 0
     if args.action == "fire":
+        if args.home:  # the folder it was scheduled from, whatever this process's settings say
+            use_home(Path(args.home))
+
         def note(text: str) -> None:
             log_line(f"{args.id}: {text}")
 

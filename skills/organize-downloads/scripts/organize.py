@@ -59,6 +59,8 @@ def why_not_moved(exc: OSError) -> str:
     """What to tell the user when Windows refuses a move."""
     if getattr(exc, "winerror", None) in (32, 33) or isinstance(exc, PermissionError):
         return "it's open in another program; close it and run this again"
+    if getattr(exc, "winerror", None) in (3, 206) or isinstance(exc, FileNotFoundError):
+        return "its name is too long for Windows inside a folder; give it a shorter name"
     return f"Windows didn't allow it ({exc.strerror or exc})"
 
 
@@ -128,6 +130,12 @@ def plan(folder: Path, by_month: bool = False, now: float | None = None) -> dict
     now = now or time.time()
     moves, left, by_size, in_cloud = [], [], {}, 0
     taken: set[str] = set()
+    # A loose file called "Images" (no extension) would block making the Images folder: use "Images (sorted)" then.
+    file_names = {e.name.lower() for e in folder.iterdir() if not e.is_dir()}
+
+    def home(kind: str) -> str:
+        return f"{kind} (sorted)" if kind.lower() in file_names else kind
+
     for entry in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
         if entry.is_dir() or entry.name.startswith((".", "~$")) or entry.name.lower() == "desktop.ini":
             continue
@@ -140,7 +148,7 @@ def plan(folder: Path, by_month: bool = False, now: float | None = None) -> dict
             left.append({"file": entry.name, "why": "a shortcut or system file"})
             continue
         kind = KIND_OF.get(ext, "Other")
-        place = Path(kind, datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m")) if by_month else Path(kind)
+        place = Path(home(kind), datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m")) if by_month else Path(home(kind))
         target = _free_name(folder / place / entry.name, taken)
         taken.add(str(target).lower())
         moves.append({"from": entry.name, "to": str(target.relative_to(folder)), "kind": kind, "bytes": stat.st_size,
@@ -224,31 +232,33 @@ def apply(folder: Path) -> dict:
     if time.time() - p["made"] > 3600:
         return {"error": "That preview is more than an hour old; make a new one first."}
     done, skipped, before = [], [], loose_files(folder)
-    for m in p["moves"]:
-        src, dst = folder / m["from"], folder / m["to"]
-        try:
-            st = src.stat()
-        except OSError:
-            skipped.append({"file": m["from"], "why": "gone since the preview"})
-            continue
-        if st.st_size != m["bytes"] or abs(st.st_mtime - m["changed"]) > 2:
-            skipped.append({"file": m["from"], "why": "changed since the preview"})
-            continue
-        if dst.exists():
-            skipped.append({"file": m["from"], "why": f"{m['to']} exists now"})
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.move(str(src), str(dst))
-        except OSError as exc:
-            skipped.append({"file": m["from"], "why": why_not_moved(exc)})
-            continue
-        done.append({"from": m["from"], "to": m["to"]})
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    if done:
-        (_state(folder) / f"undo-{stamp}.json").write_text(json.dumps({"folder": str(folder), "moved": done}, indent=1),
-                                                           encoding="utf-8")
-    preview_file.unlink(missing_ok=True)  # one preview, done once
+    try:
+        for m in p["moves"]:
+            src, dst = folder / m["from"], folder / m["to"]
+            try:
+                st = src.stat()
+            except OSError:
+                skipped.append({"file": m["from"], "why": "gone since the preview"})
+                continue
+            if st.st_size != m["bytes"] or abs(st.st_mtime - m["changed"]) > 2:
+                skipped.append({"file": m["from"], "why": "changed since the preview"})
+                continue
+            if dst.exists():
+                skipped.append({"file": m["from"], "why": f"{m['to']} exists now"})
+                continue
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+            except OSError as exc:
+                skipped.append({"file": m["from"], "why": why_not_moved(exc)})
+                continue
+            done.append({"from": m["from"], "to": m["to"]})
+    finally:  # even if something unexpected stops it halfway, what did move can be undone
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if done:
+            (_state(folder) / f"undo-{stamp}.json").write_text(
+                json.dumps({"folder": str(folder), "moved": done}, indent=1, ensure_ascii=False), encoding="utf-8")
+        preview_file.unlink(missing_ok=True)  # one preview, done once
     return {"moved": len(done), "skipped": skipped, "loose_before": before, "loose_after": loose_files(folder)}
 
 

@@ -176,7 +176,9 @@ def find_program(name: str) -> str | None:
 def to_argv(command: list[str]) -> list[str] | str:
     """What to start. One quoted string ("npm run build && npm test") goes to the command shell,
     called by name; npm, yarn and other .cmd programs are found by their full path on Windows."""
-    if len(command) == 1:
+    if len(command) == 1 and not re.search(r"[\s&|<>^%\"'();]", command[0]):
+        command = [command[0]]  # just a program name ("pytest"): run it directly, not through the shell
+    elif len(command) == 1:
         if os.name == "nt":
             return f'{os.environ.get("COMSPEC") or "cmd.exe"} /d /s /c "{command[0]}"'
         return ["/bin/sh", "-c", command[0]]
@@ -440,10 +442,33 @@ def problem(out: dict) -> str:
 # ---- setup and test ------------------------------------------------------------------------------
 
 
+def can_type() -> bool:
+    """Is someone at a keyboard? On Windows an empty input also says it's a keyboard, and the hidden
+    password prompt reads the keyboard directly (it would wait forever), so ask Windows itself."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(mode)))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def ask(prompt: str, secret: bool = False) -> str:
-    if not sys.stdin.isatty():
+    """What the user types, or "" when nobody can type (an agent ran it; on Windows an empty input
+    still looks like a keyboard, so the end of input is caught too)."""
+    if not can_type():
         return ""
-    return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    try:
+        return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
 
 
 def bot_token(pasted: str) -> str:

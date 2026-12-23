@@ -279,3 +279,35 @@ def test_telegram_from_notify_when_done_is_used_too(rc):
     rc.NOTIFY_ENV.write_text("TELEGRAM_BOT_TOKEN=1:T\nTELEGRAM_CHAT_ID=42\n", encoding="utf-8")
     rc.load_env()
     assert rc.env("TELEGRAM_CHAT_ID") == "42"
+
+
+def test_setup_input_that_ends_at_once_is_no_crash(rc, monkeypatch):
+    """On Windows an empty input (an agent running setup) says it's a keyboard, then ends at once."""
+    monkeypatch.setattr(rc, "can_type", lambda: True)  # it looked like a keyboard
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    monkeypatch.setattr(rc.getpass, "getpass", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    assert rc.ask("token: ", secret=True) == "" and rc.ask("number: ") == ""
+
+
+def test_nobody_at_the_keyboard_means_no_question_is_asked(rc, monkeypatch):
+    monkeypatch.setattr(rc, "can_type", lambda: False)
+    monkeypatch.setattr(rc.getpass, "getpass", lambda prompt="": pytest.fail("it would wait forever"))
+    assert rc.ask("token: ", secret=True) == ""
+
+
+def test_a_reminder_fires_from_the_folder_it_was_set_up_in(rc, twilio, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rc, "on_windows", lambda: True)
+    sched = FakeScheduler()
+    assert rc.main(["call", "--to", AMMA, "--text", "x", "--in-minutes", "5", "--retries", "0"], now=NOW,
+                   runner=sched) == 0
+    script = ps_text(sched.commands[0][0])
+    assert f'--home \\"{rc.HOME}\\"' in script or f'--home "{rc.HOME}"' in script
+    (job,) = rc.JOBS.glob("*.json")
+    job_id = job.stem
+    other = tmp_path / "somewhere-else"  # Windows starts it with other settings: it still finds the job
+    monkeypatch.setattr(rc, "HOME", other)
+    monkeypatch.setattr(rc, "JOBS", other / "reminders")
+    monkeypatch.setattr(rc, "LOG", other / "reminders.log")
+    rc.main(["fire", job_id, "--home", str(tmp_path)], now=NOW + dt.timedelta(minutes=5),
+            request=FakeTwilio(["completed"]), sleep=no_sleep)
+    assert "answered" in (tmp_path / "reminders.log").read_text(encoding="utf-8") and not job.exists()

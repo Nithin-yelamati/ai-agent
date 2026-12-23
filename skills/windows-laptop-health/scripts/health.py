@@ -283,7 +283,8 @@ def report(data: dict, folders: list[dict], problems: list, fine: list, now: dat
     lines = [f"Laptop health: {data.get('computer') or platform.node()}, {when}", ""]
     value, word = score(problems)
     count = f"{len(problems)} thing{'s' * (len(problems) != 1)} to look at" if problems else "nothing to fix"
-    lines += [f"Health score: {value}/100 ({word}), {count}.", ""]
+    short = " from a short check only" if data.get("basic") else ""
+    lines += [f"Health score: {value}/100 ({word}){short}, {count}.", ""]
     if problems:
         lines.append("Why it may be slow (most likely first):")
         for n, p in enumerate(problems, 1):
