@@ -135,7 +135,7 @@ def setup(say=print, asker=ask) -> int:
             say(f"Put {key}=... in {ENV_FILE} and run setup again.")
             return 1
         save_env(key, value)
-    say(f"✓ Saved in {ENV_FILE}. Now test it: python remind_call.py test --to +91<your number>")
+    say(f"✓ Saved in {ENV_FILE}. Now test it: {command_for('test --to +91<your number>')}")
     if not (env("TELEGRAM_BOT_TOKEN") and env("TELEGRAM_CHAT_ID")):
         say("Optional: set up notify-when-done too, and you'll get a Telegram message when a call isn't answered.")
     return 0
@@ -256,7 +256,7 @@ TWILIO_CODES = {
 
 def twilio_ready() -> str | None:
     missing = [k for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM") if not env(k)]
-    return f"Twilio isn't set up yet ({', '.join(missing)}): run  python remind_call.py setup" if missing else None
+    return f"Twilio isn't set up yet ({', '.join(missing)}): run  {command_for('setup')}" if missing else None
 
 
 def _auth() -> dict:
@@ -355,14 +355,23 @@ def pythonw() -> str:
 
 
 def kept_script() -> Path:
-    """The copy of this script that timed reminders run: some agents run a skill's script from a
-    temporary file and delete it afterwards, and a reminder must still work hours later."""
+    """A copy of this script in the settings folder. Skill stores run a skill's script from a temporary
+    file and delete it, so a command the user is told to run must point at a copy that stays."""
     me = Path(__file__).resolve()
     keep = HOME / "remind_call.py"
-    if me != keep.resolve():
-        HOME.mkdir(parents=True, exist_ok=True)
-        keep.write_bytes(me.read_bytes())
+    try:
+        if me != keep.resolve():
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_bytes(me.read_bytes())
+    except OSError:
+        return me
     return keep
+
+
+def command_for(words: str) -> str:
+    """The exact command the user can type, e.g. python "C:\\...\\remind_call.py" setup."""
+    python = "python" if shutil.which("python") else f'"{sys.executable}"'
+    return f'{python} "{kept_script()}" {words}'
 
 
 def schedule_command(job_id: str, moment: dt.datetime) -> list[str] | str:
@@ -505,7 +514,7 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
         return 0
     if args.action == "cancel":
         if load_job(args.id) is None:
-            print(f"No reminder {args.id!r}. See: python remind_call.py list")
+            print(f"No reminder {args.id!r}. See: {command_for('list')}")
             return 1
         cmd = unschedule_command(args.id)
         if cmd:
@@ -571,7 +580,7 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
     if refused:
         print("✗ " + refused)
         return 1
-    print(f"✓ {plan}. Reminder id {job['id']} (cancel: python remind_call.py cancel {job['id']}).")
+    print(f"✓ {plan}. Reminder id {job['id']} (cancel: {command_for('cancel ' + job['id'])}).")
     print("  The computer must be on or asleep (not shut down) at that time.")
     return 0
 

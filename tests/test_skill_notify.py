@@ -138,7 +138,9 @@ def test_the_call_speaks_the_news_in_the_calls_language(notify):
 
 def test_telegram_needs_setup_first(notify):
     out = notify.send_telegram("hi", post=FakePost())
-    assert "python notify.py setup" in out["problem"]
+    kept = notify.ENV_FILE.parent / "notify.py"
+    assert f'"{kept}" setup' in out["problem"]  # a copy that stays
+    assert (notify.ENV_FILE.parent / "notify.py").read_bytes() == (SKILL / "scripts" / "notify.py").read_bytes()
 
 
 def test_telegram_errors_are_explained_and_never_show_the_token(notify, monkeypatch):

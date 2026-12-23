@@ -57,6 +57,26 @@ def settings_folder(name: str) -> Path:
 
 ENV_FILE = settings_folder("notify-when-done") / ".env"  # setup saves here
 LOCAL_ENV = Path(__file__).with_name(".env")  # also read, for a copy kept next to the script
+
+
+def kept_script() -> Path:
+    """A copy of this script in the settings folder. Skill stores run a skill's script from a temporary
+    file and delete it, so a command the user is told to run must point at a copy that stays."""
+    me = Path(__file__).resolve()
+    keep = ENV_FILE.parent / "notify.py"
+    try:
+        if me != keep.resolve():
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_bytes(me.read_bytes())
+    except OSError:
+        return me
+    return keep
+
+
+def command_for(words: str) -> str:
+    """The exact command the user can type, e.g. python "C:\\...\\notify.py" setup."""
+    python = "python" if shutil.which("python") else f'"{sys.executable}"'
+    return f'{python} "{kept_script()}" {words}'
 HELLO = "✅ notify-when-done is connected. You'll get a message here when a job ends."
 
 # What the phone call says around the news, the Twilio voice, and the words for the news itself.
@@ -274,7 +294,7 @@ def telegram_problem(out: dict) -> str:
     if status in (401, 404):
         return "The bot token is wrong. Copy it again from @BotFather (/mybots -> your bot -> API Token)."
     if status == 400 and "chat not found" in said:
-        return "The chat id is wrong. Run: python notify.py setup"
+        return "The chat id is wrong. Run: " + command_for("setup")
     if status == 403:
         return "The bot can't message you: open the bot in Telegram and press Start (or unblock it)."
     if status == 409:
@@ -288,7 +308,7 @@ def telegram_problem(out: dict) -> str:
 def telegram(method: str, data: dict, post=_post) -> dict:
     token = env("TELEGRAM_BOT_TOKEN")
     if not token:
-        return {"error": "No Telegram bot yet.", "problem": "No Telegram bot yet. Run: python notify.py setup"}
+        return {"error": "No Telegram bot yet.", "problem": "No Telegram bot yet. Run: " + command_for("setup")}
     out = post(f"https://api.telegram.org/bot{token}/{method}", data)
     if "error" in out:
         out["error"] = _hide(out["error"], token)
@@ -298,7 +318,7 @@ def telegram(method: str, data: dict, post=_post) -> dict:
 
 def send_telegram(text: str, post=_post) -> dict:
     if not env("TELEGRAM_CHAT_ID") or not env("TELEGRAM_BOT_TOKEN"):
-        return {"error": "Telegram isn't set up.", "problem": "Telegram isn't set up yet. Run: python notify.py setup"}
+        return {"error": "Telegram isn't set up.", "problem": "Telegram isn't set up yet. Run: " + command_for("setup")}
     return telegram("sendMessage", {"chat_id": env("TELEGRAM_CHAT_ID"), "text": text}, post=post)
 
 

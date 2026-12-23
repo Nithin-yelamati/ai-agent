@@ -271,7 +271,8 @@ def test_setup_stops_kindly_when_nothing_is_typed(rc, capsys):
 
 
 def test_missing_twilio_points_to_setup(rc):
-    assert "remind_call.py setup" in rc.twilio_ready()
+    kept = rc.HOME / "remind_call.py"
+    assert f'"{kept}" setup' in rc.twilio_ready()
 
 
 def test_telegram_from_notify_when_done_is_used_too(rc):

@@ -57,15 +57,16 @@ python <skill-dir>/scripts/notify.py run --name "the tests" --min-seconds 60 -- 
 - For a job you can't wrap (already running, or in another terminal), send a message when you see
   it end: `python <skill-dir>/scripts/notify.py send "Deploy finished"` (add `--call` if asked).
 
-If the script prints `notify: Telegram: Telegram isn't set up yet`, tell the user once to run
-`python <skill-dir>/scripts/notify.py setup` themselves (it asks for their bot token, so don't run it
-for them), then carry on with the job. Every other problem is printed with what to do about it;
+If the script prints `notify: Telegram: Telegram isn't set up yet. Run: python "..." setup`, give the
+user that exact command once, to run themselves in a terminal (it asks for their bot token, so don't
+run it for them), then carry on with the job. The command points at a copy of the script kept in the
+user's settings folder, so it works even when this skill's files are not on disk. Every other problem is printed with what to do about it;
 pass that sentence on to the user as it is.
 
 ## One-time setup (the user does this, about 2 minutes)
 
 1. In Telegram, open **@BotFather**, send `/newbot`, pick a name, and copy the token it gives.
-2. Run `python <skill-dir>/scripts/notify.py setup` and paste the token when asked (it stays hidden).
+2. Run `python <skill-dir>/scripts/notify.py setup` (or the command the script printed) and paste the token when asked (it stays hidden).
 3. When it says so, open the new bot in Telegram, press **Start** and send it "hi". Setup notices,
    saves everything in the user's settings folder, and the bot says hello.
 4. Optional, for phone calls: a Twilio account and number. Add these lines to the same `.env` file
@@ -103,6 +104,7 @@ bot's messages; otherwise setup can't see your "hi".
 
 - One settings file: `%APPDATA%\notify-when-done\.env` on Windows, `~/.config/notify-when-done/.env`
   on macOS and Linux. A `.env` next to the script is read too, if there is one.
+- A copy of `notify.py` in the same folder, so the setup command it prints always works.
 - Nothing else. It doesn't install anything or run anything in the background.
 
 ## Requirements

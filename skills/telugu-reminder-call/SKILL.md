@@ -78,8 +78,10 @@ python <skill-dir>/scripts/remind_call.py cancel 3fa9c1   # cancel one
 1. A Twilio account with a phone number that can call the country (for India: Twilio console ->
    Voice -> Geo permissions -> India). On a trial account, verify each number you'll call.
 2. Run `python <skill-dir>/scripts/remind_call.py setup` and paste the Account SID, the auth token
-   (it stays hidden) and the Twilio number when asked. If the script says Twilio isn't set up, tell
-   the user to run this themselves; don't run it for them.
+   (it stays hidden) and the Twilio number when asked. If the script says Twilio isn't set up, give
+   the user the exact command it printed, to run themselves; don't run it for them. That command
+   points at a copy kept in the settings folder, so it works even when this skill's files are not on
+   disk.
    Optional, in the same `.env` file: `REMIND_LANGUAGE`, `REMIND_FROM_NAME`. If notify-when-done is
    set up, its Telegram bot is used for "didn't answer" messages automatically.
 3. Test: `python <skill-dir>/scripts/remind_call.py test --to +91<your number> --language te-IN`.
@@ -105,8 +107,8 @@ macOS and Linux.
 - `.env`: the Twilio settings saved by setup.
 - `reminders\<id>.json`: one file per timed reminder, deleted when it runs or is cancelled.
 - `reminders.log`: what happened to each timed reminder.
-- `remind_call.py`: a copy of the script, made when a timed reminder is set, so the reminder still runs
-  later even if the skill was run from a temporary file.
+- `remind_call.py`: a copy of the script, so timed reminders and the commands it prints (setup, list,
+  cancel) still work later even if the skill was run from a temporary file.
 - One Windows Task Scheduler task per timed reminder (`RemindCall-<id>`), or one `at` job on macOS and
   Linux. `cancel` removes it.
 
