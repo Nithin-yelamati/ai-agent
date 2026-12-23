@@ -27,5 +27,5 @@ Files: `SKILL.md` (what the agent reads), `scripts/health.py` (the script).
 Install: copy this folder into your agent's skills folder (Claude Code: `~/.claude/skills/`), then ask "why is my
 laptop slow?". Try it yourself first: `python scripts/health.py`.
 
-Made by Jai Surya Kunchala, Nithin Yelamati and Hemanth Reddy, from the System Doctor in Jarvis
-(github.com/Nithin-yelamati/ai-agent).
+Made by Jai Surya Kunchala, Nithin Yelamati and Hemanth Reddy, from the System Doctor in
+their Jarvis laptop assistant.

@@ -27,5 +27,5 @@ Files: `SKILL.md` (what the agent reads), `scripts/organize.py` (the script).
 Install: copy this folder into your agent's skills folder (Claude Code: `~/.claude/skills/`), then ask "organize my
 Downloads". Try it yourself first: `python scripts/organize.py` (only shows a preview).
 
-Made by Jai Surya Kunchala, Nithin Yelamati and Hemanth Reddy, from the safe file moves in Jarvis
-(github.com/Nithin-yelamati/ai-agent).
+Made by Jai Surya Kunchala, Nithin Yelamati and Hemanth Reddy, from the safe file moves in
+their Jarvis laptop assistant.

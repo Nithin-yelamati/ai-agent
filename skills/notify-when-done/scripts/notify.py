@@ -10,13 +10,15 @@ When the command ends you get a Telegram message: success or failure, how long i
 computer, and the last lines it printed (where errors usually are). With --call (and Twilio set up)
 your phone also rings and says it, in English, Telugu or Hindi (NOTIFY_LANGUAGE).
 
-Settings come from environment variables or a .env file next to this script:
+Settings come from environment variables or a .env file in your settings folder
+(%APPDATA%\\notify-when-done on Windows, ~/.config/notify-when-done elsewhere; a .env next to this
+script is read too):
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID                    messages (setup fills these in)
     TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM, NOTIFY_PHONE   for --call
     NOTIFY_LANGUAGE = en-IN (default) | te-IN | hi-IN
 
-Python 3.9+, standard library only (certifi is used if installed). From ai-agent / Jarvis:
-github.com/Nithin-yelamati/ai-agent
+Network: only api.telegram.org (messages) and api.twilio.com (calls), with your own keys.
+Python 3.9+, standard library only (certifi is used if installed).
 """
 
 from __future__ import annotations
@@ -44,7 +46,17 @@ from xml.sax.saxutils import escape, quoteattr
 TAIL_LINES = 5
 LINE_LIMIT = 300  # characters kept from each output line
 TELEGRAM_LIMIT = 4000  # Telegram allows 4096 characters per message
-ENV_FILE = Path(__file__).with_name(".env")
+
+
+def settings_folder(name: str) -> Path:
+    """A folder of your own that stays put, wherever this script is run from."""
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / name
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / name
+
+
+ENV_FILE = settings_folder("notify-when-done") / ".env"  # setup saves here
+LOCAL_ENV = Path(__file__).with_name(".env")  # also read, for a copy kept next to the script
 HELLO = "✅ notify-when-done is connected. You'll get a message here when a job ends."
 
 # What the phone call says around the news, the Twilio voice, and the words for the news itself.
@@ -67,23 +79,24 @@ SPOKEN = {
 
 
 def load_env(path: Path | None = None) -> None:
-    """Read KEY=value lines from .env next to this script, without overriding real env vars."""
-    path = path or ENV_FILE
-    if not path.is_file():
-        return
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    """Read KEY=value lines from the settings .env, without overriding real env vars."""
+    for one in [path] if path else [ENV_FILE, LOCAL_ENV]:
+        if not one.is_file():
             continue
-        key, value = line.split("=", 1)
-        value = value.split(" #", 1)[0].strip().strip('"').strip("'")
-        if value:
-            os.environ.setdefault(key.strip(), value)
+        for line in one.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            value = value.split(" #", 1)[0].strip().strip('"').strip("'")
+            if value:
+                os.environ.setdefault(key.strip(), value)
 
 
 def save_env(key: str, value: str, path: Path | None = None) -> None:
     """Set KEY=value in .env, keeping every other line (and comments) as they are."""
     path = path or ENV_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
     lines = path.read_text(encoding="utf-8-sig").splitlines() if path.is_file() else []
     pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
     for i, line in enumerate(lines):
@@ -119,6 +132,23 @@ def _decode(raw: bytes) -> str:
 CMD_OWN = frozenset("call cd copy del dir echo exit md mkdir move rd ren rmdir set start type ver".split())  # not files
 
 
+def to_argv(command: list[str]) -> list[str] | str:
+    """What to start. One quoted string ("npm run build && npm test") goes to the command shell,
+    called by name; npm, yarn and other .cmd programs are found by their full path on Windows."""
+    if len(command) == 1:
+        if os.name == "nt":
+            return f'{os.environ.get("COMSPEC") or "cmd.exe"} /d /s /c "{command[0]}"'
+        return ["/bin/sh", "-c", command[0]]
+    if os.name != "nt":
+        return command
+    if command[0].lower() in CMD_OWN:
+        return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/c", *command]
+    found = shutil.which(command[0])
+    if found is None:
+        raise LookupError(f"There is no program {command[0]!r}.")
+    return [found, *command[1:]]
+
+
 def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dict:
     """Run the command, showing its output as usual (echo=False hides it), and keep the last few
     lines for the report."""
@@ -126,15 +156,12 @@ def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dic
         echo = getattr(sys.stdout, "buffer", None)
     started = time.time()
     last: deque[str] = deque(maxlen=tail)
-    # One quoted string ("npm run build && npm test") runs in the shell. On Windows the shell is also
-    # needed for npm, yarn and other .cmd programs.
-    one_string = len(command) == 1
-    if os.name == "nt" and not one_string and command[0].lower() not in CMD_OWN and shutil.which(command[0]) is None:
-        # Windows' shell would only say "not recognized" and exit 1, as if the program had run and failed
-        return {"ok": False, "exit_code": None, "seconds": 0, "last_output": [f"There is no program {command[0]!r}."]}
     try:
-        proc = subprocess.Popen(command[0] if one_string else command, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, shell=one_string or os.name == "nt")
+        argv = to_argv(command)
+    except LookupError as exc:  # said plainly, not as "not recognized ... exit 1" as if it had run and failed
+        return {"ok": False, "exit_code": None, "seconds": 0, "last_output": [str(exc)]}
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as exc:
         return {"ok": False, "exit_code": None, "seconds": 0, "last_output": [str(exc)]}
     assert proc.stdout is not None
@@ -356,7 +383,7 @@ def setup(post=_post, wait_seconds: int = 120, sleep=time.sleep, say=print) -> i
         if chats:
             save_env("TELEGRAM_CHAT_ID", str(chats[-1]))
             send_telegram(HELLO, post=post)
-            say(f"✓ Connected and saved in {ENV_FILE.name}. Check Telegram for the hello message.")
+            say(f"✓ Connected and saved in {ENV_FILE}. Check Telegram for the hello message.")
             return 0
         if time.time() >= deadline:
             say("✗ No message arrived. If Jarvis (or another program) uses this bot, close it or make a "

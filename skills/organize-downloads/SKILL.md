@@ -1,6 +1,25 @@
 ---
 name: organize-downloads
 description: Tidy a messy Downloads folder (or any folder of loose files) into folders by type such as PDFs, Images, Videos, Documents, Installers and Archives, optionally by month, always with a preview first and a one-command undo. Never deletes anything; also points out exact duplicate files and old installers. Use when the user says "clean up my Downloads", "organize my downloads folder", "sort these files", "my downloads is a mess", or wants files grouped by type.
+summary: "Tidy a messy Downloads folder into PDFs, Images, Videos, Documents, Installers and more, optionally by month. It always shows a preview first, never deletes anything, and one command undoes it all. It also points out exact duplicates and old installers."
+version: 1.0.0
+tags:
+  - files
+  - organization
+  - productivity
+  - downloads
+  - cleanup
+keywords:
+  - organize downloads
+  - clean up downloads
+  - sort files by type
+  - messy folder
+  - duplicate files
+  - undo file moves
+use_cases:
+  - Sort a cluttered Downloads folder by file type in seconds
+  - Group files by month for easier finding
+  - Spot duplicate files and old installers safely
 ---
 
 # Organize Downloads
@@ -44,6 +63,16 @@ Add `--json` to any of these to get the result as JSON.
 - `--apply` only works within an hour of the preview, skips any file that changed since, and saves an undo record.
 - Points out exact duplicates and installers older than 30 days. **Don't delete them yourself**: tell the user; delete
   only the files they name, and only after they say yes.
+
+## Network and data
+
+No network at all.
+
+## What it writes
+
+Only inside the folder it tidies: the type folders it moves files into, and a hidden
+`.organize-downloads` folder with the last preview and one undo record per tidy-up (that is what makes
+`--undo` possible). Nothing anywhere else.
 
 ## Requirements
 

@@ -22,6 +22,7 @@ def notify(monkeypatch, tmp_path):
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(mod, "ENV_FILE", tmp_path / ".env")  # never touch a real .env in tests
+    monkeypatch.setattr(mod, "LOCAL_ENV", tmp_path / "next-to-script.env")
     # a clock that stands still: starting Python takes 1-2 s on some laptops, and "in 0 s" failed there
     monkeypatch.setattr(mod, "time", types.SimpleNamespace(time=lambda: 1000.0, sleep=lambda s: None,
                                                            monotonic=lambda: 1000.0, strftime=mod.time.strftime))
@@ -96,6 +97,28 @@ def test_a_command_that_cannot_start(notify):
 def test_one_quoted_string_runs_in_the_shell(notify):
     result = notify.run_command(["echo first && echo second"], echo=False)
     assert result["ok"] and result["last_output"] == ["first", "second"]
+
+
+def test_no_command_goes_through_shell_true(notify):
+    source = (SKILL / "scripts" / "notify.py").read_text(encoding="utf-8")
+    assert "shell=True" not in source and "shell=" not in source.split("def run_command", 1)[1]
+
+
+def test_settings_live_in_a_folder_of_your_own(notify, monkeypatch, tmp_path):
+    monkeypatch.setattr(notify.os, "name", "nt")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert notify.settings_folder("notify-when-done") == tmp_path / "Roaming" / "notify-when-done"
+
+
+def test_saving_makes_the_settings_folder(notify, tmp_path):
+    notify.save_env("TELEGRAM_CHAT_ID", "5", path=tmp_path / "new" / ".env")
+    assert (tmp_path / "new" / ".env").read_text(encoding="utf-8") == "TELEGRAM_CHAT_ID=5\n"
+
+
+def test_a_env_next_to_the_script_is_read_too(notify):
+    notify.LOCAL_ENV.write_text("TELEGRAM_CHAT_ID=77\n", encoding="utf-8")
+    notify.load_env()
+    assert notify.env("TELEGRAM_CHAT_ID") == "77"
 
 
 def test_durations_read_naturally(notify):

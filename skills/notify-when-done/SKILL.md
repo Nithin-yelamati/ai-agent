@@ -1,6 +1,25 @@
 ---
 name: notify-when-done
 description: Tell the user on Telegram (and optionally by a phone call in English, Telugu or Hindi) when a long-running command finishes, with success or the error. Use when the user says "tell me / ping me / call me when it's done", is stepping away during a long build, test run, install, training run, deploy or download, or asks to be notified about a job.
+summary: "Run any long command through your coding agent and get a Telegram message the moment it ends: success or failure, how long it took and the last lines of output. Add --call and your phone rings and reads the result in English, Telugu or Hindi."
+version: 1.0.0
+tags:
+  - notifications
+  - telegram
+  - productivity
+  - devops
+  - long-running-jobs
+keywords:
+  - notify when done
+  - ping me when finished
+  - build finished alert
+  - telegram notification
+  - phone call alert
+  - training done
+use_cases:
+  - Get pinged when a long build, test run or deploy finishes
+  - Know right away when model training fails, with the error
+  - Get a phone call when an overnight job ends
 ---
 
 # Notify when done
@@ -48,8 +67,9 @@ pass that sentence on to the user as it is.
 1. In Telegram, open **@BotFather**, send `/newbot`, pick a name, and copy the token it gives.
 2. Run `python <skill-dir>/scripts/notify.py setup` and paste the token when asked (it stays hidden).
 3. When it says so, open the new bot in Telegram, press **Start** and send it "hi". Setup notices,
-   saves everything in `<skill-dir>/scripts/.env`, and the bot says hello.
-4. Optional, for phone calls: a Twilio account and number. Add to `.env`:
+   saves everything in the user's settings folder, and the bot says hello.
+4. Optional, for phone calls: a Twilio account and number. Add these lines to the same `.env` file
+   (setup prints where it is):
 
 ```
 TWILIO_ACCOUNT_SID=AC...
@@ -71,6 +91,19 @@ bot's messages; otherwise setup can't see your "hi".
 - The Telegram message includes the last 5 lines of output. If the job prints secrets, run it with
   output redirected to a file and use `send` with a plain summary instead.
 - Only the chat in `TELEGRAM_CHAT_ID` gets messages, and only `NOTIFY_PHONE` gets calls.
+
+## Network and data
+
+- It talks only to `api.telegram.org` (the message) and, with `--call`, `api.twilio.com` (the call),
+  using the user's own bot token and Twilio keys. Nothing else leaves the computer.
+- What is sent: the job name, success or failure, how long it took, the computer's name and the last
+  5 lines of output.
+
+## What it writes
+
+- One settings file: `%APPDATA%\notify-when-done\.env` on Windows, `~/.config/notify-when-done/.env`
+  on macOS and Linux. A `.env` next to the script is read too, if there is one.
+- Nothing else. It doesn't install anything or run anything in the background.
 
 ## Requirements
 

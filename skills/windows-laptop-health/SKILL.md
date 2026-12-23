@@ -1,6 +1,25 @@
 ---
 name: windows-laptop-health
 description: Find out why a Windows laptop or PC is slow, hot or out of space, with one read-only report (memory, processor, disk space, biggest folders, startup apps, battery health, days since restart, power plan, virus protection), most likely cause first, each with a safe next step. Use when the user says "my laptop is slow", "why is my PC lagging", "what is using my memory", "my disk is full", "check my laptop", "is my battery OK" or asks for a health check of their Windows computer.
+summary: "Ask \"why is my laptop slow?\" and get one read-only health report for Windows: memory, processor, disk space, biggest folders, startup apps, battery health, days since restart, power plan and virus protection. The most likely cause comes first, each with a safe next step."
+version: 1.0.0
+tags:
+  - windows
+  - performance
+  - diagnostics
+  - pc-health
+  - troubleshooting
+keywords:
+  - laptop slow
+  - pc lagging
+  - disk full
+  - battery health
+  - startup apps
+  - what is using my memory
+use_cases:
+  - Find out why a Windows laptop is slow or hot
+  - See what is filling the disk
+  - Check battery wear and virus protection in one go
 ---
 
 # Windows laptop health
@@ -33,6 +52,15 @@ or two in a sentence each; don't paste the whole report unless they ask.
   the user first and name exactly what will change**. Never delete a file the user didn't name; prefer the Recycle Bin.
 - Never close a program without telling the user it may lose unsaved work.
 - The report shows program names and folder sizes, not file contents or personal data.
+
+## Network and data
+
+No network at all: everything is read on the computer and printed for the user.
+
+## What it writes
+
+Nothing that stays. To read battery wear without admin rights it may save Windows' own battery report
+to a temporary file and delete it straight away.
 
 ## Requirements
 

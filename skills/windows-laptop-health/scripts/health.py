@@ -10,7 +10,7 @@ It only looks: memory, processor, disk space, the biggest folders, startup apps,
 restart, power plan, virus protection and the kind of disk. Nothing is changed, closed or deleted, and no admin rights
 are needed. Each finding comes with a safe next step the agent can offer.
 
-Python 3.9+, standard library only (plus Windows' own PowerShell). Part of ai-agent (github.com/Nithin-yelamati/ai-agent).
+Python 3.9+, standard library only (plus Windows' own PowerShell).
 """
 
 from __future__ import annotations

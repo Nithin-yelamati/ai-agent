@@ -23,10 +23,15 @@ def rc(monkeypatch, tmp_path):
     spec.loader.exec_module(mod)
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(mod, "HOME", tmp_path)
     monkeypatch.setattr(mod, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(mod, "LOCAL_ENV", tmp_path / "next-to-script.env")
+    monkeypatch.setattr(mod, "NOTIFY_ENV", tmp_path / "notify.env")
     monkeypatch.setattr(mod, "JOBS", tmp_path / "reminders")
     monkeypatch.setattr(mod, "LOG", tmp_path / "reminders.log")
-    return mod
+    yield mod
+    for name in SETTINGS:  # save_env and load_env set os.environ directly
+        os.environ.pop(name, None)
 
 
 @pytest.fixture
@@ -176,6 +181,8 @@ def test_a_timed_reminder_is_handed_to_the_scheduler_and_can_be_listed_and_cance
     script = ps_text(cmd)
     assert "New-ScheduledTaskTrigger -Once -At ([datetime]'2026-12-21T21:00:00')" in script
     assert "-StartWhenAvailable" in script and "remind_call.py\" fire " in script
+    kept = rc.HOME / "remind_call.py"  # the reminder runs a copy that stays, not a temporary script
+    assert str(kept) in script and kept.read_bytes() == (SKILL / "scripts" / "remind_call.py").read_bytes()
     (job_file,) = rc.JOBS.glob("*.json")
     job = json.loads(job_file.read_text(encoding="utf-8"))
     assert job["to"] == AMMA and job["text"] == "మందులు" and job["at"] == "2026-12-21T21:00"
@@ -199,6 +206,7 @@ def test_on_linux_it_uses_at(rc, twilio, monkeypatch):
     assert rc.main(["call", "--to", AMMA, "--text", "x", "--at", "18:30"], now=NOW, runner=sched) == 0
     cmd, stdin = sched.commands[0]
     assert cmd == ["at", "-t", "202612211830"] and " fire " in stdin
+    assert str(rc.HOME / "remind_call.py") in stdin and (rc.HOME / "remind_call.py").is_file()
 
 
 def test_the_reminder_fires_once_on_time(rc, twilio):
@@ -237,3 +245,36 @@ def test_env_file_is_read(rc, tmp_path):
     finally:
         for k in ("TWILIO_FROM", "REMIND_LANGUAGE"):
             os.environ.pop(k, None)
+
+
+# ---- setup and settings ----------------------------------------------------------------------------
+
+
+def test_setup_asks_for_the_twilio_keys_and_saves_them(rc, capsys):
+    answers = iter(["AC123", "secret-token", "+14632822765"])
+    hidden = []
+
+    def asker(question, secret):
+        hidden.append(secret)
+        return next(answers)
+
+    assert rc.setup(asker=asker) == 0
+    saved = rc.ENV_FILE.read_text(encoding="utf-8")
+    assert "TWILIO_ACCOUNT_SID=AC123" in saved and "TWILIO_FROM=+14632822765" in saved
+    assert hidden == [False, True, False] and "secret-token" not in capsys.readouterr().out
+    assert rc.twilio_ready() is None
+
+
+def test_setup_stops_kindly_when_nothing_is_typed(rc, capsys):
+    assert rc.setup(asker=lambda q, s: "") == 1
+    assert "run setup again" in capsys.readouterr().out and not rc.ENV_FILE.exists()
+
+
+def test_missing_twilio_points_to_setup(rc):
+    assert "remind_call.py setup" in rc.twilio_ready()
+
+
+def test_telegram_from_notify_when_done_is_used_too(rc):
+    rc.NOTIFY_ENV.write_text("TELEGRAM_BOT_TOKEN=1:T\nTELEGRAM_CHAT_ID=42\n", encoding="utf-8")
+    rc.load_env()
+    assert rc.env("TELEGRAM_CHAT_ID") == "42"

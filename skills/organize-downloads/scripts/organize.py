@@ -12,7 +12,7 @@ Nothing is ever deleted or overwritten: a file whose name is taken gets "(2)" ad
 files, shortcuts and folders are left where they are. The preview also points out exact duplicates and old installers
 you may not need: only pointed out, never removed.
 
-Python 3.9+, standard library only. Part of ai-agent (github.com/Nithin-yelamati/ai-agent).
+Python 3.9+, standard library only.
 """
 
 from __future__ import annotations

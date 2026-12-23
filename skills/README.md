@@ -91,6 +91,9 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
    ---
    name: <name, same as the folder>
    description: <what it does and when to use it, with the words a user would say>
+   summary: "<the Agensi listing summary, up to 300 characters>"
+   version: 1.0.0
+   tags: / keywords: / use_cases:   (lists, one "- item" per line)
    ---
    ```
 
@@ -98,9 +101,17 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
    requirements.
 3. Script: Python 3.9+, **standard library only** if at all possible (buyers shouldn't need to install
    anything), works on Windows, hides tokens in its error messages.
+   Agensi's rules for scripts:
+   - Agensi runs a script from a temporary file and deletes it afterwards. Keep settings and anything that has to
+     last in a settings folder of your own (`%APPDATA%\<name>` on Windows, `~/.config/<name>` elsewhere), and add a
+     `setup` command that asks for keys there.
+   - Never `shell=True` or `os.system`: pass a list of arguments.
+   - No website links in any file of the skill. The API address the script calls is fine.
+   - Say in `SKILL.md` which hosts it talks to and what it writes.
 4. Tests in `tests/test_skill_<name>.py`, with every network call faked.
 5. Test it for real, then test it inside a coding agent.
-6. Zip it: `python skills/make_zips.py` makes `skills/dist/<name>.zip` (folder at the top level, no `.env`, and it
-   refuses a file that looks like it holds a key).
-7. List free on agensi.io/sell with the texts in [LISTINGS.md](LISTINGS.md) and the pictures in `screenshots/`; add
-   the link to this file.
+6. Zip it: `python skills/make_zips.py` checks the skill the way Agensi's security scan does (no `shell=True`,
+   keys, links or programs; a full header) and makes `skills/dist/<name>.zip` only if it passes. `--check` only
+   checks.
+7. List free on agensi.io/sell with the texts in [LISTINGS.md](LISTINGS.md), the logo in `logos/` (512×512) and the
+   pictures in `screenshots/`; add the link to this file.
