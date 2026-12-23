@@ -29,11 +29,14 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
 - [x] v2: `setup` asks for the token and saves the token and chat id itself, `test` command, plain-English
       errors (wrong token, blocked bot, Jarvis reading the same bot, Twilio trial/geo/auth), Telugu and Hindi
       wording on calls, `--min-seconds`, computer name in messages, one retry on a dropped connection
-- [ ] Nithin: real test on Windows with Telegram (`python notify.py setup`, `python notify.py test`, then
-      `python notify.py run --name "test" -- ping -n 5 google.com`)
+- [x] Nithin: real test on Windows with Telegram (`python notify.py setup`, `python notify.py test`, then
+      `python notify.py run --name "test" -- ping -n 5 google.com`). Done by Jai Surya on 23 Dec: setup, a
+      success and a failure message both arrived
 - [ ] Nithin: real test of the call in Telugu (`NOTIFY_LANGUAGE=te-IN`, then `python notify.py test --call`)
-- [ ] Jai Surya: test it inside a coding agent: copy the folder to `~/.claude/skills/` (or Cursor's skills
-      folder), ask "run the tests and ping me when done", check the agent uses the script by itself
+- [x] Jai Surya: test it inside a coding agent: copy the folder to `~/.claude/skills/` (or Cursor's skills
+      folder), ask "run the tests and ping me when done", check the agent uses the script by itself.
+      Done 23 Dec in Claude Code: it found the skill by itself; the test caught a bug (.venv/Scripts/python
+      not found on Python 3.10), fixed
 - [ ] Jai Surya: a 20-second demo GIF or video and 2 screenshots (terminal + Telegram message) for the listing
 - [ ] Nithin: create the Agensi account and list it **free** (title, short description, tags:
       notifications, telegram, long-running jobs, Telugu), upload `notify-when-done.zip`
@@ -58,10 +61,10 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
 "Why is my laptop slow?": disk space, battery health, big folders, startup apps, as one short report
 the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/tools/doctor.py` (the System Doctor).
 
-- [ ] Jai Surya: pick the checks that work without admin rights, as `scripts/health.py` (stdlib + PowerShell);
+- [x] Jai Surya: pick the checks that work without admin rights, as `scripts/health.py` (stdlib + PowerShell);
       report only, no fixes (the fixes in `doctor.py` need Jarvis's confirmation flow)
-- [ ] Jai Surya: `SKILL.md` (Windows only; read-only: it reports, the agent asks before deleting anything)
-- [ ] Jai Surya: tests with the PowerShell output faked
+- [x] Jai Surya: `SKILL.md` (Windows only; read-only: it reports, the agent asks before deleting anything)
+- [x] Jai Surya: tests with the PowerShell output faked
 - [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list
 
 ## Skill 4: organize-downloads (Jai Surya)
@@ -70,10 +73,11 @@ the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/t
 the safe moves, protected folders and undo come from `app/tools/files.py` (`move_file`, `protected`,
 `undo_file_change`).
 
-- [ ] Jai Surya: `scripts/organize.py` with a dry run first (shows what will move) and an undo file
-- [ ] Jai Surya: `SKILL.md` (always dry run first and ask; never deletes)
-- [ ] Jai Surya: tests on a temporary folder
-- [ ] Jai Surya: real run, then hand the zip to Nithin to list
+- [x] Jai Surya: `scripts/organize.py` with a dry run first (shows what will move) and an undo file
+- [x] Jai Surya: `SKILL.md` (always dry run first and ask; never deletes)
+- [x] Jai Surya: tests on a temporary folder
+- [x] Jai Surya: real run (23 Dec: a real Downloads folder, 192 files into 10 folders, the rest left alone)
+- [ ] List it on Agensi (`organize-downloads.zip`)
 
 ## Later (after the free listings get users)
 
@@ -91,6 +95,9 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
    ---
    name: <name, same as the folder>
    description: <what it does and when to use it, with the words a user would say>
+   summary: "<the Agensi listing summary, up to 300 characters>"
+   version: 1.0.0
+   tags: / keywords: / use_cases:   (lists, one "- item" per line)
    ---
    ```
 
@@ -98,7 +105,17 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
    requirements.
 3. Script: Python 3.9+, **standard library only** if at all possible (buyers shouldn't need to install
    anything), works on Windows, hides tokens in its error messages.
+   Agensi's rules for scripts:
+   - Agensi runs a script from a temporary file and deletes it afterwards. Keep settings and anything that has to
+     last in a settings folder of your own (`%APPDATA%\<name>` on Windows, `~/.config/<name>` elsewhere), and add a
+     `setup` command that asks for keys there.
+   - Never `shell=True` or `os.system`: pass a list of arguments.
+   - No website links in any file of the skill. The API address the script calls is fine.
+   - Say in `SKILL.md` which hosts it talks to and what it writes.
 4. Tests in `tests/test_skill_<name>.py`, with every network call faked.
 5. Test it for real, then test it inside a coding agent.
-6. Zip the folder (without `.env`): `notify-when-done.zip` has the folder at the top level.
-7. List free on agensi.io/sell; add the link to this file.
+6. Zip it: `python skills/make_zips.py` checks the skill the way Agensi's security scan does (no `shell=True`,
+   keys, links or programs; a full header) and makes `skills/dist/<name>.zip` only if it passes. `--check` only
+   checks.
+7. List free on agensi.io/sell with the texts in [LISTINGS.md](LISTINGS.md), the logo in `logos/` (512×512) and the
+   pictures in `screenshots/`; add the link to this file.

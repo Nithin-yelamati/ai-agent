@@ -23,10 +23,15 @@ def rc(monkeypatch, tmp_path):
     spec.loader.exec_module(mod)
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(mod, "HOME", tmp_path)
     monkeypatch.setattr(mod, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(mod, "LOCAL_ENV", tmp_path / "next-to-script.env")
+    monkeypatch.setattr(mod, "NOTIFY_ENV", tmp_path / "notify.env")
     monkeypatch.setattr(mod, "JOBS", tmp_path / "reminders")
     monkeypatch.setattr(mod, "LOG", tmp_path / "reminders.log")
-    return mod
+    yield mod
+    for name in SETTINGS:  # save_env and load_env set os.environ directly
+        os.environ.pop(name, None)
 
 
 @pytest.fixture
@@ -176,6 +181,8 @@ def test_a_timed_reminder_is_handed_to_the_scheduler_and_can_be_listed_and_cance
     script = ps_text(cmd)
     assert "New-ScheduledTaskTrigger -Once -At ([datetime]'2026-12-21T21:00:00')" in script
     assert "-StartWhenAvailable" in script and "remind_call.py\" fire " in script
+    kept = rc.HOME / "remind_call.py"  # the reminder runs a copy that stays, not a temporary script
+    assert str(kept) in script and kept.read_bytes() == (SKILL / "scripts" / "remind_call.py").read_bytes()
     (job_file,) = rc.JOBS.glob("*.json")
     job = json.loads(job_file.read_text(encoding="utf-8"))
     assert job["to"] == AMMA and job["text"] == "మందులు" and job["at"] == "2026-12-21T21:00"
@@ -199,6 +206,7 @@ def test_on_linux_it_uses_at(rc, twilio, monkeypatch):
     assert rc.main(["call", "--to", AMMA, "--text", "x", "--at", "18:30"], now=NOW, runner=sched) == 0
     cmd, stdin = sched.commands[0]
     assert cmd == ["at", "-t", "202612211830"] and " fire " in stdin
+    assert str(rc.HOME / "remind_call.py") in stdin and (rc.HOME / "remind_call.py").is_file()
 
 
 def test_the_reminder_fires_once_on_time(rc, twilio):
@@ -237,3 +245,69 @@ def test_env_file_is_read(rc, tmp_path):
     finally:
         for k in ("TWILIO_FROM", "REMIND_LANGUAGE"):
             os.environ.pop(k, None)
+
+
+# ---- setup and settings ----------------------------------------------------------------------------
+
+
+def test_setup_asks_for_the_twilio_keys_and_saves_them(rc, capsys):
+    answers = iter(["AC123", "secret-token", "+14632822765"])
+    hidden = []
+
+    def asker(question, secret):
+        hidden.append(secret)
+        return next(answers)
+
+    assert rc.setup(asker=asker) == 0
+    saved = rc.ENV_FILE.read_text(encoding="utf-8")
+    assert "TWILIO_ACCOUNT_SID=AC123" in saved and "TWILIO_FROM=+14632822765" in saved
+    assert hidden == [False, True, False] and "secret-token" not in capsys.readouterr().out
+    assert rc.twilio_ready() is None
+
+
+def test_setup_stops_kindly_when_nothing_is_typed(rc, capsys):
+    assert rc.setup(asker=lambda q, s: "") == 1
+    assert "run setup again" in capsys.readouterr().out and not rc.ENV_FILE.exists()
+
+
+def test_missing_twilio_points_to_setup(rc):
+    kept = rc.HOME / "remind_call.py"
+    assert f'"{kept}" setup' in rc.twilio_ready()
+
+
+def test_telegram_from_notify_when_done_is_used_too(rc):
+    rc.NOTIFY_ENV.write_text("TELEGRAM_BOT_TOKEN=1:T\nTELEGRAM_CHAT_ID=42\n", encoding="utf-8")
+    rc.load_env()
+    assert rc.env("TELEGRAM_CHAT_ID") == "42"
+
+
+def test_setup_input_that_ends_at_once_is_no_crash(rc, monkeypatch):
+    """On Windows an empty input (an agent running setup) says it's a keyboard, then ends at once."""
+    monkeypatch.setattr(rc, "can_type", lambda: True)  # it looked like a keyboard
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    monkeypatch.setattr(rc.getpass, "getpass", lambda prompt="": (_ for _ in ()).throw(EOFError))
+    assert rc.ask("token: ", secret=True) == "" and rc.ask("number: ") == ""
+
+
+def test_nobody_at_the_keyboard_means_no_question_is_asked(rc, monkeypatch):
+    monkeypatch.setattr(rc, "can_type", lambda: False)
+    monkeypatch.setattr(rc.getpass, "getpass", lambda prompt="": pytest.fail("it would wait forever"))
+    assert rc.ask("token: ", secret=True) == ""
+
+
+def test_a_reminder_fires_from_the_folder_it_was_set_up_in(rc, twilio, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rc, "on_windows", lambda: True)
+    sched = FakeScheduler()
+    assert rc.main(["call", "--to", AMMA, "--text", "x", "--in-minutes", "5", "--retries", "0"], now=NOW,
+                   runner=sched) == 0
+    script = ps_text(sched.commands[0][0])
+    assert f'--home \\"{rc.HOME}\\"' in script or f'--home "{rc.HOME}"' in script
+    (job,) = rc.JOBS.glob("*.json")
+    job_id = job.stem
+    other = tmp_path / "somewhere-else"  # Windows starts it with other settings: it still finds the job
+    monkeypatch.setattr(rc, "HOME", other)
+    monkeypatch.setattr(rc, "JOBS", other / "reminders")
+    monkeypatch.setattr(rc, "LOG", other / "reminders.log")
+    rc.main(["fire", job_id, "--home", str(tmp_path)], now=NOW + dt.timedelta(minutes=5),
+            request=FakeTwilio(["completed"]), sleep=no_sleep)
+    assert "answered" in (tmp_path / "reminders.log").read_text(encoding="utf-8") and not job.exists()

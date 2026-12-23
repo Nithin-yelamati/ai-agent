@@ -1,6 +1,26 @@
 ---
 name: telugu-reminder-call
 description: Make a phone call that reads a reminder out loud in Telugu, Hindi or English, now or at a set time, and try again if nobody answers. Use when the user asks to "call me / call Amma at 6 and remind her to take her tablets", "phone my dad tomorrow at 8 about the bill", or wants a spoken reminder call instead of a notification.
+summary: "Your agent places a real phone call that reads a reminder out loud in Telugu, Hindi or English, now or at a set time, and tries again if nobody answers. Made for parents and grandparents who miss notifications. Uses your own Twilio account."
+version: 1.0.0
+tags:
+  - reminders
+  - phone-call
+  - telugu
+  - hindi
+  - family
+  - twilio
+keywords:
+  - reminder call
+  - telugu voice call
+  - medicine reminder
+  - call amma
+  - hindi reminder call
+  - scheduled phone call
+use_cases:
+  - Remind a parent to take their tablets with a call in their own language
+  - Schedule a spoken reminder call for tomorrow morning
+  - Get told on Telegram when a reminder call isn't answered
 ---
 
 # Telugu reminder call
@@ -57,17 +77,40 @@ python <skill-dir>/scripts/remind_call.py cancel 3fa9c1   # cancel one
 
 1. A Twilio account with a phone number that can call the country (for India: Twilio console ->
    Voice -> Geo permissions -> India). On a trial account, verify each number you'll call.
-2. Copy `<skill-dir>/scripts/.env.example` to `.env` and fill in `TWILIO_ACCOUNT_SID`,
-   `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (the Twilio number). Optional: `REMIND_LANGUAGE`,
-   `REMIND_FROM_NAME`, and the Telegram bot settings for "didn't answer" messages.
+2. Run `python <skill-dir>/scripts/remind_call.py setup` and paste the Account SID, the auth token
+   (it stays hidden) and the Twilio number when asked. If the script says Twilio isn't set up, give
+   the user the exact command it printed, to run themselves; don't run it for them. That command
+   points at a copy kept in the settings folder, so it works even when this skill's files are not on
+   disk.
+   Optional, in the same `.env` file: `REMIND_LANGUAGE`, `REMIND_FROM_NAME`. If notify-when-done is
+   set up, its Telegram bot is used for "didn't answer" messages automatically.
 3. Test: `python <skill-dir>/scripts/remind_call.py test --to +91<your number> --language te-IN`.
 
 ## Safety
 
 - One call per request, only to numbers the user gave, with words the user approved.
 - Never print, log or commit `.env`; the script hides the token in its messages.
-- Timed reminders are kept in `<skill-dir>/scripts/reminders/` until they run; `reminders.log` says
+- Timed reminders are kept in the settings folder (below) until they run; `reminders.log` says
   what happened to each.
+
+## Network and data
+
+- It talks only to `api.twilio.com` (the call) and, if Telegram is set up, `api.telegram.org` (a
+  message when a call isn't answered), using the user's own keys.
+- What is sent: the phone number and the reminder's words to Twilio; the person's label and the
+  reminder to the user's own Telegram chat.
+
+## What it writes
+
+All in one folder: `%APPDATA%\telugu-reminder-call\` on Windows, `~/.config/telugu-reminder-call/` on
+macOS and Linux.
+- `.env`: the Twilio settings saved by setup.
+- `reminders\<id>.json`: one file per timed reminder, deleted when it runs or is cancelled.
+- `reminders.log`: what happened to each timed reminder.
+- `remind_call.py`: a copy of the script, so timed reminders and the commands it prints (setup, list,
+  cancel) still work later even if the skill was run from a temporary file.
+- One Windows Task Scheduler task per timed reminder (`RemindCall-<id>`), or one `at` job on macOS and
+  Linux. `cancel` removes it.
 
 ## Requirements
 

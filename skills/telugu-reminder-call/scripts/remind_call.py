@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """telugu-reminder-call: a phone call that reads a reminder out, in Telugu, Hindi or English.
 
+    python remind_call.py setup                             # one time: saves your Twilio keys
     python remind_call.py call --to +919876543210 --text "మందులు వేసుకోండి" --language te-IN
     python remind_call.py call --to +919876543210 --text "Take your tablets" --at 18:00 --date tomorrow
     python remind_call.py call ... --in-minutes 30          # half an hour from now
@@ -17,10 +18,13 @@ Timed reminders use Windows Task Scheduler (or `at` on macOS/Linux), so nothing 
 the computer only has to be on (or wake up) at that time. A reminder more than 30 minutes late (the
 laptop was off) is not made: a call at the wrong time is worse than none, and the owner is told.
 
-Settings in .env next to this script: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM, and
-optionally REMIND_FROM_NAME, REMIND_LANGUAGE, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
-Python 3.9+, standard library only (certifi is used if installed). From ai-agent / Jarvis:
-github.com/Nithin-yelamati/ai-agent
+Settings, reminders and the log live in your settings folder (%APPDATA%\\telugu-reminder-call on
+Windows, ~/.config/telugu-reminder-call elsewhere); a timed reminder also keeps a copy of this script
+there, so it still runs if the original is moved or deleted. Settings (.env there, or next to this
+script, or environment variables): TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM, and optionally
+REMIND_FROM_NAME, REMIND_LANGUAGE, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+Network: only api.twilio.com (calls) and api.telegram.org (missed-call messages), with your own keys.
+Python 3.9+, standard library only (certifi is used if installed).
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import getpass
 import json
 import os
 import re
@@ -43,10 +48,20 @@ import urllib.request
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-HERE = Path(__file__).resolve().parent
-ENV_FILE = HERE / ".env"
-JOBS = HERE / "reminders"  # one JSON file per reminder still to come
-LOG = HERE / "reminders.log"  # what happened to timed reminders (they run with no window)
+
+def settings_folder(name: str) -> Path:
+    """A folder of your own that stays put, wherever this script is run from."""
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / name
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / name
+
+
+HOME = settings_folder("telugu-reminder-call")
+ENV_FILE = HOME / ".env"
+LOCAL_ENV = Path(__file__).resolve().with_name(".env")  # also read, for a copy kept next to the script
+NOTIFY_ENV = settings_folder("notify-when-done") / ".env"  # Telegram, if notify-when-done is set up
+JOBS = HOME / "reminders"  # one JSON file per reminder still to come
+LOG = HOME / "reminders.log"  # what happened to timed reminders (they run with no window)
 LATE_LIMIT = dt.timedelta(minutes=30)
 ANSWER_WAIT = 180  # seconds to wait for a call to end before checking how it went
 NOT_ANSWERED = {"no-answer", "busy", "failed", "canceled"}
@@ -63,21 +78,90 @@ WORDS = {  # hello (without / with a name), once again
 
 
 def load_env(path: Path | None = None) -> None:
-    path = path or ENV_FILE
-    if not path.is_file():
-        return
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    for one in [path] if path else [ENV_FILE, LOCAL_ENV, NOTIFY_ENV]:
+        if not one.is_file():
             continue
-        key, value = line.split("=", 1)
-        value = value.split(" #", 1)[0].strip().strip('"').strip("'")
-        if value:
-            os.environ.setdefault(key.strip(), value)
+        for line in one.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            value = value.split(" #", 1)[0].strip().strip('"').strip("'")
+            if value:
+                os.environ.setdefault(key.strip(), value)
 
 
 def env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def save_env(key: str, value: str, path: Path | None = None) -> None:
+    """Set KEY=value in .env, keeping every other line (and comments) as they are."""
+    path = path or ENV_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.is_file() else []
+    pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    for i, line in enumerate(lines):
+        if pattern.match(line):
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[key] = value
+
+
+def can_type() -> bool:
+    """Is someone at a keyboard? On Windows an empty input also says it's a keyboard, and the hidden
+    password prompt reads the keyboard directly (it would wait forever), so ask Windows itself."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(mode)))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def ask(prompt: str, secret: bool = False) -> str:
+    """What the user types, or "" when nobody can type (an agent ran it; on Windows an empty input
+    still looks like a keyboard, so the end of input is caught too)."""
+    if not can_type():
+        return ""
+    try:
+        return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
+
+
+SETUP_ASKS = (  # key, question, hidden
+    ("TWILIO_ACCOUNT_SID", "Account SID from the Twilio console (starts with AC): ", False),
+    ("TWILIO_AUTH_TOKEN", "Auth token from the same page (it stays hidden): ", True),
+    ("TWILIO_FROM", "Your Twilio phone number, with country code (+1...): ", False),
+)
+
+
+def setup(say=print, asker=ask) -> int:
+    """Ask for the three Twilio settings that are missing and save them in the settings folder."""
+    for key, question, hidden in SETUP_ASKS:
+        if env(key):
+            say(f"✓ {key} is already set.")
+            continue
+        value = asker(question, hidden)
+        if not value:
+            say(f"Put {key}=... in {ENV_FILE} and run setup again.")
+            return 1
+        save_env(key, value)
+    say(f"✓ Saved in {ENV_FILE}. Now test it: {command_for('test --to +91<your number>')}")
+    if not (env("TELEGRAM_BOT_TOKEN") and env("TELEGRAM_CHAT_ID")):
+        say("Optional: set up notify-when-done too, and you'll get a Telegram message when a call isn't answered.")
+    return 0
 
 
 def phone_number(text: str) -> str | None:
@@ -195,7 +279,7 @@ TWILIO_CODES = {
 
 def twilio_ready() -> str | None:
     missing = [k for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM") if not env(k)]
-    return f"Put {', '.join(missing)} in {ENV_FILE} (see .env.example)." if missing else None
+    return f"Twilio isn't set up yet ({', '.join(missing)}): run  {command_for('setup')}" if missing else None
 
 
 def _auth() -> dict:
@@ -293,13 +377,41 @@ def pythonw() -> str:
     return str(quiet if on_windows() and quiet.is_file() else exe)
 
 
+def use_home(folder: Path) -> None:
+    """Keep settings, reminders and the log in this folder from now on."""
+    global HOME, ENV_FILE, JOBS, LOG
+    HOME, ENV_FILE, JOBS, LOG = folder, folder / ".env", folder / "reminders", folder / "reminders.log"
+    load_env(ENV_FILE)
+
+
+def kept_script() -> Path:
+    """A copy of this script in the settings folder. Skill stores run a skill's script from a temporary
+    file and delete it, so a command the user is told to run must point at a copy that stays."""
+    me = Path(__file__).resolve()
+    keep = HOME / "remind_call.py"
+    try:
+        if me != keep.resolve():
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_bytes(me.read_bytes())
+    except OSError:
+        return me
+    return keep
+
+
+def command_for(words: str) -> str:
+    """The exact command the user can type, e.g. python "C:\\...\\remind_call.py" setup."""
+    python = "python" if shutil.which("python") else f'"{sys.executable}"'
+    return f'{python} "{kept_script()}" {words}'
+
+
 def schedule_command(job_id: str, moment: dt.datetime) -> list[str] | str:
     """The command that registers the reminder with the OS, or a sentence if there's no scheduler."""
-    script = str(Path(__file__).resolve())
     if on_windows():
+        script = kept_script()
         ps = (
-            f"$a = New-ScheduledTaskAction -Execute '{pythonw()}' -Argument '\"{script}\" fire {job_id}' "
-            f"-WorkingDirectory '{HERE}'; "
+            f"$a = New-ScheduledTaskAction -Execute '{pythonw()}' "
+            f"-Argument '\"{script}\" fire {job_id} --home \"{HOME}\"' "
+            f"-WorkingDirectory '{HOME}'; "
             f"$t = New-ScheduledTaskTrigger -Once -At ([datetime]'{moment:%Y-%m-%dT%H:%M:%S}'); "
             "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries "
             "-DontStopIfGoingOnBatteries -WakeToRun; "
@@ -324,7 +436,7 @@ def run(cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess
 
 
 def save_job(job: dict) -> None:
-    JOBS.mkdir(exist_ok=True)
+    JOBS.mkdir(parents=True, exist_ok=True)
     (JOBS / f"{job['id']}.json").write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
@@ -340,7 +452,7 @@ def schedule(job: dict, moment: dt.datetime, runner=run) -> str | None:
         return cmd
     save_job(job)
     if cmd[0] == "at":
-        line = f'"{sys.executable}" "{Path(__file__).resolve()}" fire {job["id"]}\n'
+        line = f'"{sys.executable}" "{kept_script()}" fire {job["id"]} --home "{HOME}"\n'
         done = runner(cmd, stdin=line)
     else:
         done = runner(cmd)
@@ -367,6 +479,7 @@ def fire(job_id: str, now: dt.datetime, request=http, sleep=time.sleep, say=prin
 
 
 def log_line(text: str) -> None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
     with LOG.open("a", encoding="utf-8") as f:
         f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M}  {text}\n")
 
@@ -397,6 +510,7 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
     parser = argparse.ArgumentParser(prog="remind_call.py",
                                      description="A reminder phone call in Telugu, Hindi or English.")
     sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("setup", help="one time: save your Twilio keys")
     c = sub.add_parser("call", help="call now, or at a set time")
     c.add_argument("--to", required=True, help="phone number with country code, e.g. +919876543210")
     c.add_argument("--text", required=True, help="the reminder, written in the call's language")
@@ -417,8 +531,11 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
     x.add_argument("id")
     f = sub.add_parser("fire", help=argparse.SUPPRESS)
     f.add_argument("id")
+    f.add_argument("--home", default="", help=argparse.SUPPRESS)  # the settings folder it was set up in
     args = parser.parse_args(argv)
 
+    if args.action == "setup":
+        return setup()
     if args.action == "list":
         jobs = upcoming()
         if not jobs:
@@ -429,7 +546,7 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
         return 0
     if args.action == "cancel":
         if load_job(args.id) is None:
-            print(f"No reminder {args.id!r}. See: python remind_call.py list")
+            print(f"No reminder {args.id!r}. See: {command_for('list')}")
             return 1
         cmd = unschedule_command(args.id)
         if cmd:
@@ -438,6 +555,9 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
         print(f"✓ Cancelled {args.id}.")
         return 0
     if args.action == "fire":
+        if args.home:  # the folder it was scheduled from, whatever this process's settings say
+            use_home(Path(args.home))
+
         def note(text: str) -> None:
             log_line(f"{args.id}: {text}")
 
@@ -481,8 +601,8 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
 
     if args.dry_run:
         print(plan + (f", from {job['from_name']}" if job["from_name"] else "") + ".")
-        print(f"It will say: {WORDS[language][1 if job['from_name'] else 0].format(name=job['from_name'])} "
-              f"{text} {WORDS[language][2]} {text}")
+        said = [WORDS[language][1 if job["from_name"] else 0].format(name=job["from_name"]), text, WORDS[language][2], text]  # noqa: E501
+        print("It will say: " + " / ".join(said) + "  (a short pause at each /)")
         print(f"If nobody answers: {job['retries']} more tr{'y' if job['retries'] == 1 else 'ies'}, "
               f"{job['retry_minutes']} min apart." + ("" if not problem else f"\n(Not ready yet: {problem})"))
         return 0
@@ -495,7 +615,7 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
     if refused:
         print("✗ " + refused)
         return 1
-    print(f"✓ {plan}. Reminder id {job['id']} (cancel: python remind_call.py cancel {job['id']}).")
+    print(f"✓ {plan}. Reminder id {job['id']} (cancel: {command_for('cancel ' + job['id'])}).")
     print("  The computer must be on or asleep (not shut down) at that time.")
     return 0
 

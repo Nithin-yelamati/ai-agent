@@ -277,6 +277,8 @@ Check a call: `GET /calls/{call_id}` (same API key header).
 
 Parts of Jarvis packaged as agent skills (SKILL.md standard), in `skills/`:
 
+- **windows-laptop-health**: "why is my laptop slow?", one read-only report, most likely cause first.
+- **organize-downloads**: "clean up my Downloads", by type, with a preview first and an undo; never deletes.
 - **notify-when-done**: "run the tests and ping me when they're done". Telegram message with success
   or the error, optionally a phone call in English, Telugu or Hindi. Python standard library only.
 - **telugu-reminder-call**: "call Amma at 9 tonight and remind her to take her tablets". A call that
@@ -294,8 +296,8 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 
 **Jai Surya**
 - [ ] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots
-- [ ] Skill 3, windows-laptop-health: report from `diagnostics.py` / `doctor.py`, SKILL.md, tests
-- [ ] Skill 4, organize-downloads: dry run + undo, using the safe moves in `files.py`, SKILL.md, tests
+- [x] Skill 3, windows-laptop-health: report from `diagnostics.py` / `doctor.py`, SKILL.md, tests
+- [x] Skill 4, organize-downloads: dry run + undo, using the safe moves in `files.py`, SKILL.md, tests
 
 ## Known limits (honest status)
 

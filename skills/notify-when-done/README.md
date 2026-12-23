@@ -8,7 +8,8 @@ Telegram message with success or the error, and optionally a phone call in Engli
 
 - `SKILL.md`: what the agent reads.
 - `scripts/notify.py`: the script it runs (Python standard library only).
-- `scripts/.env.example`: the settings to fill in.
+- Settings: `notify.py setup` asks for them and keeps them in your own settings folder
+  (`scripts/.env.example` lists them all).
 
 Install: copy this folder into your agent's skills directory (for Claude Code: `~/.claude/skills/`),
 then do the one-time setup in SKILL.md.

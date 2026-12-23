@@ -10,7 +10,7 @@ still didn't answer.
 
 - `SKILL.md`: what the agent reads.
 - `scripts/remind_call.py`: the script it runs (Python standard library only).
-- `scripts/.env.example`: the settings to fill in (your Twilio account).
+- Settings: `remind_call.py setup` asks for your Twilio keys (or fill in `scripts/.env.example` by hand).
 
 Install: copy this folder into your agent's skills directory (for Claude Code: `~/.claude/skills/`),
 then do the one-time setup in SKILL.md.

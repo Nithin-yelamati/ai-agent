@@ -4,19 +4,22 @@
     python notify.py setup                               # one time: connects your Telegram, saves .env
     python notify.py test [--call]                       # checks everything works
     python notify.py run [--call] [--name "the build"] [--min-seconds 60] -- npm run build
+    python notify.py run --every-minutes 60 -- python train.py   # also a 'still running' message each hour
     python notify.py send [--call] "Deploy finished"     # just a message
 
 When the command ends you get a Telegram message: success or failure, how long it took, on which
 computer, and the last lines it printed (where errors usually are). With --call (and Twilio set up)
 your phone also rings and says it, in English, Telugu or Hindi (NOTIFY_LANGUAGE).
 
-Settings come from environment variables or a .env file next to this script:
+Settings come from environment variables or a .env file in your settings folder
+(%APPDATA%\\notify-when-done on Windows, ~/.config/notify-when-done elsewhere; a .env next to this
+script is read too):
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID                    messages (setup fills these in)
     TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM, NOTIFY_PHONE   for --call
     NOTIFY_LANGUAGE = en-IN (default) | te-IN | hi-IN
 
-Python 3.9+, standard library only (certifi is used if installed). From ai-agent / Jarvis:
-github.com/Nithin-yelamati/ai-agent
+Network: only api.telegram.org (messages) and api.twilio.com (calls), with your own keys.
+Python 3.9+, standard library only (certifi is used if installed).
 """
 
 from __future__ import annotations
@@ -29,9 +32,11 @@ import locale
 import os
 import platform
 import re
+import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -43,7 +48,42 @@ from xml.sax.saxutils import escape, quoteattr
 TAIL_LINES = 5
 LINE_LIMIT = 300  # characters kept from each output line
 TELEGRAM_LIMIT = 4000  # Telegram allows 4096 characters per message
-ENV_FILE = Path(__file__).with_name(".env")
+ERROR_LINES = 6  # the first lines that look like an error, shown when a job fails
+ERROR = re.compile(r"\b(?:error|exception|traceback|fatal|panic|failed|failure|cannot|denied)\b"
+                   r"|\b[A-Z]\w*(?:Error|Exception)\b|^E\s{2,}|^FAILED\b",
+                   re.IGNORECASE)
+NOT_ERROR = re.compile(r"\b0 (?:failed|errors?)\b|\bno errors?\b|\berrors?: 0\b|\bwarnings?\b", re.IGNORECASE)
+
+
+def settings_folder(name: str) -> Path:
+    """A folder of your own that stays put, wherever this script is run from."""
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / name
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / name
+
+
+ENV_FILE = settings_folder("notify-when-done") / ".env"  # setup saves here
+LOCAL_ENV = Path(__file__).with_name(".env")  # also read, for a copy kept next to the script
+
+
+def kept_script() -> Path:
+    """A copy of this script in the settings folder. Skill stores run a skill's script from a temporary
+    file and delete it, so a command the user is told to run must point at a copy that stays."""
+    me = Path(__file__).resolve()
+    keep = ENV_FILE.parent / "notify.py"
+    try:
+        if me != keep.resolve():
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_bytes(me.read_bytes())
+    except OSError:
+        return me
+    return keep
+
+
+def command_for(words: str) -> str:
+    """The exact command the user can type, e.g. python "C:\\...\\notify.py" setup."""
+    python = "python" if shutil.which("python") else f'"{sys.executable}"'
+    return f'{python} "{kept_script()}" {words}'
 HELLO = "✅ notify-when-done is connected. You'll get a message here when a job ends."
 
 # What the phone call says around the news, the Twilio voice, and the words for the news itself.
@@ -66,23 +106,24 @@ SPOKEN = {
 
 
 def load_env(path: Path | None = None) -> None:
-    """Read KEY=value lines from .env next to this script, without overriding real env vars."""
-    path = path or ENV_FILE
-    if not path.is_file():
-        return
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    """Read KEY=value lines from the settings .env, without overriding real env vars."""
+    for one in [path] if path else [ENV_FILE, LOCAL_ENV]:
+        if not one.is_file():
             continue
-        key, value = line.split("=", 1)
-        value = value.split(" #", 1)[0].strip().strip('"').strip("'")
-        if value:
-            os.environ.setdefault(key.strip(), value)
+        for line in one.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            value = value.split(" #", 1)[0].strip().strip('"').strip("'")
+            if value:
+                os.environ.setdefault(key.strip(), value)
 
 
 def save_env(key: str, value: str, path: Path | None = None) -> None:
     """Set KEY=value in .env, keeping every other line (and comments) as they are."""
     path = path or ENV_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
     lines = path.read_text(encoding="utf-8-sig").splitlines() if path.is_file() else []
     pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
     for i, line in enumerate(lines):
@@ -115,6 +156,42 @@ def _decode(raw: bytes) -> str:
         return raw.decode(locale.getpreferredencoding(False) or "latin-1", errors="replace")
 
 
+CMD_OWN = frozenset("call cd copy del dir echo exit md mkdir move rd ren rmdir set start type ver".split())  # not files
+
+
+def find_program(name: str) -> str | None:
+    """The program's full path. Python before 3.12 doesn't add .exe to a name with a folder in it
+    (.venv/Scripts/python), so the Windows endings are tried here too."""
+    found = shutil.which(name)
+    if found or not os.path.dirname(name):
+        return found
+    for ending in [""] + os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";"):
+        if ending and name.lower().endswith(ending.lower()):
+            continue
+        if os.path.isfile(name + ending):
+            return os.path.abspath(name + ending)
+    return None
+
+
+def to_argv(command: list[str]) -> list[str] | str:
+    """What to start. One quoted string ("npm run build && npm test") goes to the command shell,
+    called by name; npm, yarn and other .cmd programs are found by their full path on Windows."""
+    if len(command) == 1 and not re.search(r"[\s&|<>^%\"'();]", command[0]):
+        command = [command[0]]  # just a program name ("pytest"): run it directly, not through the shell
+    elif len(command) == 1:
+        if os.name == "nt":
+            return f'{os.environ.get("COMSPEC") or "cmd.exe"} /d /s /c "{command[0]}"'
+        return ["/bin/sh", "-c", command[0]]
+    if os.name != "nt":
+        return command
+    if command[0].lower() in CMD_OWN:
+        return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/c", *command]
+    found = find_program(command[0])
+    if found is None:
+        raise LookupError(f"There is no program {command[0]!r}.")
+    return [found, *command[1:]]
+
+
 def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dict:
     """Run the command, showing its output as usual (echo=False hides it), and keep the last few
     lines for the report."""
@@ -122,12 +199,13 @@ def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dic
         echo = getattr(sys.stdout, "buffer", None)
     started = time.time()
     last: deque[str] = deque(maxlen=tail)
-    # One quoted string ("npm run build && npm test") runs in the shell. On Windows the shell is also
-    # needed for npm, yarn and other .cmd programs.
-    one_string = len(command) == 1
+    errors: list[str] = []
     try:
-        proc = subprocess.Popen(command[0] if one_string else command, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, shell=one_string or os.name == "nt")
+        argv = to_argv(command)
+    except LookupError as exc:  # said plainly, not as "not recognized ... exit 1" as if it had run and failed
+        return {"ok": False, "exit_code": None, "seconds": 0, "last_output": [str(exc)]}
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as exc:
         return {"ok": False, "exit_code": None, "seconds": 0, "last_output": [str(exc)]}
     assert proc.stdout is not None
@@ -139,12 +217,14 @@ def run_command(command: list[str], *, tail: int = TAIL_LINES, echo=None) -> dic
             line = _decode(raw).rstrip()
             if line.strip():
                 last.append(line[:LINE_LIMIT])
+                if len(errors) < ERROR_LINES and ERROR.search(line) and not NOT_ERROR.search(line):
+                    errors.append(line.strip()[:LINE_LIMIT])
         code = proc.wait()
     except KeyboardInterrupt:
         proc.kill()
         code = 130
     return {"ok": code == 0, "exit_code": code, "seconds": round(time.time() - started),
-            "last_output": list(last)}
+            "last_output": list(last), "error_lines": errors}
 
 
 def took(seconds: int) -> str:
@@ -152,7 +232,7 @@ def took(seconds: int) -> str:
         return f"{seconds} s"
     minutes, s = divmod(seconds, 60)
     if minutes < 60:
-        return f"{minutes} min {s} s"
+        return f"{minutes} min {s} s" if s else f"{minutes} min"
     hours, minutes = divmod(minutes, 60)
     return f"{hours} h {minutes} min"
 
@@ -173,7 +253,13 @@ def report(name: str, result: dict) -> str:
     else:
         head = f"❌ {name} failed (exit code {result['exit_code']}) after {took(result['seconds'])}"
     lines = result.get("last_output") or []
-    text = f"{head} ({where()})." + ("\n\nLast lines:\n" + "\n".join(lines) if lines else "")
+    text = f"{head} ({where()})."
+    # When it failed, the first error lines are often far above the last ones: show those too.
+    first = [e for e in result.get("error_lines") or [] if e not in {x.strip() for x in lines}]
+    if not result["ok"] and first:
+        text += "\n\nFirst errors:\n" + "\n".join(first)
+    if lines:
+        text += "\n\nLast lines:\n" + "\n".join(lines)
     return text[:TELEGRAM_LIMIT]
 
 
@@ -240,7 +326,7 @@ def telegram_problem(out: dict) -> str:
     if status in (401, 404):
         return "The bot token is wrong. Copy it again from @BotFather (/mybots -> your bot -> API Token)."
     if status == 400 and "chat not found" in said:
-        return "The chat id is wrong. Run: python notify.py setup"
+        return "The chat id is wrong. Run: " + command_for("setup")
     if status == 403:
         return "The bot can't message you: open the bot in Telegram and press Start (or unblock it)."
     if status == 409:
@@ -254,7 +340,7 @@ def telegram_problem(out: dict) -> str:
 def telegram(method: str, data: dict, post=_post) -> dict:
     token = env("TELEGRAM_BOT_TOKEN")
     if not token:
-        return {"error": "No Telegram bot yet.", "problem": "No Telegram bot yet. Run: python notify.py setup"}
+        return {"error": "No Telegram bot yet.", "problem": "No Telegram bot yet. Run: " + command_for("setup")}
     out = post(f"https://api.telegram.org/bot{token}/{method}", data)
     if "error" in out:
         out["error"] = _hide(out["error"], token)
@@ -264,8 +350,53 @@ def telegram(method: str, data: dict, post=_post) -> dict:
 
 def send_telegram(text: str, post=_post) -> dict:
     if not env("TELEGRAM_CHAT_ID") or not env("TELEGRAM_BOT_TOKEN"):
-        return {"error": "Telegram isn't set up.", "problem": "Telegram isn't set up yet. Run: python notify.py setup"}
+        return {"error": "Telegram isn't set up.", "problem": "Telegram isn't set up yet. Run: " + command_for("setup")}
     return telegram("sendMessage", {"chat_id": env("TELEGRAM_CHAT_ID"), "text": text}, post=post)
+
+
+def outbox() -> Path:
+    return ENV_FILE.parent / "unsent.json"  # messages that couldn't go out, sent with the next one
+
+
+def deliver(text: str, post=None) -> dict:
+    """Send the message; if there's no internet, keep it and send it next time. Messages kept from
+    before go first, marked as late."""
+    kw = {"post": post} if post else {}
+    box = outbox()
+    try:
+        waiting = json.loads(box.read_text(encoding="utf-8")) if box.is_file() else []
+    except ValueError:
+        waiting = []
+    still = []
+    for old in waiting:
+        if still or "error" in send_telegram("📬 Sent late (there was no internet then):\n\n" + old["text"], **kw):
+            still.append(old)
+    sent = send_telegram(text, **kw) if not still else {"error": "no connection (older messages still waiting)",
+                                                             "status": 0}
+    if sent.get("status") == 0 and "error" in sent:
+        still.append({"text": text, "at": time.strftime("%Y-%m-%d %H:%M")})
+        sent = dict(sent, problem=problem(sent) + " The message is kept and will be sent with the next one.")
+    if still:
+        box.parent.mkdir(parents=True, exist_ok=True)
+        box.write_text(json.dumps(still[-20:], ensure_ascii=False, indent=1), encoding="utf-8")
+    elif box.is_file():
+        box.unlink()
+    return sent
+
+
+def start_pings(name: str, every_minutes: int, post=_post, unit: float = 60) -> threading.Event:
+    """A 'still running' message every N minutes until the returned event is set."""
+    stop = threading.Event()
+
+    def ping() -> None:
+        n = 0
+        while not stop.wait(every_minutes * unit):
+            n += 1
+            send_telegram(f"⏳ {name} is still running: {took(n * every_minutes * 60)} so far ({where()}).", post=post)
+
+    if every_minutes > 0:
+        threading.Thread(target=ping, daemon=True).start()
+    return stop
 
 
 def call_twiml(text: str, lang: str) -> str:
@@ -311,19 +442,53 @@ def problem(out: dict) -> str:
 # ---- setup and test ------------------------------------------------------------------------------
 
 
+def can_type() -> bool:
+    """Is someone at a keyboard? On Windows an empty input also says it's a keyboard, and the hidden
+    password prompt reads the keyboard directly (it would wait forever), so ask Windows itself."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(mode)))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def ask(prompt: str, secret: bool = False) -> str:
-    if not sys.stdin.isatty():
+    """What the user types, or "" when nobody can type (an agent ran it; on Windows an empty input
+    still looks like a keyboard, so the end of input is caught too)."""
+    if not can_type():
         return ""
-    return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    try:
+        return (getpass.getpass(prompt) if secret else input(prompt)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
+
+
+def bot_token(pasted: str) -> str:
+    """The token inside whatever was pasted: extra words, quotes or stray keys around it are dropped."""
+    found = re.search(r"\d{6,12}:[A-Za-z0-9_-]{30,}", pasted)
+    return found.group(0) if found else ""
 
 
 def setup(post=_post, wait_seconds: int = 120, sleep=time.sleep, say=print) -> int:
     """Connect Telegram in one go: save the token, wait for your 'hi', save the chat id, say hello."""
     if not env("TELEGRAM_BOT_TOKEN"):
         say("1. In Telegram open @BotFather, send /newbot, and copy the token it gives you.")
-        token = ask("   Paste the bot token here (it stays hidden): ", secret=True)
-        if not token:
+        pasted = ask("   Paste the bot token here (it stays hidden): ", secret=True)
+        if not pasted:
             say(f"Put TELEGRAM_BOT_TOKEN=... in {ENV_FILE} and run setup again.")
+            return 1
+        token = bot_token(pasted)
+        if not token:
+            say("✗ That doesn't look like a bot token (it looks like 123456789:AAE...). Copy it again from "
+                "@BotFather and run setup again.")
             return 1
         save_env("TELEGRAM_BOT_TOKEN", token)
     me = telegram("getMe", {}, post=post)
@@ -349,7 +514,7 @@ def setup(post=_post, wait_seconds: int = 120, sleep=time.sleep, say=print) -> i
         if chats:
             save_env("TELEGRAM_CHAT_ID", str(chats[-1]))
             send_telegram(HELLO, post=post)
-            say(f"✓ Connected and saved in {ENV_FILE.name}. Check Telegram for the hello message.")
+            say(f"✓ Connected and saved in {ENV_FILE}. Check Telegram for the hello message.")
             return 0
         if time.time() >= deadline:
             say("✗ No message arrived. If Jarvis (or another program) uses this bot, close it or make a "
@@ -391,6 +556,8 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--call", action="store_true", help="also phone the owner (Twilio)")
     run_p.add_argument("--min-seconds", type=int, default=0,
                        help="only notify about a success if it took at least this long; failures always notify")
+    run_p.add_argument("--every-minutes", type=int, default=0,
+                       help="also send a 'still running' message every N minutes (for jobs of hours)")
     run_p.add_argument("command", nargs=argparse.REMAINDER, help="the command, after --")
     send_p = sub.add_parser("send", help="send a message now")
     send_p.add_argument("text")
@@ -405,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "test":
         return test(args.call)
     if args.action == "send":
-        sent = send_telegram(args.text)
+        sent = deliver(args.text)
         print("Telegram:", "✓ sent" if "error" not in sent else "✗ " + problem(sent))
         if args.call:
             rang = phone_call(args.text)
@@ -416,9 +583,13 @@ def main(argv: list[str] | None = None) -> int:
     if not command:
         parser.error("give the command after --, e.g. notify.py run -- npm test")
     name = args.name or " ".join(command)[:60]
-    result = run_command(command)
+    pings = start_pings(name, args.every_minutes)
+    try:
+        result = run_command(command)
+    finally:
+        pings.set()
     if result["seconds"] >= args.min_seconds or not result["ok"]:
-        sent = send_telegram(report(name, result))
+        sent = deliver(report(name, result))
         if "error" in sent:
             print("notify: Telegram:", problem(sent), file=sys.stderr)
         if args.call:
