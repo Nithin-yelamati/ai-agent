@@ -223,14 +223,22 @@ def test_setup_explains_a_wrong_token_or_no_message(notify, monkeypatch):
 
 
 def test_setup_asks_for_the_token_and_saves_it(notify, monkeypatch):
-    monkeypatch.setattr(notify, "ask", lambda prompt, secret=False: "555:NEWTOKEN")
+    token = "555555555:AAE" + "N" * 32  # pasted with spaces around it
+    monkeypatch.setattr(notify, "ask", lambda prompt, secret=False: f"  {token} ")
     post = FakePost({"getMe": {"result": {"username": "b"}},
                      "getUpdates": {"result": [{"message": {"chat": {"id": 9}}}]}})
     said, say = recorder()
     assert notify.setup(post=post, say=say) == 0
     saved = notify.ENV_FILE.read_text()
-    assert "TELEGRAM_BOT_TOKEN=555:NEWTOKEN" in saved and "TELEGRAM_CHAT_ID=9" in saved
-    assert not any("NEWTOKEN" in s for s in said)  # the token is never printed
+    assert f"TELEGRAM_BOT_TOKEN={token}\n" in saved and "TELEGRAM_CHAT_ID=9" in saved
+    assert not any("NNNN" in s for s in said)  # the token is never printed
+
+
+def test_setup_refuses_a_paste_that_is_not_a_token(notify, monkeypatch):
+    monkeypatch.setattr(notify, "ask", lambda prompt, secret=False: "python notify.py setup")
+    said, say = recorder()
+    assert notify.setup(post=FakePost(), say=say) == 1 and "doesn't look like a bot token" in said[-1]
+    assert not notify.ENV_FILE.exists()
 
 
 def test_setup_without_a_token_and_no_keyboard_says_where_to_put_it(notify, monkeypatch):
@@ -297,3 +305,9 @@ def test_certificates_are_always_checked(notify):
 
     ctx = notify.tls_context()
     assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+
+def test_setup_keeps_only_the_token_from_a_messy_paste(notify):
+    messy = "python notify.py setup\x1a\x1a 123456789:AAF" + "x" * 32 + " "
+    assert notify.bot_token(messy) == "123456789:AAF" + "x" * 32
+    assert notify.bot_token("python notify.py setup") == ""

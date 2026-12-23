@@ -351,13 +351,24 @@ def ask(prompt: str, secret: bool = False) -> str:
     return (getpass.getpass(prompt) if secret else input(prompt)).strip()
 
 
+def bot_token(pasted: str) -> str:
+    """The token inside whatever was pasted: extra words, quotes or stray keys around it are dropped."""
+    found = re.search(r"\d{6,12}:[A-Za-z0-9_-]{30,}", pasted)
+    return found.group(0) if found else ""
+
+
 def setup(post=_post, wait_seconds: int = 120, sleep=time.sleep, say=print) -> int:
     """Connect Telegram in one go: save the token, wait for your 'hi', save the chat id, say hello."""
     if not env("TELEGRAM_BOT_TOKEN"):
         say("1. In Telegram open @BotFather, send /newbot, and copy the token it gives you.")
-        token = ask("   Paste the bot token here (it stays hidden): ", secret=True)
-        if not token:
+        pasted = ask("   Paste the bot token here (it stays hidden): ", secret=True)
+        if not pasted:
             say(f"Put TELEGRAM_BOT_TOKEN=... in {ENV_FILE} and run setup again.")
+            return 1
+        token = bot_token(pasted)
+        if not token:
+            say("✗ That doesn't look like a bot token (it looks like 123456789:AAE...). Copy it again from "
+                "@BotFather and run setup again.")
             return 1
         save_env("TELEGRAM_BOT_TOKEN", token)
     me = telegram("getMe", {}, post=post)
