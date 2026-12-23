@@ -183,6 +183,91 @@ async def read_screen() -> dict:
     return {"text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT}
 
 
+# ---- the screen as a picture, for a question about it (app/agents/deep.py) ----------------------------------
+
+LOOK_WIDTH, LOOK_QUALITY = 1600, 85  # pixels and JPEG quality: small text stays readable
+_PRIVATE_PROGRAMS = frozenset("keepass.exe keepassxc.exe bitwarden.exe 1password.exe dashlane.exe lastpass.exe nordpass.exe "  # noqa: E501
+                              "protonpass.exe credentialuibroker.exe".split())
+_PRIVATE_TITLE = re.compile(
+    r"pass ?words?|net ?banking|internet banking|online ?sbi|(?<!question )(?<!blood )(?<!river )(?<!test )\bbank(?:ing)?\b(?! (?:management|system|project|questions?))|\bupi\b|"  # noqa: E501
+    r"phone ?pe|google pay|\bpaytm\b|pay ?pal|razor ?pay|checkout|payment|credit card|debit card|aadh?aar|digi ?locker|"
+    r"\botp\b|two.factor|incognito|inprivate|private browsing", re.I)
+
+
+def private_screen(program: str, title: str) -> str:
+    """Why this window isn't shown to the AI, or ''."""
+    if program.lower() in _PRIVATE_PROGRAMS or _PRIVATE_TITLE.search(title or ""):
+        return "This window looks private, so I don't send a picture of it to Google's AI. I can still read its words aloud."  # noqa: E501
+    return ""
+
+
+_shown: dict = {"box": None, "hwnd": 0}  # the part of the screen in the last picture, and its window
+
+
+async def click_at(across: float, down: float) -> bool:
+    """Click this point of the last picture (0..1 from its left and top), if the same window is still there."""
+    from app.tools import windows
+
+    front = await asyncio.to_thread(windows._front)
+    if _shown["box"] is None or front is None or front.hwnd != _shown["hwnd"]:
+        return False
+    if await asyncio.to_thread(_window_box) != _shown["box"]:
+        return False  # moved or resized since
+    left, top, right, bottom = _shown["box"]
+    await asyncio.to_thread(_click, round(left + across * (right - left)), round(top + down * (bottom - top)))
+    return True
+
+
+async def picture(whole: bool = False) -> tuple[bytes, str] | dict:
+    """(the window in front as a JPEG, its title), or {"error"}. Nothing is kept on the disk."""
+    import io
+
+    from app.agents.privacy import mask_text
+    from app.tools import _shell, windows
+
+    if not is_windows():
+        return NOT_WINDOWS
+    front = await asyncio.to_thread(windows._front)
+    title = front.title if front else ""
+    program = await asyncio.to_thread(_shell._window_exe, front.hwnd) if front else ""
+    if why := private_screen(program, title):
+        return {"error": why}
+    fd, name = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    path = Path(name)
+    try:
+        _shown.update(box=None, hwnd=0)
+        if front and not whole:
+            _shown.update(box=await asyncio.to_thread(_window_box), hwnd=front.hwnd)
+        await asyncio.to_thread(*((_grab, path, False) if whole or not front else (_grab_window, path)))
+        try:  # read on the laptop first: a card or Aadhaar number never goes out in a picture
+            words = "\n".join(await ocr(path))
+        except RuntimeError:
+            words = ""
+        if mask_text(words) != words:
+            return {"error": "There's a card or Aadhaar number on the screen, so I don't send a picture of it."}
+
+        def small() -> bytes:
+            from PIL import Image
+
+            with Image.open(path) as shot:
+                shot = shot.convert("RGB")
+                shot.thumbnail((LOOK_WIDTH, LOOK_WIDTH))
+                out = io.BytesIO()
+                shot.save(out, "JPEG", quality=LOOK_QUALITY)
+                return out.getvalue()
+
+        return await asyncio.to_thread(small), title
+    except ImportError:
+        return {"error": "Seeing the screen needs Pillow: pip install -r requirements-desktop.txt"}
+    except LookupError as exc:
+        return {"error": str(exc)}
+    except OSError:
+        return {"error": NO_SCREEN}
+    finally:
+        path.unlink(missing_ok=True)
+
+
 # "Read the reviews / comments / messages": where that part starts in the text on screen.
 SECTIONS = {
     "reviews": r"review|ratings|రివ్యూ|సమీక్ష|समीक्षा|रिव्यू|விமர்சன|ವಿಮರ್ಶೆ",

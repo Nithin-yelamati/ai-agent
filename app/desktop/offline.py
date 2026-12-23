@@ -153,6 +153,18 @@ async def _shortcut(m: re.Match) -> str:
     return _done(await keyboard.press_shortcut(name), "Done.")
 
 
+_SHORTS = r"(?:shorts?|shots?)"  # ("shots": how it is heard)
+
+
+async def _play_short(m: re.Match) -> str:
+    """'play the first short', 'play the short first video'."""
+    from app.tools import browser
+
+    said = (m["nth"] or m["nth2"] or "1").lower()
+    out = await browser.play_shown_video(_ORDINALS.get(said) or int(said), shorts=True)
+    return out["error"] if "error" in out else f"Playing {out['playing']}."
+
+
 _ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
              "fifth": 5, "5th": 5, "sixth": 6, "6th": 6}
 
@@ -559,13 +571,15 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:now |ok |okay )?(?:play|open|start) (?:the )?"
         r"(?P<nth>first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th) "
         r"(?:video|one|result)(?: on the (?:page|screen))?|play video (?:number )?(?P<nth2>[1-6])"), _play_nth),
+    (_p(r"(?:now |ok |okay )?(?:play|open|start) (?:the )?(?:(?P<nth>first|second|third|fourth|fifth|1st|2nd|3rd) (?:youtube )?" + _SHORTS  # noqa: E501
+        + r"(?: video)?|" + _SHORTS + r"(?: (?P<nth2>first|second|third|fourth|fifth))?(?: videos?)?)"), _play_short),
     (_p(r"(?:mute|unmute)(?: the)?(?: sound| volume| speakers?| laptop)?"), _mute),
     (_p(r"(?:pause|resume|play|continue)(?: the)?(?: music| song| video| it| playing)?|"
         r"(?:play |go to |go back to )?(?:the )?(?:next|previous|last) (?:song|track|video)|"
         r"skip(?: this)?(?: song| track)?|"
         r"go back a (?:song|track)"), _media),
-    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:it|this|that|more|again|a (?:bit|little)))*(?: (?:down|up))?(?: (?:more|again|a (?:bit|little)))*"  # noqa: E501
-        r"(?: (?:in |on )?(?:the |this |that |my )?(?:page|whats ?app(?: window| chat)?|window|chats?|screen|list))*(?: (?:down|up))?|"  # noqa: E501
+    (_p(r"(?:keep )?scroll(?:ing)?(?: (?:it|this|that|more|again|a (?:bit|little)|little bit|a little bit))*(?: (?:down|up))?(?: (?:more|again|a (?:bit|little)|little bit|a little bit))*"  # noqa: E501
+        r"(?: (?:in |on )?(?:the |this |that |my )?(?:page|youtube(?: video| page)?|whats ?app(?: window| chat)?|window|chats?|screen|list))*(?: (?:down|up))?|"  # noqa: E501
         r"keep scrolling|stop scrolling"), _scroll),
     (_p(r"(?:rewind|fast forward|forward)(?: (?:it|the video|this|that))?(?:(?: by)? (?P<n>\d+|five|ten|fifteen|"
         r"twenty|thirty|forty|fifty|sixty|a few) ?(?:seconds?|secs?|minutes?))?|"
@@ -655,7 +669,7 @@ FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quie
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
                              _self_check, _went_wrong, _whatsapp, _submit,
                              _check_laptop, _virus_scan, _settings,
-                             _screenshots, _count_files, _play_nth, _video_mute})
+                             _screenshots, _count_files, _play_nth, _play_short, _video_mute})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:
@@ -969,6 +983,8 @@ def _there_is(name: str) -> bool:
                 or apps.find_app(name))
 
 
+_ONLY_WAKE = re.compile(r"^(?:hey|hi|hello|ok|okay|హే|హాయ్|हे|हाय)[,.! ]+(?:j[ae]r(?:v|w|r)?[ie]\w*|jair\w+|జా\w*ి\S*స్|జార్విస్|जार्विस|जारिस)[.!? ]*$", re.I)  # noqa: E501
+I_LISTEN = ("Yes, I'm listening.", "చెప్పండి, వింటున్నాను.", "जी, बोलिए।")
 IT_WITHIN = 180.0  # seconds "send it to Ravi" means what was just sent or opened
 _ONLY_YES = re.compile(r"^(?:yes|yeah|yep|yes please|go ahead|అవును|हाँ|हां|जी हाँ)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
 NOTHING_WAITS = ("I'm not waiting for a yes to anything. What should I do?", "ఏ ప్రశ్నా పెండింగ్‌లో లేదు. ఏం చేయమంటారు?",  # noqa: E501
@@ -1264,6 +1280,9 @@ class OfflineFallbackBrain:
 
         await self.place.hold(user_text)
         user_text = self._as_meant(user_text)
+        if _ONLY_WAKE.match(user_text.strip()):  # "Hey jarice" while it listens: no AI, and no "how can I help with your code"  # noqa: E501
+            yield I_LISTEN[{"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)]
+            return
         user_text = self._said_plainly(ctx, user_text)
         before, waited = recent.count(), self._question_waits(ctx)
         done, user_text = await self._follow(ctx, history, user_text)

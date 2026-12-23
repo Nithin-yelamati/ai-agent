@@ -23,7 +23,7 @@ PREPARE_EVERY = 1.0  # seconds between the sentences fetched in the background
 CHUNK = 4096  # bytes of PCM per piece handed to the speaker
 # Why ElevenLabs last refused (for "Jarvis, check yourself"); empty while it speaks.
 voice_state: dict = {"refused_at": None, "reason": ""}
-NO_CREDITS_SECONDS = 6 * 3600.0  # its credits are used up: asking every 10 minutes only delays a reply by a second
+NO_CREDITS_SECONDS = 24 * 3600.0  # its credits are used up: asking every 10 minutes only delays a reply by a second
 SKIP_SECONDS = 600.0  # after ElevenLabs refuses, use the free voice for 10 minutes before trying again
 
 
@@ -161,6 +161,35 @@ class FreeVoicePCM:
             yield pcm[i:i + CHUNK]
 
 
+SLOW_AGAIN = 600.0  # seconds
+PATIENCE, SLOW_SECONDS = 1.6, 20.0  # 19 Dec: the online voice usually starts in 0.5-1.6 s, but once took 14.7
+
+
+def _choice_file():
+    from app.tools._shell import JsonStore
+
+    return JsonStore("voice_choice.json", {"fast": False})
+
+
+_choice: dict = {"fast": None}
+
+
+def fast_voice() -> bool:
+    """"Use the fast voice": the laptop's own voice first, always."""
+    if _choice["fast"] is None:
+        try:
+            _choice["fast"] = bool(_choice_file().load().get("fast"))
+        except Exception:
+            _choice["fast"] = False
+    return _choice["fast"]
+
+
+async def choose_voice(fast: bool) -> dict:
+    _choice["fast"] = bool(fast)
+    await asyncio.to_thread(_choice_file().save, {"fast": bool(fast)})
+    return {"voice": "fast" if fast else "normal"}
+
+
 # "No credits" survives a restart: 18-19 Dec each of 25 starts asked again, and the first sentence waited 2 s for it.
 def _credits_file():
     from app.tools._shell import JsonStore
@@ -200,7 +229,9 @@ class LaptopVoice:
     Windows' voice can't speak Telugu, so falling back at once left replies silent, 18 Dec log)."""
 
     def __init__(self, primary, backup, clock=time.monotonic, *, name: str = "ElevenLabs",
-                 skip: float = SKIP_SECONDS, retries: int = 0) -> None:
+                 skip: float = SKIP_SECONDS, retries: int = 0, patience: float = 0.0) -> None:
+        self._slow_at = float("-inf")
+        self.patience = patience  # seconds for the first sound, when the backup can speak at once (0: wait)
         self.primary, self.backup, self.clock = primary, backup, clock
         self.name, self.skip, self.retries = name, skip, retries
         self._account = getattr(primary, "_key", "") if name == "ElevenLabs" else ""
@@ -216,12 +247,29 @@ class LaptopVoice:
     def __getattr__(self, name):  # anything else the assistant asks the voice (e.g. languages)
         return getattr(self.primary, name)
 
+    async def _in_time(self, text: str, language: str):
+        """The first voice's sound; TimeoutError when its beginning takes longer than `patience`."""
+        sound = self.primary.stream(text, language)
+        try:
+            yield await asyncio.wait_for(anext(sound), self.patience)
+        except StopAsyncIteration:
+            return
+        async for chunk in sound:
+            yield chunk
+
     async def stream(self, text: str, language: str):
-        if self.primary is not None and self.clock() >= self._skip_until:
+        quick = getattr(type(self.backup), "quick", None) if self.patience else None
+        at_once = quick is not None and quick(self.backup, language)
+        if at_once and fast_voice():
+            async for chunk in self.backup.stream(text, language):
+                yield chunk
+            return
+        other = self.name == "ElevenLabs" and fast_voice()  # the fast voice was asked for: it's further down
+        if self.primary is not None and self.clock() >= self._skip_until and not other:
             for attempt in range(self.retries + 1):
                 spoke = False
                 try:
-                    async for chunk in self.primary.stream(text, language):
+                    async for chunk in (self._in_time if at_once else self.primary.stream)(text, language):
                         spoke = True
                         yield chunk
                     if self.name == "ElevenLabs":
@@ -230,6 +278,13 @@ class LaptopVoice:
                 except Exception as exc:
                     if spoke or self.backup is None:
                         raise  # half a sentence already out (or no backup): nothing better to do
+                    if at_once and isinstance(exc, TimeoutError):
+                        # the rest of this answer in the same voice; slow again soon after: the line is bad for a while
+                        often = self.clock() - self._slow_at < SLOW_AGAIN
+                        self._slow_at = self.clock()
+                        self._skip_until = self.clock() + (SLOW_AGAIN if often else SLOW_SECONDS)
+                        log.info("voice: %s was slow to start; the laptop's own voice speaks", self.name)
+                        break
                     if attempt < self.retries:
                         log.info("voice: %s sent nothing; trying once more", self.name)
                         continue
@@ -274,6 +329,6 @@ def with_free_voice(tts, rate: int):
     except ImportError:
         log.warning("voice: no free online backup voice (pip install edge-tts)")
         return LaptopVoice(tts, offline) if offline else tts
-    free = (LaptopVoice(FreeVoicePCM(rate), offline, name="the free voice", skip=60.0, retries=1)
+    free = (LaptopVoice(FreeVoicePCM(rate), offline, name="the free voice", skip=60.0, retries=1, patience=PATIENCE)
             if offline else FreeVoicePCM(rate))
     return LaptopVoice(tts, free)

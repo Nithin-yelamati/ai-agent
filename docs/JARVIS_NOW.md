@@ -36,6 +36,8 @@ Things marked **asks first** never happen without your "yes".
 - Download files; save an answer as a PDF
 
 ### Reading files and hard questions
+- "Find the PDF about machine learning": by what is inside, not by its name. Looks on the laptop only; the first search takes
+  about 9 s and reads the rest in the background
 - "Explain this PDF", "summarise chapter 5 of my notes", "what does my resume say", "quiz me on it", "find the mistake in my
   code": PDF, Word, PowerPoint, Excel, text, code, photos and scans
 - Hard questions (maths, code, explaining a topic, plans) get longer thinking
@@ -43,7 +45,16 @@ Things marked **asks first** never happen without your "yes".
 - The text goes to Google's Gemini, only for a file you ask about. Files named like passwords, ID cards or bank papers are
   never read; card numbers and passwords inside a file are left out (inside photos and scans they can't be)
 
+### Seeing the screen
+- "Explain this error", "what does this graph mean", "where is the download button", "what is this?", "which of these is better"
+- A picture of the window in front goes to Google's Gemini only when you ask. Not for windows that look like banking,
+  payments, passwords or private browsing, and not when a card or Aadhaar number is on the screen
+
+- "Click the gear icon", "click the blue button": found by its look, then clicked. Never when it sends, pays, buys, deletes
+  or installs something, and not if the window moved meanwhile
+
 ### Screen and keyboard
+- Press a shortcut by its keys ("press control shift N"); not the ones that close, delete or send
 - Type what you say, remove it, copy, paste, undo, save
 - Read the screen, reviews, comments or a page aloud; take screenshots
 - Click a word or button on the screen; press Yes / No / Continue in a dialog
@@ -54,6 +65,7 @@ Things marked **asks first** never happen without your "yes".
 - "Sent" is said only after the message is seen in the chat
 
 ### Web, videos and social
+- Search inside YouTube, Amazon, Flipkart, Meesho, Wikipedia, GitHub, Netflix and Google Maps; a private window; play Shorts
 - Open websites, search, play YouTube; pause, rewind, next, mute the video
 - Like, subscribe, follow, share, show comments
 - Ask ChatGPT, Gemini or Claude on their websites and use the answer
@@ -93,7 +105,8 @@ Things marked **asks first** never happen without your "yes".
    - If Gemini's free limit is used up, Groq takes over. With no AI at all, a small model on the laptop makes small talk.
 6. **Ask first:** risky actions wait for a clear "yes".
 7. **Do and check:** the tool does the work and looks if it really worked.
-8. **Speak:** a free Microsoft voice (ElevenLabs when it has credits; without them it is left alone for 6 hours, also after a restart; Piper or Windows voices offline).
+8. **Speak:** if the online voice hasn't started in 2 s, the laptop's own voice takes over. "Use the fast voice" makes that one
+   speak always (starts in 0.2-0.3 s). Normally: a free Microsoft voice (ElevenLabs when it has credits; without them it is left alone for 6 hours, also after a restart; Piper or Windows voices offline).
 9. **Follow-up:** it listens for 8 more seconds, so "Hey Jarvis" isn't needed again. For 10 minutes it knows what was just
    done: "send the same to Daddy", "the second one", "do it again", "undo that", "no, send it to Mummy", "cancel everything".
 
@@ -107,6 +120,9 @@ Things marked **asks first** never happen without your "yes".
 | AI choosing the tool | 0.7 s (Groq), 1.2 s (Gemini) |
 | First sound of a new sentence | about 1.6 s |
 | Sentences it already knows | almost at once |
+| "Hey Jarvis" heard (six Indian voices; quiet, far, noisy, headset) | 187 of 200 (was 173) |
+| The same said "Hey Jar-iss", as Jai says it | 128 of 150 (was 96) |
+| Woken by other talk | 5 of 400 clips, chosen to sound alike (was 2) |
 | Right tool in view at the first try | 120 of 120 test commands |
 | Short commands heard right, with noise | 77%, and 87% with "Did you mean…?" |
 | Long sentences heard right, with noise | 92% |
@@ -118,8 +134,8 @@ Things marked **asks first** never happen without your "yes".
 | Follow-ups understood (18 new conversations, real AI, fake tools) | 18 of 18 (was 11) |
 | 30 commands picked at random, real AI, fake tools | 30 of 30 |
 | 5 hard questions: as before / thinking longer | 2 of 5 / 5 of 5 |
-| An answer about a file | 4 to 7 s |
-| Automatic tests | 2,523, all passing |
+| An answer about a file or the screen | 4 to 9 s (13 s once) |
+| Automatic tests | 2,639, all passing |
 
 The hearing numbers are from computer voices, not your own voice.
 
@@ -143,10 +159,10 @@ Measured and left alone:
 
 1. **Hearing** is the biggest source of mistakes, above all short commands, names and noisy rooms. Repairing misheard
    commands works only in English so far.
-2. **The voice is slow to start** for new sentences, because it comes from the internet.
+2. **The normal voice** comes from the internet and starts after 0.5-1.6 s (2.3 s at most, then the laptop's voice speaks).
 3. **Follow-ups** work for messages, files, volume, apps and the last command. Not yet: "send it tomorrow instead", "skip this
    step", "save the summary and send it", and anything older than 10 minutes or from before a restart.
-4. **It can't see the screen as a picture.** It understands a photo file, but on the screen only the text.
+4. **It sees the screen only when asked,** and clicking by look is tested on drawn screens, not on real apps yet.
 5. **Anyone's voice works.** It doesn't know who is speaking.
 6. **WhatsApp:** it can't delete a sent message, make calls, or tell you about new messages by itself.
 7. **It works only while the laptop is on.** No phone app.
@@ -181,7 +197,7 @@ Measured and left alone:
 | Follow-ups, and what was just done | `app/desktop/follow_up.py`, `app/agents/recent.py` |
 | Listening and speaking | `app/desktop/assistant.py`, `wakeword.py`, `audio.py`, `app/voice/` |
 | What it can do | `app/tools/` (one file for each area) |
-| Reading files, thinking longer | `app/tools/read_files.py`, `app/agents/deep.py` |
+| Reading files, seeing the screen, thinking longer | `app/agents/deep.py`, `app/tools/read_files.py`, `screen.py` |
 | Memory and routines | `app/brain/memory.py`, `learning.py`, `routines.py` |
 | Tests | `tests/`, and `tests/external/` with the real AI |
 

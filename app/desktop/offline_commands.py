@@ -90,7 +90,7 @@ NEEDS = {
     "find_file": lambda t: not re.search(r"\bi have\b|\buse (?:that|it)\b|whats\s?app|\bsave\b|that's|showing|how many|couldn't|profile|ప్రొఫైల్|^(?:open|start|send|launch)\b|explorer|ఎక్స్ప్లోరర్|ఓపెన్|खोल|internet|online|google|\bweb\b|గూగుల్|ఇంటర్నెట్|गूगल|song|పాట", t, _I) and (
         re.search(r"file|folder|desktop|download|document|pictures?\b|pdf|where|ekkada|kahan|kaha\b|my\b|ఫైల్|ఎక్కడ|डाउनलोड|फाइल|कहाँ|कहां|డౌన్లోడ్|డెస్క్|నా ", t, _I)
         or re.search(r"^(?:find|look for|locate)\b", t, _I)),
-    "web_search": lambda t: not re.search(r"google account|\b(?:kholo|teruvu|band|close|window|chrome (?:open|kholo)|maps|drive)\b|\bfile\b|ఫైల్|फाइल|\b(?:my|in) (?:downloads|documents|desktop|pictures)|(?:downloads|desktop|documents|pictures) (?:lo|mein|me|for)\b", t, _I) and
+    "web_search": lambda t: not re.search(r"^(?:now )?(?:search|google)(?: for)?$|\bsearch (?:bar|box)\b|google account|\b(?:kholo|teruvu|band|close|window|chrome (?:open|kholo)|maps|drive)\b|\bfile\b|ఫైల్|फाइल|\b(?:my|in) (?:downloads|documents|desktop|pictures)|(?:downloads|desktop|documents|pictures) (?:lo|mein|me|for)\b", t, _I) and
     (not re.search(r"^(?:find|look for|where)\b", t, _I) or re.search(r"internet|online|web|google", t, _I)),
     "play_youtube": lambda t: not _VIDEO.search(t) and not re.search(r"\b(?:another|next|different|other) (?:one|song)\b|something else|ఇంకోటి|వేరేది|दूसरा वाला|कुछ और|\bthat\b|\bthis\b|\bopen\b|phone|louder|volume|sound|bright|alarm|calendar|reminder|wi-?fi|bluetooth|\blist\b|shot|note\b|వాల్యూమ్|సౌండ్|బ్రైట్|అలారం|అలార్మ్|క్యాలెండర్|రిమైండర్|వైఫై|బ్లూటూత్|లిస్ట్|షాట్|నోట్|వార్తలు|अलार्म|वॉल्यूम|आवाज|ब्राइट|कैलेंडर|रिमाइंडर|लिस्ट|news|khabar|samachar|briefing|खबर|समाचार|न्यूज|ब्रीफिंग|joke|story|kahani|जोक|చుట|కథ|చుట్|चुटकुला|कहानी", t, _I),
     "switch_to_app": lambda t: command_args.find(command_args._APPS, t) and not re.search(r"website|\bsite\b|\bopen\b(?! window)|ఓపెన్|खोल", t, _I),
@@ -158,7 +158,25 @@ def meanings(text: str) -> list[dict]:
     return found
 
 
+def _in_a_site(text: str) -> dict | None:
+    """"Search for video songs in YouTube": that site's own search, not Google (app/desktop/site_search.py)."""
+    from app.agents import recent
+    from app.desktop import site_search
+
+    if (found := site_search.parse(text, str(recent.last("site") or ""))) is None:
+        return None
+    site, words, browser = found
+    if site == "google":
+        return None  # an ordinary search
+    named = {"browser": browser.title()} if browser else {}
+    if not words:
+        return {"tool": "open_website", "args": {"site": site.title().replace("Youtube", "YouTube"), **named}}
+    return {"tool": "search_site", "args": {"site": site, "query": words, **named}}
+
+
 def understand(text: str) -> dict:
     """The one command meant, or {"tool": "none", "reason": ...}."""
+    if inside := _in_a_site(text):
+        return inside
     found = meanings(text)
     return found[0] if found else command_checks.none("not a simple command")

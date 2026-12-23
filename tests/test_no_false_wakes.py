@@ -57,12 +57,50 @@ def test_a_clear_hey_jarvis_wakes_without_a_second_look(monkeypatch):
 
 @pytest.mark.parametrize("hears, wakes", [(True, True), (False, False), (None, False)])
 def test_a_weak_one_is_listened_to_again(monkeypatch, hears, wakes):
-    _, asked, woke = detector(monkeypatch, [0.1, 0.35, 0.45, 0.1, 0.1], hears)
-    assert any(woke) is wakes and len(asked) == 1 and asked[0] <= wakeword.KEEP_BYTES
+    _, asked, woke = detector(monkeypatch, [0.0, 0.35, 0.45, *[0.0] * 10], hears)
+    # turned down, it is looked at twice more: the score often falls before "Jarvis" is said to its end
+    assert any(woke) is wakes and len(asked) == (3 if hears is False else 1) and asked[0] <= wakeword.KEEP_BYTES
+
+
+def test_a_quiet_one_is_looked_at_too(monkeypatch):
+    """20 Dec: "I have to shout 3 to 4 times": scores under 0.3 were never even looked at."""
+    assert any(detector(monkeypatch, [0.0, 0.1, 0.15, 0.0, 0.0], True)[2])
+    assert detector(monkeypatch, [0.0, 0.04, 0.05, 0.0, 0.0], True)[1] == []  # plain talk costs nothing
+
+
+def test_heard_at_the_second_look(monkeypatch):
+    answers = iter([False, True])
+    d, _, _ = detector(monkeypatch, [], True)
+    scores = iter([0.4, 0.0, 0.0, 0.0, 0.0, 0.0])
+    d._model.predict, d.confirm = lambda pcm: {"hey_jarvis": next(scores)}, lambda pcm: next(answers)
+    assert [d.process(FRAME) for _ in range(6)] == [False, False, False, False, True, False]
+
+
+@pytest.mark.parametrize("heard, peak, wakes", [
+    ("hey jarvis", 0.1, True), ("hey jar is", 0.43, True), ("[unk] hey jar is", 0.2, True), ("hey jar", 0.4, True), ("jarvis", 0.5, True),
+    ("jarvis", 0.1, False), ("the jar is", 0.5, False), ("hey jar this", 0.5, False), ("java is", 0.9, False), ("hey charles", 0.6, False), ("", 0.9, False)])
+def test_what_counts_as_hey_jarvis(heard, peak, wakes):
+    assert wakeword.is_wake(heard, peak) is wakes
+
+
+def test_said_twice_in_a_row_it_is_meant():
+    assert wakeword.is_wake("hey john", 0.4, again=True) and not wakeword.is_wake("hey john", 0.4)
+    assert not wakeword.is_wake("service is", 0.4, again=True) and not wakeword.is_wake("hey", 0.1, again=True)
+
+
+def test_the_second_try_wakes(monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr(wakeword, "_hear", lambda pcm: "hey job")
+    scores = iter([0.4, *[0.0] * 8, 0.4, *[0.0] * 8])
+    monkeypatch.setattr(wakeword.OpenWakeWordDetector, "_load", lambda self, *a: types.SimpleNamespace(
+        predict=lambda pcm: {"hey_jarvis": next(scores)}, reset=lambda: None))
+    d = wakeword.OpenWakeWordDetector("hey_jarvis", 0.3)
+    woke = [d.process(FRAME) for _ in range(18)]
+    assert not any(woke[:9]) and any(woke[9:])
 
 
 def test_without_the_offline_model_two_strong_moments_are_needed(monkeypatch):
-    assert any(detector(monkeypatch, [0.6, 0.9, 0.1], None)[2]) and not any(detector(monkeypatch, [0.1, 0.9, 0.1], None)[2])
+    assert any(detector(monkeypatch, [0.6, 0.9, 0.0], None)[2]) and not any(detector(monkeypatch, [0.0, 0.9, 0.0], None)[2])
 
 
 def test_what_is_said_right_after_it_is_not_lost(monkeypatch):

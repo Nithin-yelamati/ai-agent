@@ -83,7 +83,8 @@ def test_download_fetches_only_whats_missing_whole_files_only_and_can_be_switche
 
     monkeypatch.setattr(piper_voice, "_fetch", fetch)
     downloaded(folder, "te")
-    assert piper_voice.download() == ["te"]  # te was there already; hi failed and isn't half-ready
+    downloaded(folder, "en")
+    assert piper_voice.download() == ["en", "te"]  # these were there already; hi failed and isn't half-ready
     assert fetched == ["hi_IN-pratham-medium.onnx.json", "hi_IN-pratham-medium.onnx"]
     started = []
     monkeypatch.setattr(piper_voice.threading, "Thread", lambda **k: started.append(k) or type(

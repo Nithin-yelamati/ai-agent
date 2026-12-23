@@ -22,8 +22,8 @@ _NEEDS_READING = re.compile(r"\b(?:read|say|said|what|any|new|last|latest|tell|s
 _FIRST_STEPS = {"open_app", "switch_to_app", "open_website", "open_folder", "open_file", "open_browser_profile", "press_shortcut",  # noqa: E501
                 "read_whatsapp", "open_whatsapp_chat", "cut_or_copy_file", "switch_tab_to", "take_screenshot"}
 _MORE = re.compile(
-    r"\b(?:type|write|send|paste|click|press|scroll|read|search|tell|message|reply|delete|rename|move|comment|post|fill|download|summari[sz]e|"
-    r"how many|what|which)\b|టైప్|రాయ|పంప|పేస్ట్|నొక్క|స్క్రోల్|చదువు|వెతుకు|ఏం|టైప|टाइप|लिख|भेज|पेस्ट|दबा|स्क्रॉल|पढ़|खोज|क्या", re.I)
+    r"\b(?:type|write|send|paste|click|press|scroll|read|search|tell|message|reply|delete|rename|move|comment|post|fill|download|summari[sz]e|"  # noqa: E501
+    r"how many|what|which)\b|టైప్|రాయ|పంప|పేస్ట్|నొక్క|స్క్రోల్|చదువు|వెతుకు|ఏం|టైప|टाइप|लिख|भेज|पेस्ट|दबा|स्क्रॉल|पढ़|खोज|क्या", re.I)  # noqa: E501
 
 
 def more_to_do(names: list[str], said: str) -> bool:
@@ -110,6 +110,9 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "switch_to_app": lambda a, r: f"Switched to {a.get('name') or 'it'}." if r.get("switched_to") else None,
     "open_website": lambda a, r: f"Opening {a.get('site', 'it')}{_browser(r)}." if r.get("opened") else None,
     "web_search": lambda a, r: f"Searching for {a['query']}{_browser(r)}." if a.get("query") else None,
+    "search_site": lambda a, r: f"Searching {r['site']} for {r['searched']}{_browser(r)}." if r.get("site") else None,
+    "private_window": lambda a, r: f"Opened a private window in {r['private_window']}." if r.get("private_window") else None,  # noqa: E501
+    "press_keys": lambda a, r: f"Pressed {r['pressed_keys']}." if r.get("pressed_keys") else None,
     "play_youtube": lambda a, r: f"Playing {a['query']} on YouTube{_browser(r)}." if a.get("query") else None,
     "set_volume": lambda a, r: f"Volume set to {r['volume']}." if "volume" in r else None,
     "change_volume": lambda a, r: ("The video was already at full volume, so I turned the laptop up."
@@ -139,7 +142,10 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "send_file_to_my_phone": lambda a, r: f"Sent {r['sent_to_phone']} to your phone."
     if r.get("sent_to_phone") else None,
     "ask_about_file": lambda a, r: r.get("summary"),
+    "look_at_screen": lambda a, r: r.get("summary"),
     "think_hard": lambda a, r: r.get("summary"),
+    "choose_voice": lambda a, r: f"This is my {r['voice']} voice." if r.get("voice") else None,
+    "click_by_look": lambda a, r: f"Clicked {r['clicked']}." if r.get("clicked") else None,
     "self_check": lambda a, r: r.get("summary"),
     "check_laptop": lambda a, r: r.get("summary"),
     "fix_laptop": lambda a, r: r.get("summary"),
@@ -167,7 +173,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
 }
 # Results said in English only: in Telugu / Hindi the LLM words them (a fixed "done" would hide them).
 ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space", "what_went_wrong", "scan_for_viruses"}
-IN_THEIR_LANGUAGE = {"check_laptop", "fix_laptop", "ask_about_file", "think_hard"}  # the tool's own summary already is
+IN_THEIR_LANGUAGE = {"check_laptop", "fix_laptop",  # the tool's own summary already is
+                     "ask_about_file", "look_at_screen", "think_hard"}
 SAY_AT_MOST = 3  # more reminders than this: the LLM groups them instead of a long list
 
 

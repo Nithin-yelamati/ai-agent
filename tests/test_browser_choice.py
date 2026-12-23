@@ -235,25 +235,36 @@ async def let_it_run(until=lambda: False):
         await asyncio.to_thread(time.sleep, 0.002)
 
 
-def test_scroll_keeps_going_until_stop(monkeypatch, keys):
+@pytest.fixture
+def turns(monkeypatch):
+    """The mouse wheel over the page, only noted down (arrow keys went into Brave's menus, 19 Dec)."""
+    from app.tools import screen, windows
+
+    turned = []
+    monkeypatch.setattr(screen, "_window_box", lambda: (0, 0, 1000, 800))
+    monkeypatch.setattr(windows, "wheel_here", lambda box, notches: turned.append(notches) or True)
+    return turned
+
+
+def test_scroll_keeps_going_until_stop(monkeypatch, keys, turns):
     monkeypatch.setattr(browser, "_foreground_browser", lambda: "chrome")
 
     async def scenario():
         out = await browser.browser_control("auto_scroll_down")
         assert out["scrolling"] == "down" and out["browser"] == "chrome" and browser.is_scrolling()
-        await let_it_run(until=lambda: len(keys) >= 3)  # the fake sleep returns at once: it keeps scrolling
-        assert len(keys) >= 3 and all(k == browser.chord((0x28,)) for k in keys)  # arrow down, again and again
+        await let_it_run(until=lambda: len(turns) >= 3)  # the fake sleep returns at once: it keeps scrolling
+        assert len(turns) >= 3 and set(turns) == {-1} and keys == []  # down, again and again
         assert await browser.browser_control("stop_scrolling") == {"stopped_scrolling": True}
         await let_it_run(until=lambda: False)  # a press already on its way may still land once
-        steps = len(keys)
+        steps = len(turns)
         await let_it_run(until=lambda: False)
-        assert len(keys) == steps and not browser.is_scrolling()  # stopped for good
+        assert len(turns) == steps and not browser.is_scrolling()  # stopped for good
         assert await browser.browser_control("stop_scrolling") == {"stopped_scrolling": False}
 
     run(scenario())
 
 
-def test_scroll_stops_when_another_app_comes_in_front(monkeypatch, keys):
+def test_scroll_stops_when_another_app_comes_in_front(monkeypatch, keys, turns):
     fronts = iter(["chrome", "chrome", "chrome", None])
     monkeypatch.setattr(browser, "_foreground_browser", lambda: next(fronts, None))
 
@@ -263,7 +274,7 @@ def test_scroll_stops_when_another_app_comes_in_front(monkeypatch, keys):
         assert not browser.is_scrolling()  # the owner switched apps: no arrow keys sent there
 
     run(scenario())
-    assert keys == [browser.chord((0x26,))] * 2
+    assert turns == [1, 1] and keys == []
 
 
 def fake_results_page(videos):

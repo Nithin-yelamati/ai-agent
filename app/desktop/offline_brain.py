@@ -37,7 +37,7 @@ NEVER = frozenset({"send_to_my_phone", "shutdown_computer", "restart_computer", 
 INSTANT = frozenset({
     "open_app", "open_website", "switch_to_app", "set_volume", "change_volume", "toggle_mute", "set_brightness",
     "change_brightness", "set_bluetooth", "take_screenshot", "lock_screen", "set_alarm", "set_reminder", "add_todo",
-    "add_note", "web_search", "play_youtube"})
+    "add_note", "web_search", "search_site", "play_youtube"})
 
 
 # These ask first, always, and one sentence can only mean them: the question needs no AI, and neither does the yes

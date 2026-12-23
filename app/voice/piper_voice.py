@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 VOICES = {
+    "en": "en/en_US/ryan/medium/en_US-ryan-medium.onnx",
     "te": "te/te_IN/venkatesh/medium/te_IN-venkatesh-medium.onnx",
     "hi": "hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx",
 }
@@ -120,13 +121,32 @@ class PiperSpeech:
 
 
 class OfflineVoice:
-    """The last voice: Piper for Telugu and Hindi once downloaded, Windows' voice for the rest."""
+    """The voice on the laptop: Piper once its voices are downloaded, Windows' voice until then."""
+
+    def quick(self, language: str) -> bool:
+        """Can it speak this language at once (0.13 s)? If not yet, it gets ready in the background (1.5-5 s)."""
+        lang = (language or "")[:2].lower()
+        if not ready(lang):
+            return False
+        if lang in self.speech._voices:
+            return True
+        if lang not in self._loading:
+            self._loading.add(lang)
+            threading.Thread(target=self._load, args=(lang,), name="piper-load", daemon=True).start()
+        return False
+
+    def _load(self, lang: str) -> None:
+        try:
+            self.speech.wav("ok", lang)
+        except Exception as exc:
+            log.warning("voice: the offline %s voice didn't load (%s)", lang, exc)
 
     def __init__(self, rate: int, windows, speech: PiperSpeech | None = None, decode=None) -> None:
         if decode is None:
             from app.voice.windows_voice import wav_to_pcm as decode
         self.rate, self.windows, self.decode = rate, windows, decode
         self.speech = speech or PiperSpeech()
+        self._loading: set[str] = set()
 
     def __getattr__(self, name):
         return getattr(self.windows, name)

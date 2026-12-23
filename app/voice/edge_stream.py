@@ -79,8 +79,19 @@ class EdgeStream:
     def warm(self) -> None:
         """Connect in the background, if there's no connection yet. Never raises, never waits."""
         self._used = self.clock()
-        if self._ready() or (self._opening is not None and not self._opening.done()):
+        if self._ready():
             return
+        if self._opening is not None:
+            if not self._opening.done():
+                return
+            if not self._opening.cancelled() and self._opening.exception() is None:
+                # opened for a reply that never came (woken, then nothing said): still good, or closed properly
+                if self._open is None:
+                    self._open, self._opening = self._opening.result(), None
+                if self._ready():
+                    return
+                was, self._open = self._open, None
+                asyncio.get_running_loop().create_task(was[0].close())
         try:
             self._opening = asyncio.get_running_loop().create_task(self._connect())
         except RuntimeError:
@@ -99,6 +110,10 @@ class EdgeStream:
         if opening is not None:
             try:
                 self._open = await asyncio.shield(opening)
+            except asyncio.CancelledError:  # too slow for this sentence (free_voice.PATIENCE): ready for the next one
+                self._opening = opening
+                self._close_later()
+                raise
             except Exception as exc:
                 log.debug("voice: the early connection failed (%s)", exc)
         if not self._ready():
@@ -132,6 +147,10 @@ class EdgeStream:
         while (left := self._used + KEEP - self.clock()) > 0:
             await asyncio.sleep(left)
         async with self._lock:
+            opening, self._opening = self._opening, None
+            if opening is not None and opening.done() and not opening.cancelled() and opening.exception() is None \
+                    and self._open is None:
+                self._open = opening.result()  # opened, and never spoken on
             await self._drop()
 
     async def _say(self, text: str, voice: str):

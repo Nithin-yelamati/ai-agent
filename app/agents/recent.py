@@ -102,7 +102,7 @@ def note(tool: str, args: dict, result: Any) -> None:
             put("app", args.get("name"))
         elif tool == "close_app":
             _things.pop("app", None)
-        elif tool == "open_website":
+        elif tool in ("open_website", "search_site"):
             put("site", args.get("site"))
         elif tool in ("web_search", "play_youtube"):
             put("search", args.get("query"))

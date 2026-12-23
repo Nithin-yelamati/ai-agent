@@ -73,11 +73,21 @@ _FOLDER_SAID = [(name, re.compile(rf"(?:open|show|go to)\s+(?:me\s+)?(?:up\s+)?(
 _CAMERA_ROLL = re.compile(r"(?:open|show|go to)\s+(?:me\s+)?(?:the\s+|my\s+)?camera\s+roll(?:[\s.]+folder)?", _I)
 
 
+_PRIVATE_WINDOW = re.compile(r"(?:(?:open|start|launch|go to)\s+)?(?:(?:a|the|my)\s+)?(?:(?P<a>brave|chrome|edge|firefox)(?:\s+browser)?(?:'s)?\s+)?(?:(?:a|in)\s+)?(?:new\s+)?"
+                             r"(?:private|incognito|in\s?private|secret)(?:\s+(?:tab|window|mode|browsing|browser))*(?:\s+(?:in|on)\s+(?P<b>brave|chrome|edge|firefox))?", _I)
+
+
 def window_command(text: str) -> tuple[str, dict] | None:
-    """("tab" | "tab_to" | "window" | "folder", its arguments), or None if the words aren't one of these."""
+    """("tab" | "tab_to" | "window" | "folder" | "private" | "keys", its arguments), or None if it isn't one of these."""
+    from app.tools.keyboard import said_keys
+
+    if (keys := said_keys(text)) and keys != ["enter"]:  # (Enter has its own way: offline._submit)
+        return "keys", {"keys": " ".join(keys)}
     t = tidy(text)
     if not t or len(t.split()) > 9:
         return None
+    if (m := _PRIVATE_WINDOW.fullmatch(t)) and len(t.split()) > 1:
+        return "private", {"browser": (m["a"] or m["b"] or "").lower()}
     for pattern, (kind, args) in _FIXED:
         if pattern.fullmatch(t):
             return kind, dict(args)
@@ -119,6 +129,8 @@ SAYS = {  # en, te, hi
     ("window", "new_desktop"): ("New desktop open.", "కొత్త డెస్క్‌టాప్ ఓపెన్ చేశాను.", "नया डेस्कटॉप खोल दिया।"),
     ("window", "next_desktop"): ("Next desktop.", "తర్వాతి డెస్క్‌టాప్‌కి వెళ్ళాను.", "अगले डेस्कटॉप पर आ गया।"),
     ("window", "previous_desktop"): ("Previous desktop.", "ముందు డెస్క్‌టాప్‌కి వెళ్ళాను.", "पिछले डेस्कटॉप पर आ गया।"),
+    ("private", ""): ("Opened a private window in {browser}.", "{browser} లో ప్రైవేట్ విండో ఓపెన్ చేశాను.", "{browser} में प्राइवेट विंडो खोल दी।"),
+    ("keys", ""): ("Pressed {keys}.", "{keys} నొక్కాను.", "{keys} दबा दिया।"),
     ("folder", ""): ("Opened {name}.", "{name} ఓపెన్ చేశాను.", "{name} खोल दिया।"),
 }
 CLOSE_TAB = ("Close this tab?", "ఈ టాబ్ మూసేయమంటారా?", "यह टैब बंद कर दूँ?")
@@ -135,12 +147,20 @@ def reply(kind: str, args: dict, result: dict, language: str) -> str:
         return str(result["error"])
     said = SAYS.get((kind, args.get("action", ""))) or SAYS[(kind, "")]
     name = str(args.get("name", ""))
-    return said[index(language)].format(number=args.get("number", ""), name=name.title() if kind == "folder" else name)
+    return said[index(language)].format(browser=result.get("private_window", ""), keys=result.get("pressed_keys", ""), number=args.get("number", ""), name=name.title() if kind == "folder" else name)
 
 
 async def run(kind: str, args: dict) -> dict:
     from app.tools import files, windows
 
+    if kind == "private":
+        from app.tools import browser
+
+        return await browser.private_window(args["browser"])
+    if kind == "keys":
+        from app.tools import keyboard
+
+        return await keyboard.press_keys(args["keys"])
     if kind == "tab":
         return await windows.tab_control(args["action"], args.get("number", 0))
     if kind == "tab_to":
