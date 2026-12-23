@@ -58,10 +58,10 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
 "Why is my laptop slow?": disk space, battery health, big folders, startup apps, as one short report
 the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/tools/doctor.py` (the System Doctor).
 
-- [ ] Jai Surya: pick the checks that work without admin rights, as `scripts/health.py` (stdlib + PowerShell);
+- [x] Jai Surya: pick the checks that work without admin rights, as `scripts/health.py` (stdlib + PowerShell);
       report only, no fixes (the fixes in `doctor.py` need Jarvis's confirmation flow)
-- [ ] Jai Surya: `SKILL.md` (Windows only; read-only: it reports, the agent asks before deleting anything)
-- [ ] Jai Surya: tests with the PowerShell output faked
+- [x] Jai Surya: `SKILL.md` (Windows only; read-only: it reports, the agent asks before deleting anything)
+- [x] Jai Surya: tests with the PowerShell output faked
 - [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list
 
 ## Skill 4: organize-downloads (Jai Surya)
@@ -70,9 +70,9 @@ the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/t
 the safe moves, protected folders and undo come from `app/tools/files.py` (`move_file`, `protected`,
 `undo_file_change`).
 
-- [ ] Jai Surya: `scripts/organize.py` with a dry run first (shows what will move) and an undo file
-- [ ] Jai Surya: `SKILL.md` (always dry run first and ask; never deletes)
-- [ ] Jai Surya: tests on a temporary folder
+- [x] Jai Surya: `scripts/organize.py` with a dry run first (shows what will move) and an undo file
+- [x] Jai Surya: `SKILL.md` (always dry run first and ask; never deletes)
+- [x] Jai Surya: tests on a temporary folder
 - [ ] Jai Surya: real run, then hand the zip to Nithin to list
 
 ## Later (after the free listings get users)
@@ -100,5 +100,7 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
    anything), works on Windows, hides tokens in its error messages.
 4. Tests in `tests/test_skill_<name>.py`, with every network call faked.
 5. Test it for real, then test it inside a coding agent.
-6. Zip the folder (without `.env`): `notify-when-done.zip` has the folder at the top level.
-7. List free on agensi.io/sell; add the link to this file.
+6. Zip it: `python skills/make_zips.py` makes `skills/dist/<name>.zip` (folder at the top level, no `.env`, and it
+   refuses a file that looks like it holds a key).
+7. List free on agensi.io/sell with the texts in [LISTINGS.md](LISTINGS.md) and the pictures in `screenshots/`; add
+   the link to this file.

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import os
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,9 @@ def notify(monkeypatch, tmp_path):
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(mod, "ENV_FILE", tmp_path / ".env")  # never touch a real .env in tests
+    # a clock that stands still: starting Python takes 1-2 s on some laptops, and "in 0 s" failed there
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(time=lambda: 1000.0, sleep=lambda s: None,
+                                                           monotonic=lambda: 1000.0, strftime=mod.time.strftime))
     yield mod
     for name in SETTINGS:  # save_env sets os.environ directly
         os.environ.pop(name, None)

@@ -140,7 +140,9 @@ def plan(folder: Path, by_month: bool = False, now: float | None = None) -> dict
 
 
 def _gb(n: float) -> str:
-    return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
+    if n >= 1024 ** 3:
+        return f"{n / 1024 ** 3:.1f} GB"
+    return f"{n / 1024 ** 2:.0f} MB" if n >= 1024 ** 2 else "under 1 MB"
 
 
 def describe(p: dict, limit: int = 4) -> str:

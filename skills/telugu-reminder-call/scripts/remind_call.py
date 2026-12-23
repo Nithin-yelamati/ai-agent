@@ -481,8 +481,8 @@ def main(argv: list[str] | None = None, now: dt.datetime | None = None, runner=r
 
     if args.dry_run:
         print(plan + (f", from {job['from_name']}" if job["from_name"] else "") + ".")
-        print(f"It will say: {WORDS[language][1 if job['from_name'] else 0].format(name=job['from_name'])} "
-              f"{text} {WORDS[language][2]} {text}")
+        said = [WORDS[language][1 if job["from_name"] else 0].format(name=job["from_name"]), text, WORDS[language][2], text]  # noqa: E501
+        print("It will say: " + " / ".join(said) + "  (a short pause at each /)")
         print(f"If nobody answers: {job['retries']} more tr{'y' if job['retries'] == 1 else 'ies'}, "
               f"{job['retry_minutes']} min apart." + ("" if not problem else f"\n(Not ready yet: {problem})"))
         return 0
