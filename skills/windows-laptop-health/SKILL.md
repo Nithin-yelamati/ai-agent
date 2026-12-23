@@ -1,0 +1,39 @@
+---
+name: windows-laptop-health
+description: Find out why a Windows laptop or PC is slow, hot or out of space, with one read-only report (memory, processor, disk space, biggest folders, startup apps, battery health, days since restart, power plan, virus protection), most likely cause first, each with a safe next step. Use when the user says "my laptop is slow", "why is my PC lagging", "what is using my memory", "my disk is full", "check my laptop", "is my battery OK" or asks for a health check of their Windows computer.
+---
+
+# Windows laptop health
+
+One command answers "why is my laptop slow?" in plain English. It only looks; it never closes, changes or deletes
+anything, and it needs no admin rights.
+
+## When to use it
+
+- The user says their Windows laptop or PC is slow, lagging, hot, full, or asks what is using memory, the processor,
+  the disk or the battery.
+- Before suggesting a clean-up, to see what is actually wrong.
+
+Not for Mac or Linux: say so and suggest their own tools (Activity Monitor, `top`, `df -h`).
+
+## How to use it
+
+```bash
+python <skill-dir>/scripts/health.py          # the report, to show or summarise for the user
+python <skill-dir>/scripts/health.py --json   # the same as JSON, if you want to work with the numbers
+python <skill-dir>/scripts/health.py --quick  # skip folder sizes (a few seconds faster)
+```
+
+It takes about 10-15 seconds (`--quick`: about 5). Each problem comes with a "What to do". Tell the user the top one
+or two in a sentence each; don't paste the whole report unless they ask.
+
+## Safety
+
+- The script only reads. If you go on to fix something (close a program, delete files, change startup apps), **ask
+  the user first and name exactly what will change**. Never delete a file the user didn't name; prefer the Recycle Bin.
+- Never close a program without telling the user it may lose unsaved work.
+- The report shows program names and folder sizes, not file contents or personal data.
+
+## Requirements
+
+Windows 10 or 11, Python 3.9+, standard library only (it asks Windows through PowerShell, which every Windows has).

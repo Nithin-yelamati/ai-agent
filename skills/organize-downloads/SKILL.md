@@ -1,0 +1,52 @@
+---
+name: organize-downloads
+description: Tidy a messy Downloads folder (or any folder of loose files) into folders by type such as PDFs, Images, Videos, Documents, Installers and Archives, optionally by month, always with a preview first and a one-command undo. Never deletes anything; also points out exact duplicate files and old installers. Use when the user says "clean up my Downloads", "organize my downloads folder", "sort these files", "my downloads is a mess", or wants files grouped by type.
+---
+
+# Organize Downloads
+
+Sorts the loose files of a folder (the user's Downloads by default) into folders by type. It always shows a preview
+first, does exactly what the preview showed, and can put everything back.
+
+## When to use it
+
+- "Clean up / organize / sort my Downloads", "my Downloads is a mess", "put my files in folders".
+- Any other folder of loose files the user names ("organize D:/Phone photos").
+
+## How to use it (always in this order)
+
+1. **Preview** (moves nothing):
+
+   ```bash
+   python <skill-dir>/scripts/organize.py
+   python <skill-dir>/scripts/organize.py --folder "D:/some folder"     # another folder
+   python <skill-dir>/scripts/organize.py --by-month                    # Images/2026-12, PDFs/2026-11 ...
+   ```
+
+2. **Show the user the preview** in a few lines (how many files go where) and **ask** "Shall I go ahead?".
+3. Only after a clear yes, apply exactly that preview:
+
+   ```bash
+   python <skill-dir>/scripts/organize.py --apply          # (same --folder if one was given)
+   ```
+
+4. If the user doesn't like it: `python <skill-dir>/scripts/organize.py --undo`.
+
+Add `--json` to any of these to get the result as JSON.
+
+## What it does and doesn't do
+
+- Folders: PDFs, Documents, Spreadsheets, Presentations, Images, Videos, Music, Archives, Installers, Code, Other.
+- **Never deletes and never overwrites**: a name that is taken gets "(2)" added.
+- Leaves alone: files still downloading (.crdownload, .part, changed in the last 2 minutes), hidden files, shortcuts,
+  and all sub-folders.
+- Refuses whole drives, the home folder, Windows and program folders, and project folders (with .git, package.json...).
+- `--apply` only works within an hour of the preview, skips any file that changed since, and saves an undo record.
+- Points out exact duplicates and installers older than 30 days. **Don't delete them yourself**: tell the user; delete
+  only the files they name, and only after they say yes.
+
+## Requirements
+
+Python 3.9+, standard library only. Works on Windows, macOS and Linux (on Windows it finds Downloads even when it was
+moved to another drive). The preview and undo records are kept in a hidden `.organize-downloads` folder inside the
+organised folder.
