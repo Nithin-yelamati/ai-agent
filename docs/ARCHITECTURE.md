@@ -177,7 +177,8 @@ no dead air while Gemini thinks.
 - [x] Firestore call logs + transcripts, Twilio signature checks
 - [x] Laptop voice loop (`app/desktop/`): wake word, push-to-talk, follow-ups, interrupting, text mode
 - [x] Answer calls when busy: forward to owner, else take a message + SMS (`app/voice/messages.py`)
-- [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time
+- [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time ("Hey Jarvis" without
+      shouting and the 0.16 s wake-up are in since #85/#86; a session with a headset is still to do)
 - [x] Tested on real calls (Telugu, to others and to the owner): conversation, messages, report to Telegram
 - [ ] Cut call latency (simple mode ~3–4 s per reply): Gemini Live API or faster turn-taking
 - [x] Realtime Telugu: Deepgram Nova-3 `te` (calls + laptop), ElevenLabs `eleven_v3` for the Telugu voice
