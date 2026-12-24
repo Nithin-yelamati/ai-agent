@@ -43,6 +43,8 @@ def no_real_browser_in_front(monkeypatch):
         return
     monkeypatch.setattr(browser, "_foreground_browser", lambda: None)
     monkeypatch.setattr(browser, "default_browser", lambda: None)  # never this laptop's real setting
+    monkeypatch.setattr(browser, "open_browsers", lambda: [])  # nor its real windows
+    monkeypatch.setattr(browser, "_profiles_to_ask", lambda name: [])  # nor its real profiles
     monkeypatch.setattr(browser, "_last_browser", {"name": None})
     monkeypatch.setattr(browser, "_last_youtube", {"query": "", "browser": None, "result": 0})
 

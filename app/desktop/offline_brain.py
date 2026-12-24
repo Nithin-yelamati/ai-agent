@@ -206,6 +206,8 @@ class LocalFirst:
             tool_call = ToolCall(id="offline-brain", name=call["tool"], args=dict(call["args"]))
             log.info("on the laptop, no AI: %s -> %s %s", user_text, tool_call.name, tool_call.args)
             result = await runner._execute(tool_call)
+            if isinstance(result, dict) and result.get("ask_owner"):  # "Which Edge profile should I open ...?"
+                return str(result["ask_owner"])
             if online and isinstance(result, dict) and result.get("error"):
                 log.info("%s failed (%s); the main AI tries", tool_call.name, str(result["error"])[:80])
                 return None

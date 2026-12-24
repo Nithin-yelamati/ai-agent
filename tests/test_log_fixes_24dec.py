@@ -262,17 +262,17 @@ def opened(monkeypatch):
 
     got = []
     monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
-    monkeypatch.setattr(browser, "_open_in", lambda url, name=None, folder=None: got.append(("new", name)) or name)
+    monkeypatch.setattr(browser, "_open_in",
+                        lambda url, name=None, folder=None, remembered=True: got.append(("new", name)) or name)
     monkeypatch.setattr(browser, "_type_into_tab", lambda url, name: got.append(("tab", name)) or True)
     return got
 
 
-def test_a_site_opens_in_the_default_browser_though_brave_was_used_last(monkeypatch, opened):
+def test_with_no_browser_open_the_default_one_starts_though_brave_was_used_last(monkeypatch, opened):
     from app.tools import browser
 
     monkeypatch.setattr(browser, "default_browser", lambda: "edge")
-    monkeypatch.setitem(browser._last_browser, "name", "brave")
-    monkeypatch.setattr(browser, "_foreground_browser", lambda: "brave")  # even with Brave in front
+    monkeypatch.setitem(browser._last_browser, "name", "brave")  # used earlier, closed now
     assert asyncio.run(browser.open_website("Gmail"))["browser"] == "edge" and opened == [("new", "edge")]
 
 
@@ -306,3 +306,58 @@ def test_windows_default_browser_is_read_from_its_prog_id(monkeypatch, prog_id, 
                                  QueryValueEx=lambda key, value: (prog_id, 1))
     monkeypatch.setitem(sys.modules, "winreg", fake)  # never this laptop's registry
     assert real_default_browser() == name
+
+
+# --- an open browser is worked in; one that has to be started asks which profile ---------------------------------
+
+def test_an_open_browser_is_used_though_another_is_the_default(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    monkeypatch.setattr(browser, "open_browsers", lambda: ["brave"])
+    monkeypatch.setattr(browser, "_profiles_to_ask", lambda name: ["Personal", "Work"])  # never asked: Brave is open
+    assert asyncio.run(browser.open_website("Gmail"))["browser"] == "brave" and opened == [("new", "brave")]
+
+
+def test_the_default_wins_when_several_browsers_are_open(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    monkeypatch.setattr(browser, "open_browsers", lambda: ["brave", "edge"])
+    assert asyncio.run(browser.open_website("Gmail"))["browser"] == "edge"
+
+
+def test_an_open_browser_keeps_the_profile_it_has(monkeypatch):
+    from app.tools import browser
+
+    got = {}
+    monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
+    monkeypatch.setattr(browser, "open_browsers", lambda: ["brave"])
+    monkeypatch.setattr(browser, "_open_in", lambda url, name, folder, remembered: got.update(r=remembered) or name)
+    asyncio.run(browser.open_website("Gmail"))
+    assert got["r"] is False  # no --profile-directory: the open window is used
+
+
+def test_no_browser_open_asks_which_profile_and_names_them(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    monkeypatch.setattr(browser, "_profiles_to_ask", lambda name: ["Personal", "Work"])
+    monkeypatch.setattr(browser.profiles, "profiles", lambda name: [{"name": "Personal"}, {"name": "Work"}])
+    monkeypatch.setattr(browser, "_profile_names", lambda found: [p["name"] for p in found])
+    out = asyncio.run(browser.open_website("Gmail"))
+    assert out["ask_owner"] == "Which Edge profile should I open mail.google.com in: Personal or Work?"
+    assert out["profiles"] == ["Personal", "Work"] and "open_browser_profile" in out["error"] and opened == []
+
+
+def test_one_profile_only_just_opens(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    monkeypatch.setattr(browser, "_profiles_to_ask", lambda name: ["Personal"])
+    assert asyncio.run(browser.open_website("Gmail"))["browser"] == "edge" and opened == [("new", "edge")]
+
+
+def test_the_profile_question_is_said_without_the_ai():
+    r = Runner("open_website", answer={"error": "x", "ask_owner": "Which Edge profile should I open: A or B?"})
+    assert say(brain(r), "open gmail") == ["Which Edge profile should I open: A or B?"]

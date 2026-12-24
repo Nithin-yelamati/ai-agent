@@ -895,7 +895,7 @@ class CoordinatorBrain:
                 tc = ToolCall(id="workflow", name=call["tool"], args=dict(call["args"]))
                 result = await runner._execute(tc)
                 if isinstance(result, dict) and result.get("error"):
-                    return False, str(result["error"])
+                    return False, str(result.get("ask_owner") or result["error"])
                 return True, instant_reply([(tc, result)], "en-IN") or step_words(tc.name, result)
             result = await self.routine_coordinator.chat([LLMMessage(
                 role="user", content=f"Do this one step of {self.owner}'s workflow now, and nothing else: {step}")])

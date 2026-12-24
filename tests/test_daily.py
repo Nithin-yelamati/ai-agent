@@ -559,7 +559,7 @@ def test_open_email_follow_ups(monkeypatch):
     monkeypatch.setitem(google._services, "gmail", Gmail())
     monkeypatch.setattr(google, "_recent", {"listed": [], "last": None})
     from app.tools import browser as web
-    monkeypatch.setattr(web, "_open_in", lambda url, b=None: opened.append(url) or "default")
+    monkeypatch.setattr(web, "_open_in", lambda url, b=None, *more: opened.append(url) or "default")
 
     assert "list the emails first" in run(google.open_email())["error"]
     run(google.list_emails())
