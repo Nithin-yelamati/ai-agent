@@ -114,6 +114,9 @@ _H: list[tuple[str, str]] = [
     (r"\b(?:your|jarvis'?s?) (?:window|app|dashboard|panel)\b|\bjarvis (?:window|app|dashboard)\b", "open_jarvis_window"),
     (r"\b(?:invoices?|bills?|receipts?|excel report|spreadsheet|report of)\b|ఇన్వాయిస్|బిల్స్|रसीद|इनवॉइस|रिपोर्ट|రిపోర్ట్",
      "make_report write_email"),
+    (r"\b(?:sheet|spreadsheet|excel|csv|xlsx|column|add up|total (?:of|sales|amount)|by month|per month|each customer)\b|"
+     r"షీట్|ఎక్సెల్|मासिक|शीट|एक्सेल", "summarize_sheet make_report"),
+    (r"\b(?:word file|docx|word document|cover letter|save (?:it|that) as)\b", "save_document"),
     (r"\b(?:resume|cv|cover letter|skills? (?:for|missing)|missing (?:for|skills?)|match (?:this|the) job)\b|రెజ్యూమ్|रिज्यूमे",
      "match_resume_to_job read_page search_jobs"),
     (r"\b(?:ai|gemini|groq|grok|ollama)\b.*\b(?:usage|used|use|left|limit|quota|requests?)\b|\bhow much ai\b|\bai usage\b|"

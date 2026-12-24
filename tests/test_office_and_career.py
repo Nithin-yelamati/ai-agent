@@ -148,3 +148,43 @@ def test_said_at_once_without_a_second_ai_call():
     assert said("export_memory", {"saved_to": "x", "facts": 1, "contacts": 2}) == \
         "Saved 1 fact and 2 contacts to a file on the laptop."
     assert said("make_report", {"file": "a.xlsx", "rows": 1, "total": 5}, "te-IN") is None  # Telugu: the AI words it
+
+
+SALES = [["Date", "Customer", "Amount"], ["2026-01-05", "Ravi", "1,200"], ["14/01/2026", "Sita", "800"],
+         ["3 Feb 2026", "Ravi", "₹ 500"], ["2026-02-20", "Kiran", "2,000.50"], ["2026-03-01", "Sita", "n/a"]]
+
+
+def test_totals_by_month_and_by_customer(tmp_path):
+    sheet = tmp_path / "sales.xlsx"
+    office.write_xlsx(sheet, SALES)  # Jarvis's own Excel writer, read back by its reader
+    rows = office.read_table(sheet)
+    assert rows[1] == ["2026-01-05", "Ravi", "1,200"]
+    by_month = office.summarize(rows, group_by="month")
+    assert by_month["column"] == "Amount" and by_month["total"] == 4500.5
+    assert [(g["name"], g["total"]) for g in by_month["groups"]] == [("Jan 2026", 2000.0), ("Feb 2026", 2500.5)]
+    assert by_month["rows_without_a_number"] == 1  # "n/a" is left out and said
+    by_customer = office.summarize(rows, "amount", "customer")
+    assert [g["name"] for g in by_customer["groups"]] == ["Kiran", "Ravi", "Sita"]  # the biggest first
+    assert "There's no column like 'price'" in office.summarize(rows, "price")["error"]
+
+
+def test_a_csv_and_saving_the_totals(tmp_path, monkeypatch):
+    sheet = tmp_path / "sales.csv"
+    sheet.write_text("\n".join(",".join(f'"{c}"' for c in r) for r in SALES), encoding="utf-8")
+    monkeypatch.setattr(office, "reports_folder", lambda: tmp_path)
+    out = run(office.summarize_sheet(str(sheet), group_by="customer", save=True))
+    assert out["file"] == "sales.csv" and out["total"] == 4500.5 and out["saved_to"].endswith(".xlsx")
+    assert office.month_of("46000") == "Dec 2025"  # Excel's own day numbers
+    assert "Which sheet" in run(office.summarize_sheet("no such sheet anywhere 123"))["error"]
+
+
+def test_word_files(tmp_path, monkeypatch):
+    from app.tools import documents, read_files
+
+    monkeypatch.setattr(documents, "known_folder", lambda name: tmp_path)
+    out = run(documents.save_document("Cover letter for the Python developer role\nDear hiring team,\nI am applying.",
+                                      format="docx"))
+    assert out["saved"] == "Cover letter for the Python developer.docx"
+    text = " ".join(t for _, t in read_files.read(tmp_path / out["saved"]).parts)
+    assert "Dear hiring team" in text and "I am applying" in text
+    assert "Word file" in run(documents.save_document("x", format="rtf"))["error"]

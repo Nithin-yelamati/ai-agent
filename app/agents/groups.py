@@ -51,7 +51,7 @@ GROUPS = [
        "find_file recent_files open_file move_file recycle_bin empty_recycle_bin largest_files open_folder "
        "list_folder copy_file undo_file_change rename_file new_folder delete_file cut_or_copy_file paste_file "
        "find_in_files save_document"),
-    _g("office", "reports from files, and email drafts for them", "make_report"),
+    _g("office", "reports from files and sheets, and email drafts for them", "make_report summarize_sheet"),
     _g("career", "jobs: searching, matching the resume, the jobs applied for",
        "search_jobs open_job_site list_applied_jobs match_resume_to_job"),
     _g("computer doctor", "what is wrong with the laptop and fixing it after a yes; Jarvis's own health",

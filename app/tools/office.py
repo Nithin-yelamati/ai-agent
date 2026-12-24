@@ -228,4 +228,208 @@ def get_tools() -> list[Tool]:
                           "description": "invoices: only invoices / bills / receipts (default); any: every file"},
                     save_as={"type": "string", "enum": ["xlsx", "csv"]}),
              make_report, timeout=90),
+        *_sheet_tools(),
+    ]
+
+
+# ---- totals from a sheet ("total sales by month in this sheet") ------------------------------------------------
+
+_COL = re.compile(r"([A-Z]+)(\d+)")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _col_index(letters: str) -> int:
+    n = 0
+    for ch in letters:
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
+def read_table(path: Path) -> list[list[str]]:
+    """The first sheet of an .xlsx, or a .csv, as rows of text (empty cells kept in their place)."""
+    if path.suffix.lower() == ".csv":
+        with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
+            return [row for row in csv.reader(f) if any(c.strip() for c in row)]
+    from xml.etree import ElementTree
+
+    def tag(e) -> str:
+        return e.tag.rsplit("}", 1)[-1]
+
+    with zipfile.ZipFile(path) as z:
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            shared = ["".join(t.text or "" for t in si.iter() if tag(t) == "t")
+                      for si in ElementTree.fromstring(z.read("xl/sharedStrings.xml")) if tag(si) == "si"]
+        sheets = sorted(n for n in z.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))
+        if not sheets:
+            return []
+        rows = []
+        for row in (r for r in ElementTree.fromstring(z.read(sheets[0])).iter() if tag(r) == "row"):
+            cells: dict[int, str] = {}
+            for c in (c for c in row if tag(c) == "c"):
+                value = "".join(e.text or "" for e in c.iter() if tag(e) in ("v", "t"))
+                if c.get("t") == "s" and value.isdigit() and int(value) < len(shared):
+                    value = shared[int(value)]
+                ref = _COL.match(c.get("r") or "")
+                cells[_col_index(ref.group(1)) if ref else len(cells)] = value
+            if cells and any(v.strip() for v in cells.values()):
+                rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
+            if len(rows) >= 20000:
+                break
+        return rows
+
+
+def number(text: str) -> float | None:
+    t = re.sub(r"[₹$,\s]|rs\.?|inr", "", (text or "").strip(), flags=re.I)
+    try:
+        return float(t) if t else None
+    except ValueError:
+        return None
+
+
+def month_of(text: str) -> str | None:
+    """'2026-03-14', '14/03/2026', '14 Mar 2026', or an Excel day number -> 'Mar 2026'."""
+    t = (text or "").strip()
+    if m := re.match(r"(\d{4})-(\d{1,2})-\d{1,2}", t):
+        return f"{_MONTHS[int(m[2]) - 1]} {m[1]}" if 1 <= int(m[2]) <= 12 else None
+    if m := re.match(r"\d{1,2}[/\-.](\d{1,2})[/\-.](\d{2,4})", t):
+        year = m[2] if len(m[2]) == 4 else "20" + m[2]
+        return f"{_MONTHS[int(m[1]) - 1]} {year}" if 1 <= int(m[1]) <= 12 else None
+    if m := re.match(r"\d{1,2}\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})", t):
+        return f"{m[1].title()} {m[2]}" if m[1].title() in _MONTHS else None
+    if re.fullmatch(r"\d{5}(?:\.\d+)?", t):  # Excel's day number
+        day = dt.date(1899, 12, 30) + dt.timedelta(days=int(float(t)))
+        return f"{_MONTHS[day.month - 1]} {day.year}"
+    return None
+
+
+def _column(header: list[str], said: str) -> int | None:
+    want = (said or "").strip().lower()
+    if not want:
+        return None
+    names = [h.strip().lower() for h in header]
+    for i, name in enumerate(names):
+        if name == want:
+            return i
+    return next((i for i, name in enumerate(names) if want in name or (name and name in want)), None)
+
+
+def summarize(rows: list[list[str]], total: str = "", group_by: str = "") -> dict:
+    if len(rows) < 2:
+        return {"error": "That sheet has no rows under its headings."}
+    header, data = rows[0], rows[1:]
+    numeric = [i for i in range(len(header)) if sum(number(r[i]) is not None for r in data if i < len(r))
+               >= 0.8 * len(data)]
+    col = _column(header, total)
+    if col is None:
+        if total:
+            return {"error": f"There's no column like {total!r}. The columns are: {', '.join(h for h in header if h)}."}
+        if not numeric:
+            return {"error": "No column in it is all numbers, so there's nothing to add up."}
+        col = numeric[-1]  # usually the amount
+    by_month = (group_by or "").strip().lower() in ("month", "months", "monthly", "by month")
+    key = None
+    if by_month:
+        key = next((i for i in range(len(header)) if sum(month_of(r[i]) is not None for r in data if i < len(r))
+                    >= 0.8 * len(data)), None)
+        if key is None:
+            return {"error": "I can't find a column of dates to group by month."}
+    elif group_by:
+        key = _column(header, group_by)
+        if key is None:
+            columns = ", ".join(h for h in header if h)
+            return {"error": f"There's no column like {group_by!r}. The columns are: {columns}."}
+    groups: dict[str, list[float]] = {}
+    skipped = 0
+    for r in data:
+        value = number(r[col]) if col < len(r) else None
+        if value is None:
+            skipped += 1
+            continue
+        name = "all"
+        if key is not None:
+            cell = r[key] if key < len(r) else ""
+            name = (month_of(cell) if by_month else cell.strip()) or "(empty)"
+        groups.setdefault(name, []).append(value)
+    if not groups:
+        return {"error": f"There are no numbers in {header[col]!r}."}
+    if by_month:
+        def when(m: str) -> tuple[str, int]:
+            month, _, year = m.partition(" ")
+            return year, _MONTHS.index(month) if month in _MONTHS else 99
+
+        order = sorted(groups, key=when)
+    else:
+        order = sorted(groups, key=lambda g: -sum(groups[g]))
+    out = {"column": header[col], "total": round(sum(sum(v) for v in groups.values()), 2),
+           "rows": sum(len(v) for v in groups.values())}
+    if key is not None:
+        out["by"] = "month" if by_month else header[key]
+        out["groups"] = [{"name": g, "total": round(sum(groups[g]), 2), "rows": len(groups[g])} for g in order][:24]
+    if skipped:
+        out["rows_without_a_number"] = skipped
+    return out
+
+
+def find_sheet(named: str) -> Path | None:
+    from app.tools import files
+    from app.tools._shell import known_folder
+
+    if named:
+        path = Path(named).expanduser()
+        if path.is_file():
+            return path
+    last = files._recent.get("last")
+    if (not named or named.lower() in ("this", "this sheet", "it", "that")) and isinstance(last, Path) \
+            and last.suffix.lower() in (".xlsx", ".csv"):
+        return last
+    words = [w for w in re.split(r"\W+", (named or "").lower()) if w and w not in ("the", "my", "sheet", "file")]
+    found = []
+    for where in ("documents", "downloads", "desktop"):
+        folder = known_folder(where)
+        if folder is None:
+            continue
+        for path in [*folder.glob("*"), *folder.glob("*/*")][:5000]:
+            if path.suffix.lower() in (".xlsx", ".csv") and all(w in path.stem.lower() for w in words):
+                try:
+                    found.append((path.stat().st_mtime, path))
+                except OSError:
+                    continue
+    return max(found)[1] if found else None
+
+
+async def summarize_sheet(file: str = "", total: str = "", group_by: str = "", save: bool = False) -> dict:
+    path = await asyncio.to_thread(find_sheet, file)
+    if path is None:
+        return {"error": "Which sheet? Name the Excel or CSV file (it should be in Documents, Downloads or Desktop)."}
+    from app.tools import read_files
+
+    if why := read_files.private(path):
+        return {"error": why}
+    try:
+        rows = await asyncio.to_thread(read_table, path)
+    except (OSError, zipfile.BadZipFile, ValueError) as exc:
+        return {"error": f"I couldn't read {path.name}: {str(exc)[:100]}"}
+    out = {"file": path.name, **summarize(rows, total, group_by)}
+    if save and "groups" in out:
+        table = [[out["by"].title(), f"Total {out['column']}", "Rows"],
+                 *[[g["name"], g["total"], g["rows"]] for g in out["groups"]],
+                 ["Total", f"=SUM(B2:B{len(out['groups']) + 1})", out["rows"]]]
+        dest = reports_folder() / f"summary-{path.stem}-{dt.datetime.now():%Y-%m-%d-%H%M%S}.xlsx"
+        await asyncio.to_thread(write_xlsx, dest, table)
+        out["saved_to"] = str(dest)
+    return out
+
+
+def _sheet_tools() -> list[Tool]:
+    return [
+        Tool("summarize_sheet",
+             "Add up a column of an Excel or CSV file, by month or by another column ('total sales by month in "
+             "sales.xlsx', 'how much did each customer pay in this sheet', 'total of the amount column'). Read on the "
+             "laptop. save=true also makes an Excel file of the totals.",
+             params(file={"type": "string", "description": "the file's name or path; 'this' for the one just opened"},
+                    total={"type": "string", "description": "the column to add up; default the amount-like one"},
+                    group_by={"type": "string", "description": "'month', or a column name; empty = one total"},
+                    save={"type": "boolean"}),
+             summarize_sheet, timeout=60),
     ]

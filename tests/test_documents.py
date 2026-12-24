@@ -59,7 +59,7 @@ def test_a_pdf_that_fails_leaves_nothing(home, monkeypatch):
 
 def test_save_document_problems(home):
     assert "What should I save" in run(documents.save_document())["error"]
-    assert "not 'docx'" in run(documents.save_document("x", format="docx"))["error"]
+    assert "not 'rtf'" in run(documents.save_document("x", format="rtf"))["error"]  # docx is a format now
     assert "no folder" in run(documents.save_document("x", folder="Nowhere"))["error"]
 
 
