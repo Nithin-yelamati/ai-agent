@@ -15,6 +15,10 @@ our accents. It trains on the laptop in about a minute; no Colab needed.
    Saves <data dir>/wake_verifier.pkl. Restart Jarvis: it uses the verifier automatically
    (WAKE_VERIFIER=auto). WAKE_VERIFIER=off goes back to the stock model.
 
+Before training, `check` finds silent, quiet or distorted clips; `pack` / `import` move a friend's
+clips between laptops as one zip; `export` makes a dataset for a full custom model on Colab
+(app/desktop/wake_kit.py, docs/WAKE_WORD.md).
+
 Trade-off: the verifier only answers voices it was trained on, so everyone who should be able to
 wake Jarvis must record. A person it misses: record more clips, retrain; or lower
 WAKE_VERIFIER_THRESHOLD.
@@ -207,7 +211,30 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - interacti
     rec.add_argument("--input-device", help="mic name or number")
     sub.add_parser("train", help="train the verifier from everyone's clips")
     sub.add_parser("status", help="show recorded clips and whether a verifier is trained")
+    sub.add_parser("check", help="is every clip usable? (silent, quiet, distorted, too short)")
+    pk = sub.add_parser("pack", help="zip your clips to send to the main laptop")
+    pk.add_argument("--speaker", required=True)
+    im = sub.add_parser("import", help="add a friend's clips zip to this laptop")
+    im.add_argument("zip", type=Path)
+    sub.add_parser("export", help="one dataset zip for training a full model on Colab (docs/WAKE_WORD.md)")
     args = p.parse_args(argv)
+
+    from app.desktop import wake_kit
+
+    if args.command == "check":
+        print(wake_kit.check_text(wake_kit.check()))
+        return
+    if args.command == "pack":
+        print(f"Send this file to Nithin: {wake_kit.pack(args.speaker)}")
+        return
+    if args.command == "import":
+        added = wake_kit.import_zip(args.zip)
+        skipped = added.pop("_skipped")
+        print(f"Added: {added or 'nothing new'}; skipped {skipped}. Next: check, then train.")
+        return
+    if args.command == "export":
+        print(f"Dataset: {wake_kit.export_dataset()} (upload it to the Colab notebook, docs/WAKE_WORD.md)")
+        return
 
     from app.config import get_settings
 
