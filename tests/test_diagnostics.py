@@ -25,6 +25,7 @@ HEALTHY = {
                "drives": [{"letter": "C", "health": "Healthy", "free": 100e9, "size": 500e9}]},
     d._DEVICES: {"broken": []},
     d._UPDATES: {"restart": False, "days": 2},
+    d._SPEED: {"startup": ["OneDrive", "Teams"]},
 }
 GOOD_LEVELS = {"speaker": {"name": "Speaker", "muted": False, "level": 60},
                "microphone": {"name": "Mic", "muted": False, "level": 90}}
@@ -81,10 +82,11 @@ def test_a_healthy_laptop_is_said_in_one_sentence(windows):
     ("files", {"errors": 7}, "7 disk errors"),
     ("devices", {"broken": {"name": "USB camera", "kind": "Camera"}}, "USB camera isn't working"),
     ("updates", {"restart": True}, "updates waiting for a restart"),
+    ("speed", {"startup": [f"App{i}" for i in range(15)]}, "15 apps start with Windows"),
 ])
 def test_each_problem_is_found_and_said_with_what_to_do(windows, part, change, said):
     script = {"security": d._SECURITY, "apps": d._APPS, "audio": d._AUDIO, "files": d._FILES, "devices": d._DEVICES,
-              "updates": d._UPDATES}[part]
+              "updates": d._UPDATES, "speed": d._SPEED}[part]
     windows.answers[script].update(change)
     out = run(d.check_laptop(part))
     assert len(out["problems"]) == 1 and said in out["problems"][0] and out["summary"].startswith("I found one problem: ")
@@ -229,3 +231,31 @@ def test_unreadable_answers_are_empty(monkeypatch):
 
     monkeypatch.setattr(d, "powershell", good)
     assert run(d._ask("x")) == {"a": 1}
+
+
+def test_a_health_score_after_checking_everything(windows):
+    out = run(d.check_laptop())
+    assert out["score"] == 100 and out["summary"].endswith("Health score: 100 out of 100.")
+    windows.answers[d._SPEED]["startup"] = [f"App{i}" for i in range(15)]
+    windows.answers[d._UPDATES]["days"] = 20  # a note: not restarted for 20 days
+    out = run(d.check_laptop())
+    assert out["score"] == 100 - d.SCORE_PROBLEM - d.SCORE_NOTE
+    assert "Health score: 89 out of 100." in out["summary"]
+    assert "open Startup apps settings" in out["fixes_available"]
+    assert "score" not in run(d.check_laptop("speed"))  # one part only: no score
+
+
+def test_the_score_in_telugu_and_hindi(windows):
+    from app.tools import doctor
+
+    for language, said in (("te-IN", "హెల్త్ స్కోర్: 100 కి 100."), ("hi-IN", "हेल्थ स्कोर: 100 में से 100।")):
+        token = doctor.LANGUAGE.set(language)
+        try:
+            assert said in run(d.check_laptop())["summary"]
+        finally:
+            doctor.LANGUAGE.reset(token)
+
+
+def test_speed_is_asked_in_words():
+    assert offline.understands("check the startup apps")
+    assert offline.understands("check the speed")

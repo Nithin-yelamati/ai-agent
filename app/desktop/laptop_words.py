@@ -17,7 +17,8 @@ CHECK_ALL = (
 CHECK_PART = (
     r"(?:check|diagnose|test|check for (?:any )?(?:problems?|issues?|errors?) (?:in|with|on))(?: up)?(?: on)? (?:my |the |all |if )*"
         r"(?P<part>(?:audio|sound|speakers?|headphones?|headset|mic(?:rophone)?|apps|programs|command prompt|cmd|powershell|drivers?|devices|hardware|"
-        r"files|folders|disks?|drives?|hard disk|storage|security|antivirus|firewall|updates|internet connection)(?: (?:and|inputs?|outputs?|folders|files|the|problems?))*)"
+        r"files|folders|disks?|drives?|hard disk|storage|security|antivirus|firewall|updates|internet connection|"
+        r"speed|startup apps)(?: (?:and|inputs?|outputs?|folders|files|the|problems?))*)"
         r"(?: for (?:any )?(?:problems?|issues?|errors?))?")
 ANY_PROBLEM = (
     r"(?:is|are) (?:there )?any (?:problems?|issues?|errors?) (?:with|in|on) (?:my |the |this )?"
@@ -43,7 +44,8 @@ _LOCAL_PARTS = [
     ("internet", r"ఇంటర్నెట్|నెట్\s?వర్క్|వైఫై|इंटरनेट|नेटवर्क|वाईफाई|वाई-फाई|internet|network|wi-?fi"), ("apps", r"(?<![\u0c00-\u0c7f])యాప్(?:స్)?|ప్రోగ్రామ్|ऐप(?:्स)?|प्रोग्राम|\bapps?\b|programs?"),
     ("files", r"ఫైల్|ఫోల్డర్|డ్రైవ్|డిస్క్|స్టోరేజ్|फाइल|फोल्डर|ड्राइव|डिस्क|स्टोरेज|files?|folders?|drives?|disk|storage"),
     ("devices", r"డివైస్|డ్రైవర్|डिवाइस|ड्राइवर|devices?|drivers?"), ("command prompt", r"కమాండ్\s?ప్రాంప్ట్|कमांड\s?प्रॉम्प्ट|command prompt"),
-    ("updates", r"అప్\s?డేట్|अपडेट|updates?")]
+    ("updates", r"అప్\s?డేట్|अपडेट|updates?"),
+    ("speed", r"స్పీడ్|వేగం|స్టార్టప్|स्पीड|स्टार्टअप|\bspeed\b|startup")]
 _FIX = re.compile(
     r"^(?:please |can you |now |ok |okay )*(?:fix|repair|solve|resolve) (?:it|that|them|this|those|these|all(?: of (?:it|them))?|everything|(?:all |the |these |those |my )*(?:problems?|issues?|errors?|laptop|computer))"
     r"(?: (?:in|on|with) (?:my |the |this )?(?:laptop|computer|pc))?(?: please| now)?$"

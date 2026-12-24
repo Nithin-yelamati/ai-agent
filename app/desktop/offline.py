@@ -304,7 +304,8 @@ _PARTS = [  # what's said -> the part of diagnostics.check_laptop
     (r"audio|sound|speaker|headphone|headset|mic|input|output", "audio"),
     (r"app|program|software", "apps"), (r"command prompt|cmd|powershell|terminal", "command prompt"),
     (r"file|folder|disk|drive|storage", "files"), (r"device|driver|hardware", "devices"),
-    (r"update", "updates"), (r"internet|network|wi-?fi", "internet")]
+    (r"update", "updates"), (r"internet|network|wi-?fi", "internet"),
+    (r"speed|startup|start ?up", "speed")]
 
 
 async def _check_laptop(m: re.Match) -> str:
