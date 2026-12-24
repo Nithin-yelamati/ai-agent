@@ -361,3 +361,21 @@ def test_one_profile_only_just_opens(monkeypatch, opened):
 def test_the_profile_question_is_said_without_the_ai():
     r = Runner("open_website", answer={"error": "x", "ask_owner": "Which Edge profile should I open: A or B?"})
     assert say(brain(r), "open gmail") == ["Which Edge profile should I open: A or B?"]
+
+
+def test_the_newer_windows_11_choice_wins(monkeypatch):
+    import contextlib
+    import sys
+
+    places = {"UserChoiceLatest\\ProgId": "ChromeHTML", "UserChoice": "MSEdgeHTM"}
+
+    def open_key(root, path):
+        if not any(path.endswith(p) for p in places):
+            raise OSError
+        return contextlib.nullcontext(next(v for p, v in places.items() if path.endswith(p)))
+
+    fake = types.SimpleNamespace(HKEY_CURRENT_USER=0, OpenKey=open_key, QueryValueEx=lambda key, value: (key, 1))
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    assert real_default_browser() == "chrome"
+    del places["UserChoiceLatest\\ProgId"]  # older Windows: only UserChoice
+    assert real_default_browser() == "edge"

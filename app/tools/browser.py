@@ -83,13 +83,19 @@ def default_browser() -> str | None:
     24 Dec (Jai Surya): everything opens there unless the owner names a browser."""
     try:
         import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
-                            r"\UrlAssociations\https\UserChoice") as key:
-            prog_id = str(winreg.QueryValueEx(key, "ProgId")[0]).lower()
-    except (ImportError, OSError):
+    except ImportError:
         return None
-    return next((name for part, name in _PROG_IDS if part in prog_id), None)
+    base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https"
+    # Newer Windows 11 keeps the choice in UserChoiceLatest and leaves the old UserChoice as it was (24 Dec: Chrome
+    # chosen in Settings, UserChoice still said Edge)
+    for place in (base + r"\UserChoiceLatest\ProgId", base + r"\UserChoiceLatest", base + r"\UserChoice"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, place) as key:
+                prog_id = str(winreg.QueryValueEx(key, "ProgId")[0]).lower()
+        except OSError:
+            continue
+        return next((name for part, name in _PROG_IDS if part in prog_id), None)
+    return None
 
 
 def _open(url: str) -> bool:
