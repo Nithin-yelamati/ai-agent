@@ -1,0 +1,3 @@
+# Server mode (python -m app.server, docs/SERVER_MODE.md): the phone side only, no audio or laptop control.
+-r requirements.txt
+edge-tts  # free backup voice for Telegram voice-note replies
