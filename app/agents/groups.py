@@ -53,7 +53,7 @@ GROUPS = [
        "find_in_files save_document"),
     _g("office", "reports from files and sheets, and email drafts for them", "make_report summarize_sheet"),
     _g("career", "jobs: searching, matching the resume, the jobs applied for",
-       "search_jobs open_job_site list_applied_jobs match_resume_to_job"),
+       "search_jobs open_job_site list_applied_jobs match_resume_to_job rank_jobs"),
     _g("computer doctor", "what is wrong with the laptop and fixing it after a yes; Jarvis's own health",
        "check_laptop fix_laptop scan_for_viruses system_usage disk_space self_check what_went_wrong open_jarvis_log "
        "ai_usage_today"),

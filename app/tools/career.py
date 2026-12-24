@@ -3,7 +3,8 @@
 
     "how well does my resume match this job?"        -> match_resume_to_job(job=<the job text, e.g. from read_page>)
     "what skills am I missing for this role?"        -> the same: `missing` lists them
-    "write a cover letter for it"                    -> the AI writes it from `matched` and the job, as a draft
+    "write a cover letter for it"                    -> the AI writes it from `matched`, save_document keeps it as Word
+    "which of these jobs suit me best"               -> rank_jobs: the same job twice merged, applied ones marked
 
 The resume is the newest file called resume or CV (PDF, Word, text) in Documents, Downloads or Desktop, or the one the
 owner names. Its text is read here and compared with the job's by a list of skills: nothing is sent anywhere by this
@@ -107,14 +108,75 @@ async def match_resume_to_job(job: str, resume: str = "") -> dict:
     return {"resume": path.name, **compare(text, job)}
 
 
+def _key(job: dict) -> str:
+    def plain(t: str) -> str:
+        t = re.sub(r"\b(?:pvt|private|ltd|limited|inc|llp|technologies|solutions|india|the)\b", " ", (t or "").lower())
+        return " ".join(re.findall(r"[a-z0-9]+", t))
+    return f"{plain(job.get('title', ''))}|{plain(job.get('company', ''))}"
+
+
+def rank(jobs: list[dict], resume_text: str, applied: list[str]) -> dict:
+    """The same job posted twice is one; jobs already applied to are marked; the rest by how well they match."""
+    seen: dict[str, dict] = {}
+    for job in jobs:
+        if not isinstance(job, dict) or not (job.get("title") or "").strip():
+            continue
+        key = _key(job)
+        if key in seen:
+            seen[key]["also_listed"] = seen[key].get("also_listed", 1) + 1
+            continue
+        seen[key] = dict(job)
+    done = [a.lower() for a in applied]
+    ranked = []
+    for job in seen.values():
+        about = " ".join(str(job.get(k, "")) for k in ("title", "description", "skills"))
+        match = compare(resume_text, about) if resume_text else {"match_percent": None, "missing": []}
+        entry = {**{k: job[k] for k in ("title", "company", "location", "link") if job.get(k)},
+                 "match_percent": match["match_percent"], "missing": match["missing"][:5]}
+        if job.get("also_listed"):
+            entry["listed_times"] = job["also_listed"]
+        if any(job["title"].lower() in a and (not job.get("company") or job["company"].lower() in a) for a in done):
+            entry["already_applied"] = True
+        ranked.append(entry)
+    ranked.sort(key=lambda j: (bool(j.get("already_applied")), -(j["match_percent"] or 0)))
+    real = [j for j in jobs if isinstance(j, dict) and (j.get("title") or "").strip()]
+    return {"jobs": ranked[:20], "duplicates_merged": len(real) - len(seen)}
+
+
+async def rank_jobs(jobs: list[dict], resume: str = "") -> dict:
+    from app.tools import jobs as job_tools
+    from app.tools import read_files
+
+    path = await asyncio.to_thread(find_resume, resume)
+    text = ""
+    if path is not None and not read_files.private(path):
+        doc = await asyncio.to_thread(read_files.read, path)
+        text = "" if doc.problem else "\n".join(t for _, t in doc.parts)
+    applied = [str(j.get("job", "")) for j in job_tools.APPLIED.load().get("jobs", [])]
+    out = rank(jobs or [], text, applied)
+    if not text:
+        out["note"] = "No resume found, so the jobs aren't ranked by match: save one called resume or CV in Documents."
+    return out
+
+
 def get_tools() -> list[Tool]:
     return [
         Tool("match_resume_to_job",
              "How well the owner's resume fits a job: the skills the job asks for that the resume has, the ones it's "
              "missing, a match percent and the years asked ('does my resume match this job', 'what am I missing for "
              "this role'). Give the job description (read_page first for a job page). Read on the laptop; nothing is "
-             "applied for. For a cover letter, write a draft from `matched` and the job; never send it unasked.",
+             "applied for. For a cover letter or a resume tailored to the job, write it from `matched` and the job and keep "
+             "it with save_document format=docx (a Word file); never send it unasked.",
              params(["job"], job={"type": "string", "description": "the job description text"},
                     resume={"type": "string", "description": "a resume file name or path; default the newest resume/CV"}),
              match_resume_to_job, timeout=60),
+        Tool("rank_jobs",
+             "After search_jobs: the jobs found, with the same job posted twice merged, the ones already applied to "
+             "marked, and the rest ranked by how well the owner's resume matches ('which of these jobs suit me "
+             "best'). Pass each job's title, company, location and any description or skills shown.",
+             params(["jobs"], jobs={"type": "array", "items": {"type": "object", "properties": {
+                 "title": {"type": "string"}, "company": {"type": "string"}, "location": {"type": "string"},
+                 "description": {"type": "string"}, "link": {"type": "string"}}}},
+                 resume={"type": "string", "description": "a resume file; default the newest resume/CV"}),
+             rank_jobs, timeout=60),
     ]

@@ -188,3 +188,24 @@ def test_word_files(tmp_path, monkeypatch):
     text = " ".join(t for _, t in read_files.read(tmp_path / out["saved"]).parts)
     assert "Dear hiring team" in text and "I am applying" in text
     assert "Word file" in run(documents.save_document("x", format="rtf"))["error"]
+
+
+def test_jobs_ranked_with_duplicates_merged_and_applied_marked():
+    jobs = [{"title": "Python Developer", "company": "Acme Pvt Ltd", "description": "Python, FastAPI, Docker, AWS"},
+            {"title": "python developer", "company": "ACME", "description": "same job, posted again"},
+            {"title": "Java Developer", "company": "Beta", "description": "Java, Spring, SQL"},
+            {"title": "Data Analyst", "company": "Gamma", "description": "Python, SQL, Excel, Power BI"},
+            {"title": ""}, "not a job"]
+    resume = "Python, SQL, pandas, FastAPI, Git, Excel"
+    out = career.rank(jobs, resume, applied=["Java Developer at Beta (naukri)"])
+    assert out["duplicates_merged"] == 1
+    titles = [j["title"] for j in out["jobs"]]
+    assert titles == ["Data Analyst", "Python Developer", "Java Developer"]  # the best match first, applied last
+    assert out["jobs"][1]["listed_times"] == 2 and out["jobs"][2]["already_applied"] is True
+    assert "Docker" in out["jobs"][1]["missing"]
+
+
+def test_jobs_without_a_resume(monkeypatch):
+    monkeypatch.setattr(career, "find_resume", lambda named="": None)
+    out = run(career.rank_jobs([{"title": "Tester", "company": "X"}]))
+    assert out["jobs"][0]["match_percent"] is None and "No resume found" in out["note"]

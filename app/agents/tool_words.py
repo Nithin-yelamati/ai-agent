@@ -118,7 +118,8 @@ _H: list[tuple[str, str]] = [
      r"షీట్|ఎక్సెల్|मासिक|शीट|एक्सेल", "summarize_sheet make_report"),
     (r"\b(?:word file|docx|word document|cover letter|save (?:it|that) as)\b", "save_document"),
     (r"\b(?:resume|cv|cover letter|skills? (?:for|missing)|missing (?:for|skills?)|match (?:this|the) job)\b|రెజ్యూమ్|रिज्यूमे",
-     "match_resume_to_job read_page search_jobs"),
+     "match_resume_to_job read_page search_jobs rank_jobs save_document"),
+    (r"\b(?:jobs?|openings|vacanc\w+)\b.*\b(?:suit|best|match|rank|which)\b|\b(?:best|suitable) jobs?\b", "rank_jobs search_jobs"),
     (r"\b(?:ai|gemini|groq|grok|ollama)\b.*\b(?:usage|used|use|left|limit|quota|requests?)\b|\bhow much ai\b|\bai usage\b|"
      r"\b(?:requests?|quota) (?:left|remaining)\b|ఏఐ ఎంత|एआई कितना", "ai_usage_today"),
     (r"\b(?:quit|exit|close|shut down) (?:yourself|jarvis)\b", "quit_jarvis"),
