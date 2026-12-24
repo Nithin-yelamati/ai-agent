@@ -106,6 +106,13 @@ class SingleInstance:
             self._sock = None
 
 
+def _open_panel() -> None:
+    from app.desktop import panel
+
+    if not panel.open_window():
+        log.info("the Jarvis window isn't running (PANEL=off, or still starting)")
+
+
 class Controls:
     """Shared between the tray (its own thread) and the assistant loop."""
 
@@ -183,6 +190,7 @@ class Tray:
 
         menu = pystray.Menu(
             pystray.MenuItem(lambda _i: STATE_TEXT.get(self.state, "Jarvis"), None, enabled=False),
+            pystray.MenuItem("Open Jarvis", lambda icon, item: _open_panel()),
             pystray.MenuItem("Stop everything now", lambda icon, item: self.controls.stop_now.set()),
             pystray.MenuItem(mute_text, on_mute),
             pystray.MenuItem("Repair sound", lambda icon, item: self.controls.repair_sound.set()),

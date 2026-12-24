@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1c2430; --muted: #5b6676; --line: #e3e7ee;
+    --accent: #2563eb; --accent-text: #ffffff; --good: #15803d; --warn: #b45309; --bad: #b91c1c;
+    --chip: #eef2f8; --shadow: 0 1px 2px rgba(16, 24, 40, .06);
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f141b; --panel: #161d27; --text: #e6ebf2; --muted: #9aa6b6; --line: #263142;
+    --accent: #60a5fa; --accent-text: #0b1220; --good: #4ade80; --warn: #fbbf24; --bad: #f87171;
+    --chip: #1d2735; --shadow: none;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--panel);
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0 8px 0 0; letter-spacing: .3px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.idle { background: var(--good); } .dot.listening { background: var(--accent); animation: pulse 1.2s infinite; }
+  .dot.responding { background: var(--warn); } .dot.muted { background: var(--bad); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.listening { animation: none; } }
+  #state { color: var(--muted); min-width: 160px; }
+  .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+           border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.stop { background: var(--bad); color: #fff; border-color: var(--bad); font-weight: 600; }
+  .layout { display: flex; min-height: calc(100vh - 57px); }
+  nav { width: 210px; padding: 16px 10px; border-right: 1px solid var(--line); background: var(--panel); flex: none; }
+  nav button { display: block; width: 100%; text-align: left; border: 0; margin: 2px 0; background: transparent; }
+  nav button[aria-current="page"] { background: var(--chip); font-weight: 600; }
+  main { flex: 1; padding: 22px 26px; max-width: 980px; }
+  h2 { font-size: 20px; margin: 0 0 14px; }
+  h3 { font-size: 15px; margin: 18px 0 8px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .card .label { color: var(--muted); font-size: 13px; }
+  .card .value { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .muted { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; }
+  .r1 { color: var(--good); } .r2 { color: var(--text); } .r3 { color: var(--warn); } .r4 { color: var(--bad); }
+  #log { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; height: 52vh; overflow-y: auto; }
+  .msg { margin: 8px 0; max-width: 80%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; }
+  .msg.me { margin-left: auto; background: var(--accent); color: var(--accent-text); }
+  .msg.jarvis { background: var(--chip); }
+  form.row { display: flex; gap: 8px; margin-top: 10px; }
+  input[type=text], input[type=number] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--text); }
+  input[type=text] { flex: 1; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .note { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .error { color: var(--bad); }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; margin: 8px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  @media (max-width: 760px) { nav { width: 150px; } main { padding: 16px; } #state { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot" aria-hidden="true"></span>
+  <h1>Jarvis</h1>
+  <span id="state" role="status" aria-live="polite">Starting...</span>
+  <span class="spacer"></span>
+  <button id="mute" type="button">Mute</button>
+  <button id="theme" type="button" aria-label="Switch between light and dark">Dark</button>
+  <button id="stop" class="stop" type="button" title="Stops speaking, running work and any question waiting for a yes">Stop everything</button>
+</header>
+<div class="layout">
+  <nav aria-label="Screens">
+    <button data-screen="home" aria-current="page">Home</button>
+    <button data-screen="chat">Chat</button>
+    <button data-screen="activity">Activity</button>
+    <button data-screen="memory">Memory and permissions</button>
+    <button data-screen="performance">Performance</button>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+const STATE_WORDS = {idle: 'Ready: say "Hey Jarvis"', listening: "Listening...", responding: "Answering...",
+                     muted: "Muted: not listening", starting: "Starting..."};
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const chat = [];
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {"X-Jarvis-Token": TOKEN, "Content-Type": "application/json"}});
+  const data = await res.json().catch(() => ({error: "No answer from Jarvis."}));
+  if (!res.ok && !data.error) data.error = data.detail || "That didn't work.";
+  return data;
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("#theme").textContent = theme === "dark" ? "Light" : "Dark";
+  localStorage.setItem("jarvis-theme", theme);
+}
+setTheme(new URLSearchParams(location.search).get("theme") || localStorage.getItem("jarvis-theme") ||
+         (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("#theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+$("#stop").onclick = async () => { const r = await api("/api/stop", {method: "POST"}); flash(r.error || "Stopped everything."); };
+$("#mute").onclick = async () => { await api("/api/mute", {method: "POST"}); refresh(); };
+
+function flash(text) { $("#state").textContent = text; setTimeout(refresh, 1500); }
+
+async function refresh() {
+  const s = await api("/api/status");
+  if (s.error) { $("#state").textContent = s.error; return s; }
+  $("#dot").className = "dot " + s.state;
+  $("#state").textContent = STATE_WORDS[s.state] || s.state;
+  $("#mute").textContent = s.muted ? "Unmute" : "Mute";
+  return s;
+}
+
+const screens = {
+  async home() {
+    const s = await refresh();
+    const ai = Object.entries(s.ai_today || {});
+    const used = ai.length ? ai.map(([n, p]) => `${esc(n)} ${p.calls}${p.limit ? " of about " + p.limit : ""}`).join(", ") : "none yet";
+    const keys = Object.entries(s.keys || {});
+    return `<h2>Home</h2>
+      <div class="cards">
+        <div class="card"><div class="label">Now</div><div class="value">${esc(STATE_WORDS[s.state] || s.state)}</div></div>
+        <div class="card"><div class="label">AI requests today</div><div class="value">${ai.reduce((n, [, p]) => n + p.calls, 0)}</div>
+          <div class="muted">${used}</div></div>
+        <div class="card"><div class="label">Memory</div><div class="value">${s.memory?.on ? "On" : "Off"}</div>
+          <div class="muted">${s.memory?.keep_days ? "Forgets facts after " + s.memory.keep_days + " days" : "Keeps facts until you say forget"}</div></div>
+      </div>
+      <h3>Set up</h3>
+      <table><tr><th>Key in .env</th><th></th></tr>${keys.map(([k, on]) => `<tr><td>${esc(k)}</td><td>${on ? '<span class="r1">set</span>' : '<span class="muted">empty</span>'}</td></tr>`).join("")}</table>
+      <p class="note">Say "Hey Jarvis", or type on the Chat screen. Stop everything stops speaking, running work and any question waiting for your yes.</p>`;
+  },
+  async chat() {
+    setTimeout(() => $("#text")?.focus(), 0);
+    return `<h2>Chat</h2><div id="log" aria-live="polite">${chat.map(m => `<div class="msg ${m.who}">${esc(m.text)}</div>`).join("") ||
+      '<p class="muted">Type a request, as you would say it: "open notepad", "how much AI did you use today", "check my laptop".</p>'}</div>
+      <form class="row" id="send"><input type="text" id="text" aria-label="Your request" autocomplete="off" placeholder="Type to Jarvis">
+      <button class="primary" type="submit">Send</button></form>
+      <p class="note">Anything that sends, deletes or switches off still asks first: answer "yes" or "no" here.</p>`;
+  },
+  async activity() {
+    const a = await api("/api/activity?hours=24");
+    if (a.error) return `<h2>Activity</h2><p class="error">${esc(a.error)}</p>`;
+    const rows = (a.activity || []).map(i => `<tr><td>${esc(i.when.slice(11))}</td><td>${esc(i.tool.replaceAll("_", " "))}</td>
+      <td>${esc(Object.values(i.details || {}).join(", ")).slice(0, 120)}</td><td>${i.worked ? '<span class="r1">done</span>' : '<span class="r4">' + esc(i.problem || "failed") + "</span>"}</td></tr>`).join("");
+    return `<h2>Activity, last 24 hours</h2>${rows ? `<table><tr><th>When</th><th>What</th><th>Details</th><th>Result</th></tr>${rows}</table>` : `<p class="muted">${esc(a.note || "Nothing yet.")}</p>`}
+      ${a.total > (a.shown || 0) ? `<p class="note">${a.shown} of ${a.total} shown.</p>` : ""}`;
+  },
+  async memory() {
+    const [m, t] = await Promise.all([api("/api/memory"), api("/api/tools")]);
+    const facts = (m.facts || []).map(f => `<tr><td>${esc(f.text)}</td><td class="muted">${esc(f.saved)}</td>
+      <td><button type="button" data-forget="${esc(f.id)}">Forget</button></td></tr>`).join("");
+    const groups = (t.groups || []).map(g => `<details><summary>${esc(g.name)} <span class="chip r${g.highest_risk}">up to level ${g.highest_risk}</span></summary>
+      <p class="muted">${esc(g.does)}</p><table><tr><th>Tool</th><th>Level</th><th>Asks first</th></tr>
+      ${g.tools.map(x => `<tr><td>${esc(x.name.replaceAll("_", " "))}</td><td class="r${x.risk}">${x.risk}: ${esc(t.levels[x.risk])}</td><td>${x.asks_first ? "yes" : ""}</td></tr>`).join("")}</table></details>`).join("");
+    return `<h2>Memory and permissions</h2>
+      ${m.error ? `<p class="error">${esc(m.error)}</p>` : `<div class="row">
+        <button type="button" id="memtoggle">${m.on ? "Switch memory off" : "Switch memory on"}</button>
+        <label>Forget facts after <input type="number" id="days" min="0" max="3650" value="${m.keep_days || 0}" style="width:90px"> days (0 = never)</label>
+        <button type="button" id="savedays">Save</button>
+        <button type="button" id="export">Export to a file</button></div>
+        <p class="note" id="memnote">${m.on ? "On: Jarvis remembers what you ask it to, and uses it." : "Off: nothing new is saved or used. Contacts stay."} Passwords, PINs, OTPs and card or Aadhaar numbers are never saved.</p>
+        ${facts ? `<table><tr><th>Remembered</th><th>Saved</th><th></th></tr>${facts}</table>` : '<p class="muted">Nothing remembered yet.</p>'}`}
+      <h3>What each group of tools can do</h3>
+      <p class="muted">Level 1 only reads, 2 is easy to take back, 3 leaves the laptop (a message, a form, a call), 4 is destructive. Every level 3 and 4 tool asks first, apart from messages to your own phone.</p>${groups}`;
+  },
+  async performance() {
+    const p = await api("/api/performance");
+    if (p.error || !p.requests) return `<h2>Performance</h2><p class="muted">${esc(p.error || "No requests in the log yet.")}</p>`;
+    const t = s => s && s.count ? `${s.median.toFixed(1)} s typical, ${s.p95.toFixed(1)} s for the slowest 5%` : "none";
+    return `<h2>Performance, last ${p.days} days</h2><p class="muted">From Jarvis's own log: ${p.requests} requests. Nothing is sent anywhere.</p>
+      <table>
+        <tr><td>First answer without the AI</td><td>${t(p.first_answer_without_ai_s)}</td></tr>
+        <tr><td>First answer with the AI</td><td>${t(p.first_answer_with_ai_s)}</td></tr>
+        <tr><td>Voice starts after the answer</td><td>${t(p.voice_start_s)}</td></tr>
+        <tr><td>Commands the laptop does by itself</td><td>${Math.round(100 * p.commands_done_by_laptop_rules_now)}%</td></tr>
+        <tr><td>Replies saying it didn't work</td><td>${(100 * p.failed_replies).toFixed(1)}%</td></tr>
+        <tr><td>Wake word</td><td>${esc(Object.entries(p.wake_word || {}).map(([k, v]) => k.replace("_", " ") + " " + v).join(", "))}</td></tr>
+      </table><p class="note">The same numbers: python -m app.desktop.benchmark</p>`;
+  },
+};
+
+async function show(name) {
+  document.querySelectorAll("nav button").forEach(b => b.toggleAttribute("aria-current", b.dataset.screen === name));
+  if (document.querySelector(`nav button[data-screen="${name}"]`)) document.querySelector(`nav button[data-screen="${name}"]`).setAttribute("aria-current", "page");
+  const main = $("#main");
+  main.innerHTML = '<p class="muted">Loading...</p>';
+  main.innerHTML = await screens[name]();
+  wire(name);
+}
+
+function wire(name) {
+  if (name === "chat") {
+    const log = $("#log"); log.scrollTop = log.scrollHeight;
+    $("#send").onsubmit = async e => {
+      e.preventDefault();
+      const text = $("#text").value.trim();
+      if (!text) return;
+      chat.push({who: "me", text}); $("#text").value = "";
+      await show("chat");
+      const r = await api("/api/chat", {method: "POST", body: JSON.stringify({text})});
+      chat.push({who: "jarvis", text: r.reply || r.error});
+      show("chat");
+    };
+  }
+  if (name === "memory") {
+    document.querySelectorAll("[data-forget]").forEach(b => b.onclick = async () => {
+      await api("/api/memory/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); show("memory"); });
+    if ($("#memtoggle")) $("#memtoggle").onclick = async () => {
+      const on = $("#memtoggle").textContent.includes("on");
+      await api("/api/memory/choice", {method: "POST", body: JSON.stringify({on})}); show("memory"); };
+    if ($("#savedays")) $("#savedays").onclick = async () => {
+      const r = await api("/api/memory/choice", {method: "POST", body: JSON.stringify({keep_days: Number($("#days").value)})});
+      $("#memnote").textContent = r.error || "Saved."; };
+    if ($("#export")) $("#export").onclick = async () => {
+      const r = await api("/api/memory/export", {method: "POST"});
+      $("#memnote").textContent = r.error || `Saved ${r.facts} facts and ${r.contacts} contacts to ${r.saved_to}`; };
+  }
+}
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.screen));
+setInterval(refresh, 1000);
+show(screens[location.hash.slice(1)] ? location.hash.slice(1) : "home");  // "#memory" opens that screen
+</script>
+</body>
+</html>

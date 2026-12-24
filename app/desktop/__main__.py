@@ -348,6 +348,12 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
                                options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
+    from app.desktop import panel
+
+    try:  # Jarvis's own window (tray: Open Jarvis); the voice works the same without it
+        await panel.PANEL.attach(assistant, brain, controls)
+    except Exception:
+        log.exception("the Jarvis window couldn't start")
     real_brain = _unwrap(brain)
     if hasattr(real_brain, "announce"):
         # slow requests finish in the background and are announced when done ("On it, sir"); when the owner

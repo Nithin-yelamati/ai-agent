@@ -121,7 +121,8 @@ def test_tray_menu_mute_and_quit(monkeypatch, tmp_path):
     tray = Tray(controls, tmp_path / "x.log").start()
     icon = tray._icon
     assert tray.available and icon.running
-    status, stop, mute, repair, _open_log, quit_item = icon.menu.items
+    status, window, stop, mute, repair, _open_log, quit_item = icon.menu.items
+    assert window.text == "Open Jarvis"
     assert not status.enabled
     repair.action(icon, repair)
     assert controls.repair_sound.is_set()

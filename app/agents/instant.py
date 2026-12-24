@@ -171,6 +171,7 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "list_reminders": lambda a, r: _reminders(r.get("reminders")),
     "disk_space": lambda a, r: _drives(r.get("drives")),
     "ai_usage_today": lambda a, r: r.get("said"),
+    "open_jarvis_window": lambda a, r: "Opening my window." if r.get("opened") else None,
     "make_report": lambda a, r: (f"Done: {r['rows']} file{'s' * (r['rows'] != 1)} in {r['file']}"
                                  + (f", {r['total']:,.2f} in all" if r.get("total") else "")
                                  + (f"; {len(r['without_a_total'])} without a total I could read"
