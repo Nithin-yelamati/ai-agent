@@ -1078,6 +1078,9 @@ class OfflineFallbackBrain:
         from app.desktop import whatsapp_local, window_words
 
         local = ctx.direction == "local"
+        named = getattr(self.primary, "workflow_named", None)
+        if local and not locked and callable(named) and (done := await named(text)) is not None:
+            return done  # "start my development environment": the owner's own steps, without the AI choosing
         if local and (asked := laptop_words.local(text)):
             if locked:
                 return LOCKED_HELP

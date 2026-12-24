@@ -66,6 +66,7 @@ GROUPS = [
        "find_contact delete_contact save_nickname"),
     _g("workflow", "routines, and telling the owner when long work is done",
        "create_routine list_routines delete_routine suggest_routines run_routine_now recent_activity "
+       "create_workflow run_workflow list_workflows delete_workflow "
        "call_me_when_download_done "
        "call_me_when_program_done run_and_call_me list_watches cancel_watch"),
 ]

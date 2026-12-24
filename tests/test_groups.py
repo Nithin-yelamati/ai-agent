@@ -24,6 +24,12 @@ def every_tool() -> set[str]:
     names |= {t.name for t in memory_tools(Memory(InMemoryStore()))}
     names |= {t.name for t in routine_tools(InMemoryRoutineStore(), "owner", run_now)}
     names |= {t.name for t in activity.get_tools()}
+    from app.brain.workflows import WorkflowStore, workflow_tools
+
+    async def step(s):
+        return True, ""
+
+    names |= {t.name for t in workflow_tools(WorkflowStore(), step, lambda s: None)}
     return names
 
 

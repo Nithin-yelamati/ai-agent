@@ -31,7 +31,7 @@ LEAVES_THE_LAPTOP = frozenset({
 DESTRUCTIVE = frozenset({
     "delete_file", "empty_recycle_bin", "shutdown_computer", "restart_computer", "sleep_computer",
     "forget_everything", "fix_laptop", "delete_contact", "delete_note", "cancel_event", "remove_todo", "close_app",
-    "close_tab", "quit_jarvis", "delete_whatsapp_message",
+    "close_tab", "quit_jarvis", "delete_whatsapp_message", "delete_workflow",
 })
 # Level 3 without a question, and why it's safe:
 WITHOUT_ASKING = {
