@@ -149,8 +149,13 @@ class BackupLLM:
                 "name": t["name"], "description": t.get("description", ""),
                 "parameters": t.get("parameters") or {"type": "object", "properties": {}}}} for t in tools]
         errors = []
+        from app.agents import ai_usage
+
         for p in self.providers[:1] if only_first else self.providers:
             if self._rests(p, ""):
+                continue
+            if ai_usage.capped(p.name):  # the owner's own cap for today
+                errors.append(f"{p.name}: today's cap reached")
                 continue
             await self._drop_retired(p)
             for model in list(p.models)[:1] if only_first else list(p.models):

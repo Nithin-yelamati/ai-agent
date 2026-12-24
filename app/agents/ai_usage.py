@@ -7,6 +7,11 @@ runs out, and the owner can ask "how much AI did you use today?".
 Free tiers are not unlimited (Gemini's allowed about 500 requests a day per project in Dec 2026). AI_DAILY_LIMITS in
 .env sets the limits known for each provider, for example ``AI_DAILY_LIMITS=gemini=500,groq=1000``; a provider with
 no limit set is only counted. Nothing here is sent anywhere: the file is <data dir>/ai_usage.json and keeps 30 days.
+
+Caps the owner sets (AI_DAILY_CAPS=gemini=400): once a provider has answered that many times today it isn't asked
+again until tomorrow (capped() is asked before every request), so the backup or the laptop's own rules answer.
+Prices (AI_PRICES=gemini=0.10/0.40,groq=0.15/0.60: dollars per million tokens in/out) give an estimate of the cost,
+per day and per request; with no price set a provider counts as free.
 """
 
 from __future__ import annotations
@@ -46,6 +51,48 @@ def limits() -> dict[str, int]:
         if name.strip() and n.strip().isdigit():
             out[name.strip().lower()] = int(n)
     return out
+
+
+def _pairs(name: str) -> dict[str, str]:
+    out = {}
+    for part in os.environ.get(name, "").split(","):
+        key, _, value = part.partition("=")
+        if key.strip() and value.strip():
+            out[key.strip().lower()] = value.strip()
+    return out
+
+
+def caps() -> dict[str, int]:
+    return {k: int(v) for k, v in _pairs("AI_DAILY_CAPS").items() if v.isdigit()}
+
+
+def prices() -> dict[str, tuple[float, float]]:
+    out = {}
+    for name, value in _pairs("AI_PRICES").items():
+        given, _, taken = value.partition("/")
+        try:
+            out[name] = (float(given), float(taken or given))
+        except ValueError:
+            continue
+    return out
+
+
+def used_today(name: str, today: date | None = None) -> int:
+    day = (today or date.today()).isoformat()
+    with _lock:
+        models = _load(_path()).get(day, {})
+    return sum(int(c.get("calls", 0)) for m, c in models.items() if provider(m) == name)
+
+
+def capped(name: str, today: date | None = None) -> bool:
+    """Has the owner's daily cap for this provider been reached? (No cap set: never.)"""
+    cap = caps().get(name)
+    return cap is not None and used_today(name, today) >= cap
+
+
+def cost(provider_name: str, tokens_in: int, tokens_out: int) -> float | None:
+    price = prices().get(provider_name)
+    return None if price is None else (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
 
 
 def _path() -> Path:
@@ -103,10 +150,17 @@ def day_summary(day: date | None = None) -> dict:
         p = providers.setdefault(provider(model), {"calls": 0, "in": 0, "out": 0})
         for k in ("calls", "in", "out"):
             p[k] += int(c.get(k, 0))
+    owner_caps = caps()
     for name, p in providers.items():
         if name in known:
             p["limit"] = known[name]
             p["left"] = max(0, known[name] - p["calls"])
+        if name in owner_caps:
+            p["cap"] = owner_caps[name]
+            p["capped"] = p["calls"] >= owner_caps[name]
+        if (spent := cost(name, p["in"], p["out"])) is not None:
+            p["cost_usd"] = round(spent, 4)
+            p["cost_per_request_usd"] = round(spent / max(1, p["calls"]), 5)
     return {"day": when, "providers": providers, "models": models}
 
 
@@ -128,6 +182,10 @@ async def ai_usage_today(day: str = "") -> dict:
         part = f"{name.title()} {p['calls']} requests"
         if "limit" in p:
             part += f" of about {p['limit']} ({p['left']} left)"
+        if p.get("capped"):
+            part += f", stopped at your cap of {p['cap']}"
+        if "cost_usd" in p:
+            part += f", about ${p['cost_usd']:.2f}"
         parts.append(part)
     return {"day": summary["day"], "calls": sum(p["calls"] for p in summary["providers"].values()),
             "providers": summary["providers"], "said": "; ".join(parts) + "."}

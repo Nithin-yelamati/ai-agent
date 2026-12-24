@@ -4,6 +4,8 @@ import asyncio
 import json
 from datetime import date
 
+import pytest
+
 from app.agents import ai_usage, backup_llm
 from app.agents.base import LLMResponse, UsageTracker
 from app.tools._shell import data_dir
@@ -85,3 +87,35 @@ def test_the_words_point_to_it():
     for said in ("how much AI did you use today", "how many Gemini requests are left", "what's my AI usage"):
         assert "ai_usage_today" in hinted(said)[:3], said
     assert "ai_usage_today" not in hinted("use the laptop")
+
+
+def test_the_owners_cap_stops_a_provider_for_the_day(monkeypatch):
+    monkeypatch.setenv("AI_DAILY_CAPS", "gemini=3, groq=x")
+    assert ai_usage.caps() == {"gemini": 3}
+    for _ in range(2):
+        ai_usage.record("gemini-3.5-flash-lite", 10, 1)
+    assert not ai_usage.capped("gemini")
+    ai_usage.record("gemini-3.5-flash-lite", 10, 1)
+    assert ai_usage.capped("gemini") and not ai_usage.capped("groq")
+    said = asyncio.run(ai_usage.ai_usage_today())["said"]
+    assert "stopped at your cap of 3" in said
+
+
+def test_gemini_isnt_asked_after_the_cap(monkeypatch):
+    from app.agents import gemini
+
+    monkeypatch.setenv("AI_DAILY_CAPS", "gemini=1")
+    ai_usage.record("gemini-3.5-flash-lite")
+    llm = object.__new__(gemini.GeminiLLM)
+    llm.temperature, llm.thinking = 0.3, None
+    with pytest.raises(gemini.OutForToday):
+        asyncio.run(llm.generate(system="", messages=[], tools=[]))
+
+
+def test_cost_estimate_only_with_prices(monkeypatch):
+    ai_usage.record("gemini-3.5-flash-lite", 1_000_000, 100_000)
+    assert "cost_usd" not in ai_usage.day_summary()["providers"]["gemini"]  # no price: free
+    monkeypatch.setenv("AI_PRICES", "gemini=0.10/0.40")
+    p = ai_usage.day_summary()["providers"]["gemini"]
+    assert p["cost_usd"] == 0.14 and p["cost_per_request_usd"] == 0.14
+    assert "about $0.14" in asyncio.run(ai_usage.ai_usage_today())["said"]
