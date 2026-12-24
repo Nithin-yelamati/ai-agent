@@ -345,7 +345,11 @@ class ToolLoopAgent:
             return {"error": unasked}
         from app.agents import limits
 
+        if (twice := limits.duplicate(call.name, args)) is not None:  # exactly this was just sent
+            log.warning("%s: %s refused, the same message was just sent", self.name, call.name)
+            return twice
         if (capped := limits.check(call.name)) is not None:  # too many sends this hour: stop a runaway
+            limits.forget_last(call.name)
             log.warning("%s: %s refused, hourly send limit reached", self.name, call.name)
             return capped
         started = time.monotonic()
@@ -356,6 +360,9 @@ class ToolLoopAgent:
             out = tool.handler(**args)
             if inspect.isawaitable(out):
                 out = await asyncio.wait_for(out, timeout=tool.timeout)
+        except asyncio.CancelledError:  # interrupted: the question still stands, so its "yes" may send it after all
+            limits.forget_last(call.name)
+            raise
         except TimeoutError:
             outcome["error"] = f"{call.name} timed out"
             limits.refund(call.name)
