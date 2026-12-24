@@ -56,7 +56,7 @@ GROUPS = [
        "search_jobs open_job_site list_applied_jobs match_resume_to_job rank_jobs"),
     _g("computer doctor", "what is wrong with the laptop and fixing it after a yes; Jarvis's own health",
        "check_laptop fix_laptop scan_for_viruses system_usage disk_space self_check what_went_wrong open_jarvis_log "
-       "ai_usage_today"),
+       "ai_usage_today check_for_updates update_jarvis"),
     _g("research", "news, weather and asking other AIs on their websites",
        "get_weather get_news morning_briefing ask_ai_website copy_ai_answer"),
     _g("productivity", "notes, to-dos, reminders, alarms, the calendar and memory",

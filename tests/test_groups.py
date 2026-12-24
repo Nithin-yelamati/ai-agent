@@ -30,6 +30,9 @@ def every_tool() -> set[str]:
         return True, ""
 
     names |= {t.name for t in workflow_tools(WorkflowStore(), step, lambda s: None)}
+    from app.desktop import updates
+
+    names |= {t.name for t in updates.get_tools()}
     return names
 
 

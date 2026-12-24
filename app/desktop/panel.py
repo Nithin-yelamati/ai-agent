@@ -430,6 +430,20 @@ def make_app(panel: Panel, port: int) -> FastAPI:
         guard(request)
         return await panel.fix()
 
+    @app.get("/api/updates")
+    async def updates_check(request: Request):
+        guard(request)
+        from app.desktop import updates
+
+        return await updates.check_for_updates()
+
+    @app.post("/api/updates")
+    async def updates_apply(request: Request):
+        guard(request)
+        from app.desktop import updates
+
+        return await updates.update_jarvis()
+
     @app.get("/api/performance")
     async def performance(request: Request):
         guard(request)

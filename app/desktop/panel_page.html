@@ -206,6 +206,8 @@ const screens = {
       <h3>Shortcuts</h3>
       <table><tr><td>Talk (like "Hey Jarvis")</td><td>${esc(s.talk_key || "off")}</td></tr>
         <tr><td>Stop everything</td><td>${esc(s.stop_key || "off")}</td></tr></table>
+      <h3>Updates</h3><div class="row"><button type="button" id="updcheck">Check for updates</button></div>
+      <div id="updates"></div>
       <p class="note" id="setnote"></p>`;
   },
   async performance() {
@@ -274,6 +276,18 @@ function wire(name) {
     };
   }
   if (name === "settings") {
+    $("#updcheck").onclick = async () => {
+      $("#updates").innerHTML = '<p class="muted">Asking GitHub...</p>';
+      const u = await api("/api/updates");
+      if (u.error) { $("#updates").innerHTML = `<p class="error">${esc(u.error)}</p>`; return; }
+      $("#updates").innerHTML = `<p>${esc(u.say)}</p>${u.whats_new.length ? "<ul>" + u.whats_new.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>" : ""}
+        ${u.new_changes ? '<button class="primary" type="button" id="updgo">Update now</button>' : ""}`;
+      if ($("#updgo")) $("#updgo").onclick = async () => {
+        if (!confirm("Update Jarvis now? It needs a restart afterwards.")) return;
+        const r = await api("/api/updates", {method: "POST"});
+        $("#updates").innerHTML = `<p class="${r.error ? "error" : ""}">${esc(r.error || r.say)}</p>`;
+      };
+    };
     document.querySelectorAll("[data-lang]").forEach(b => b.onclick = async () => {
       const r = await api("/api/settings/language", {method: "POST", body: JSON.stringify({language: b.dataset.lang})});
       if (r.error) $("#setnote").textContent = r.error; else show("settings"); });

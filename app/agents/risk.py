@@ -21,6 +21,7 @@ READ_ONLY = frozenset({
     "morning_briefing", "get_news", "get_weather", "radio_status", "recent_files", "recall", "self_check",
     "system_usage", "web_look", "youtube_choices", "what_went_wrong", "read_screen", "read_aloud",
     "recycle_bin", "list_applied_jobs", "get_busy_status", "get_call_result", "list_messages", "get_my_details",
+    "check_for_updates",
 })
 LEAVES_THE_LAPTOP = frozenset({
     "send_sms", "send_whatsapp", "send_whatsapp_to", "send_whatsapp_file", "send_email", "reply_email",

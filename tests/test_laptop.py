@@ -740,7 +740,8 @@ def test_laptop_tools_follow_the_contract():
                      "set_wifi", "submit_form", "send_now", "rename_file", "delete_file",
                      "press_on_page", "run_and_call_me",  # running a command asks first
                      "empty_recycle_bin",  # files gone for good: asks first
-                     "delete_whatsapp_message"}  # a sent message deleted: asks first
+                     "delete_whatsapp_message",  # a sent message deleted: asks first
+                     "update_jarvis"}  # a new version: asks first
 
 
 def test_laptop_agent_opens_an_app(monkeypatch, windows):
