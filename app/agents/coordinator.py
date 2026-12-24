@@ -699,6 +699,22 @@ def covered(agents: list[Agent], tools: dict[str, Tool]) -> frozenset[str]:
                      if a.name in OWN_HANDS and getattr(a, "tools", None) and set(a.tools) <= set(tools))
 
 
+def default_agents(container, llm, usage, owner: str) -> list[Agent]:
+    """The specialists the brain hands work to. In server mode (app/server) there is no laptop to
+    control, so the laptop agent is left out: the brain never offers to open an app on a cloud machine."""
+    from app.agents.communication import CommunicationAgent
+    from app.agents.daily import DailyAgent
+    from app.agents.web import WebAgent
+    from app.config import server_mode
+
+    agents: list[Agent] = [CommunicationAgent(container, llm, usage)]
+    if not server_mode():
+        from app.agents.laptop import LaptopAgent
+
+        agents.append(LaptopAgent(llm, usage, owner=owner))
+    return agents + [DailyAgent(llm, usage, owner=owner), WebAgent(llm, usage, owner=owner)]
+
+
 class CoordinatorBrain:
     """Implements the `Brain` contract (app/contracts.py) on top of the Coordinator."""
 
@@ -759,16 +775,9 @@ class CoordinatorBrain:
         def agents() -> list[Agent]:
             # Built on first use: the voice container itself creates this brain, so asking for
             # the container here (instead of in from_settings) avoids a loop.
-            from app.agents.communication import CommunicationAgent
-            from app.agents.daily import DailyAgent
-            from app.agents.laptop import LaptopAgent
-            from app.agents.web import WebAgent
             from app.voice.container import get_container
 
-            return [CommunicationAgent(get_container(), specialist, usage),
-                    LaptopAgent(specialist, usage, owner=settings.owner_name),
-                    DailyAgent(specialist, usage, owner=settings.owner_name),
-                    WebAgent(specialist, usage, owner=settings.owner_name)]
+            return default_agents(get_container(), specialist, usage, settings.owner_name)
 
         if settings.use_firestore:
             from app.db.firebase import get_firestore
