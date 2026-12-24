@@ -402,6 +402,7 @@ MUST_SAY = {
     "play_youtube": r"play|song|music|video|youtube|watch|listen|put on|movie|trailer|sing|bhajan|ప్లే|పాట|వీడియో|యూట్యూబ్|పెట్టు|పెట్టండి|వినిపించ|చూడ|"  # noqa: E501
                     r"चला|गाना|गाने|गीत|वीडियो|यूट्यूब|बजा|लगा|सुना|paata|pata|gaana|gana|baja|chala|laga|pettu",
     "remember": r"remember|save|note|keep in mind|don'?t forget|గుర్తు|సేవ్|నోట్|याद|सेव|नोट|yaad|gurthu",
+    "delete_whatsapp_message": r"delete|remove|unsend|erase|take (?:it )?back|డిలీట్|తీసేయ్|తీసెయ్|తొలగించ|हटा|डिलीट|मिटा",
 }
 
 

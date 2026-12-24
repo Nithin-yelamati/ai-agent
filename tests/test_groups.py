@@ -40,6 +40,6 @@ def test_what_each_group_can_reach():
     reach = {g.name: groups.highest_risk(g) for g in groups.GROUPS}
     assert reach["research"] == 3  # asking an AI website sends the owner's question there
     assert reach["career"] == 2 and reach["office"] == 2  # opening job sites; a report is a new file
-    assert reach["communication"] == 3 and reach["document"] == 4 and reach["desktop"] == 4
+    assert reach["communication"] == 4 and reach["document"] == 4 and reach["desktop"] == 4  # deleting a message
     assert all(g.does for g in groups.GROUPS)
     assert risk.level("make_report") == 2

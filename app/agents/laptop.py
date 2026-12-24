@@ -30,6 +30,7 @@ from app.tools import (
     screen,
     social,
     system,
+    whatsapp_delete,
     when_done,
     windows,
 )
@@ -179,7 +180,7 @@ def laptop_tools() -> list[Tool]:
             + when_done.get_tools() + activity.get_tools() + health.get_tools() + diagnostics.get_tools()
             + windows.get_tools()
             + dialogs.get_tools() + jarvis_self.get_tools() + read_files.get_tools() + office.get_tools()
-            + career.get_tools())
+            + career.get_tools() + whatsapp_delete.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

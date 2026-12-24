@@ -443,6 +443,15 @@ def _click(x: int, y: int) -> None:
     ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)  # left up
 
 
+def _right_click(x: int, y: int) -> None:
+    """Right-click at screen pixels (a message's own menu in WhatsApp)."""
+    import ctypes
+
+    _move(x, y)
+    ctypes.windll.user32.mouse_event(0x0008, 0, 0, 0, 0)  # right down
+    ctypes.windll.user32.mouse_event(0x0010, 0, 0, 0, 0)  # right up
+
+
 def _window() -> str:
     from app.tools.keyboard import _window as window
 

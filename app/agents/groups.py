@@ -45,7 +45,8 @@ GROUPS = [
     _g("communication", "WhatsApp, email, messages and calls, always asked first before anything is sent",
        "send_whatsapp open_whatsapp_chat send_whatsapp_to read_whatsapp send_whatsapp_file send_now list_emails "
        "read_email open_email reply_email send_email write_email send_written_email send_to_my_phone "
-       "send_file_to_my_phone place_call send_sms set_busy get_busy_status list_messages get_call_result"),
+       "send_file_to_my_phone place_call send_sms set_busy get_busy_status list_messages get_call_result "
+       "delete_whatsapp_message"),
     _g("document", "finding, opening, reading and organising files and folders",
        "find_file recent_files open_file move_file recycle_bin empty_recycle_bin largest_files open_folder "
        "list_folder copy_file undo_file_change rename_file new_folder delete_file cut_or_copy_file paste_file "
