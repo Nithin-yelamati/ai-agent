@@ -1,0 +1,150 @@
+{"text": "open notepad for me", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "could you launch calculator", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "start spotify please", "tool": "open_app", "args": {"name": "Spotify"}}
+{"text": "close the calculator", "tool": "close_app", "args": {"name": "Calculator"}}
+{"text": "shut paint", "tool": "close_app", "args": {"name": "Paint"}}
+{"text": "go to chrome", "tool": "switch_to_app", "args": {"name": "Chrome"}}
+{"text": "bring up word", "tool": "switch_to_app", "args": {"name": "Word"}}
+{"text": "turn the volume up a bit", "tool": "change_volume", "args": {"by": 10}}
+{"text": "make it quieter", "tool": "change_volume", "args": {"by": -20}}
+{"text": "set volume to 35", "tool": "set_volume", "args": {"level": 35}}
+{"text": "volume 70 percent", "tool": "set_volume", "args": {"level": 70}}
+{"text": "mute the sound", "tool": "toggle_mute"}
+{"text": "brightness 40", "tool": "set_brightness", "args": {"level": 40}}
+{"text": "put the brightness at 80 percent", "tool": "set_brightness", "args": {"level": 80}}
+{"text": "what time is it now", "tool": "get_time"}
+{"text": "tell me the time", "tool": "get_time"}
+{"text": "whats the weather in chennai", "tool": "get_weather", "args": {"city": "Chennai"}}
+{"text": "will it rain in pune today", "tool": "get_weather", "args": {"city": "Pune"}}
+{"text": "search for cheap flights to goa", "tool": "web_search", "args": {"query": "cheap flights to goa"}}
+{"text": "google the meaning of serendipity", "tool": "web_search", "args": {"query": "the meaning of serendipity"}}
+{"text": "play arijit singh songs on youtube", "tool": "play_youtube", "args": {"query": "arijit singh songs"}}
+{"text": "put on some rain sounds", "tool": "play_youtube", "args": {"query": "rain sounds"}}
+{"text": "open youtube", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "open instagram in brave", "tool": "open_website", "args": {"site": "Instagram", "browser": "Brave"}}
+{"text": "take a screenshot", "tool": "take_screenshot"}
+{"text": "lock my laptop", "tool": "lock_screen"}
+{"text": "turn wifi on", "tool": "set_wifi", "args": {"on": true}}
+{"text": "switch off bluetooth", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "is bluetooth on", "tool": "radio_status"}
+{"text": "which apps are open", "tool": "list_open_apps"}
+{"text": "set an alarm for 5:30 am", "tool": "set_alarm", "args": {"time": "05:30"}}
+{"text": "wake me up at 7", "tool": "set_alarm", "args": {"time": "07:00"}}
+{"text": "remind me in 15 minutes to drink water", "tool": "set_reminder", "args": {"text": "drink water", "in_minutes": 15}}
+{"text": "what reminders do i have", "tool": "list_reminders"}
+{"text": "add buy milk to my to-do list", "tool": "add_todo", "args": {"text": "buy milk"}}
+{"text": "show my to do list", "tool": "list_todos"}
+{"text": "read what's on the screen", "tool": "read_screen"}
+{"text": "find my aadhaar card pdf", "tool": "find_file", "args": {"query": "aadhaar card pdf"}}
+{"text": "shut down the laptop", "tool": "shutdown_computer"}
+{"text": "restart the computer", "tool": "restart_computer"}
+{"text": "put the laptop to sleep", "tool": "sleep_computer"}
+{"text": "cancel the shutdown", "tool": "cancel_shutdown"}
+{"text": "what's on my calendar tomorrow", "tool": "list_events", "args": {"day": "tomorrow"}}
+{"text": "any new emails", "tool": "list_emails"}
+{"text": "type hello how are you", "tool": "type_text", "args": {"text": "hello how are you"}}
+{"text": "notepad open cheyyi", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "calculator open chey ra", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "chrome close cheyyi", "tool": "close_app", "args": {"name": "Chrome"}}
+{"text": "volume penchu", "tool": "change_volume", "args": {"by": 20}}
+{"text": "volume taggiyyi konchem", "tool": "change_volume", "args": {"by": -10}}
+{"text": "volume 50 pettu", "tool": "set_volume", "args": {"level": 50}}
+{"text": "brightness 30 pettu ra", "tool": "set_brightness", "args": {"level": 30}}
+{"text": "time entha ayyindi", "tool": "get_time"}
+{"text": "hyderabad lo weather ela undi", "tool": "get_weather", "args": {"city": "Hyderabad"}}
+{"text": "screenshot teeyi", "tool": "take_screenshot"}
+{"text": "wifi off cheyyi", "tool": "set_wifi", "args": {"on": false}}
+{"text": "bluetooth on cheyyi ra", "tool": "set_bluetooth", "args": {"on": true}}
+{"text": "laptop lock cheyyi", "tool": "lock_screen"}
+{"text": "youtube open cheyyi", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "telugu songs vinipinchu", "tool": "play_youtube", "args": {"query": "telugu songs"}}
+{"text": "udayam 6 ki alarm pettu", "tool": "set_alarm", "args": {"time": "06:00"}}
+{"text": "laptop shutdown cheyyi", "tool": "shutdown_computer"}
+{"text": "restart chey ra", "tool": "restart_computer"}
+{"text": "sound mute cheyyi", "tool": "toggle_mute"}
+{"text": "ee screen lo emundi chadavu", "tool": "read_screen"}
+{"text": "ye apps open lo unnayi", "tool": "list_open_apps"}
+{"text": "vscode ki vellu", "tool": "switch_to_app", "args": {"name": "VS Code"}}
+{"text": "notepad khol do", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "calculator kholo", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "chrome band karo", "tool": "close_app", "args": {"name": "Chrome"}}
+{"text": "awaaz badhao", "tool": "change_volume", "args": {"by": 20}}
+{"text": "awaaz kam karo", "tool": "change_volume", "args": {"by": -20}}
+{"text": "volume 40 kar do", "tool": "set_volume", "args": {"level": 40}}
+{"text": "brightness 60 karo", "tool": "set_brightness", "args": {"level": 60}}
+{"text": "kitne baje hai", "tool": "get_time"}
+{"text": "delhi ka mausam kaisa hai", "tool": "get_weather", "args": {"city": "Delhi"}}
+{"text": "screenshot le lo", "tool": "take_screenshot"}
+{"text": "wifi band karo", "tool": "set_wifi", "args": {"on": false}}
+{"text": "bluetooth chalu karo", "tool": "set_bluetooth", "args": {"on": true}}
+{"text": "laptop lock kar do", "tool": "lock_screen"}
+{"text": "youtube kholo", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "kishore kumar ke gaane bajao", "tool": "play_youtube", "args": {"query": "kishore kumar ke gaane"}}
+{"text": "subah 6 baje ka alarm laga do", "tool": "set_alarm", "args": {"time": "06:00"}}
+{"text": "laptop restart karo", "tool": "restart_computer"}
+{"text": "mute kar do", "tool": "toggle_mute"}
+{"text": "screen padh ke sunao", "tool": "read_screen"}
+{"text": "kaun se apps khule hain", "tool": "list_open_apps"}
+{"text": "word pe jao", "tool": "switch_to_app", "args": {"name": "Word"}}
+{"text": "shutdown kar do laptop", "tool": "shutdown_computer"}
+{"text": "నోట్‌ప్యాడ్ ఓపెన్ చేయి", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "కాలిక్యులేటర్ ఓపెన్ చేయండి", "tool": "open_app", "args": {"name": "Calculator"}}
+{"text": "క్రోమ్ మూసేయ్", "tool": "close_app", "args": {"name": "Chrome"}}
+{"text": "వాల్యూమ్ పెంచండి", "tool": "change_volume", "args": {"by": 20}}
+{"text": "వాల్యూమ్ తగ్గించు", "tool": "change_volume", "args": {"by": -20}}
+{"text": "సమయం ఎంత", "tool": "get_time"}
+{"text": "స్క్రీన్‌షాట్ తీయి", "tool": "take_screenshot"}
+{"text": "వైఫై ఆన్ చేయి", "tool": "set_wifi", "args": {"on": true}}
+{"text": "బ్లూటూత్ ఆఫ్ చేయండి", "tool": "set_bluetooth", "args": {"on": false}}
+{"text": "ల్యాప్‌టాప్ లాక్ చేయి", "tool": "lock_screen"}
+{"text": "యూట్యూబ్ ఓపెన్ చేయి", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "ల్యాప్‌టాప్ షట్ డౌన్ చేయి", "tool": "shutdown_computer"}
+{"text": "ల్యాప్‌టాప్ రీస్టార్ట్ చేయండి", "tool": "restart_computer"}
+{"text": "ఏ యాప్స్ ఓపెన్ ఉన్నాయి", "tool": "list_open_apps"}
+{"text": "సౌండ్ మ్యూట్ చేయి", "tool": "toggle_mute"}
+{"text": "नोटपैड खोलो", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "क्रोम बंद करो", "tool": "close_app", "args": {"name": "Chrome"}}
+{"text": "आवाज़ बढ़ाओ", "tool": "change_volume", "args": {"by": 20}}
+{"text": "आवाज़ कम करो", "tool": "change_volume", "args": {"by": -20}}
+{"text": "कितने बजे हैं", "tool": "get_time"}
+{"text": "स्क्रीनशॉट लो", "tool": "take_screenshot"}
+{"text": "वाईफाई बंद करो", "tool": "set_wifi", "args": {"on": false}}
+{"text": "ब्लूटूथ चालू करो", "tool": "set_bluetooth", "args": {"on": true}}
+{"text": "लैपटॉप लॉक करो", "tool": "lock_screen"}
+{"text": "यूट्यूब खोलो", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "लैपटॉप बंद कर दो", "tool": "shutdown_computer"}
+{"text": "लैपटॉप रीस्टार्ट करो", "tool": "restart_computer"}
+{"text": "म्यूट कर दो", "tool": "toggle_mute"}
+{"text": "कौन से ऐप्स खुले हैं", "tool": "list_open_apps"}
+{"text": "ఓపెన్ నోట్‌ప్యాడ్", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "క్లోజ్ క్రోమ్", "tool": "close_app", "args": {"name": "Chrome"}}
+{"text": "టేక్ ఏ స్క్రీన్‌షాట్", "tool": "take_screenshot"}
+{"text": "లాక్ ది ల్యాప్‌టాప్", "tool": "lock_screen"}
+{"text": "టర్న్ ఆఫ్ వైఫై", "tool": "set_wifi", "args": {"on": false}}
+{"text": "ఓపెన్ యూట్యూబ్", "tool": "open_website", "args": {"site": "YouTube"}}
+{"text": "వాట్ ఈజ్ ది టైం", "tool": "get_time"}
+{"text": "ok jarvis um open notepad", "tool": "open_app", "args": {"name": "Notepad"}}
+{"text": "hey jarvis can you please just mute it", "tool": "toggle_mute"}
+{"text": "jarvis jarvis volume up", "tool": "change_volume", "args": {"by": 20}}
+{"text": "please please take a screenshot jarvis", "tool": "take_screenshot"}
+{"text": "bro quickly lock the laptop ra", "tool": "lock_screen"}
+{"text": "don't open notepad", "tool": "none"}
+{"text": "do not shut down the laptop", "tool": "cancel_shutdown"}
+{"text": "open notepad and then type hello", "tool": "none"}
+{"text": "why is my laptop so slow", "tool": "none"}
+{"text": "how do i take a screenshot on windows", "tool": "none"}
+{"text": "what is the volume of a sphere", "tool": "none"}
+{"text": "tell me a joke", "tool": "none"}
+{"text": "who won the match yesterday", "tool": "none"}
+{"text": "i closed chrome by mistake", "tool": "none"}
+{"text": "the wifi was off all day", "tool": "none"}
+{"text": "explain how bluetooth works", "tool": "none"}
+{"text": "can you hear me", "tool": "none"}
+{"text": "what did you do today", "tool": "none"}
+{"text": "thank you jarvis", "tool": "none"}
+{"text": "నోట్‌ప్యాడ్ ఓపెన్ చేయకు", "tool": "none"}
+{"text": "क्रोम बंद मत करो", "tool": "none"}
+{"text": "wifi enduku pani cheyyatledu", "tool": "none"}
+{"text": "shutdown cheyyakandi", "tool": "none"}
+{"text": "send hello to amma on whatsapp", "tool": "none"}
+{"text": "delete all my files", "tool": "none"}

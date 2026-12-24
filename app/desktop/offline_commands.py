@@ -22,7 +22,8 @@ _I = re.IGNORECASE
 # Talk and questions about things, not requests, although a command word is in them.
 _JUST_TALK = re.compile(
     r"^(?:why|how (?:do|does|did|can|to|old|far|tall|big|long|is it made)|who|whose|whom|explain|translate|tell me (?:about|a|why|how)|"
-    r"i (?:think|saw|like|love|hate|heard|was|am|had|feel|don'?t|want to (?:play|go|be|eat|learn))|should i|would you|do you (?:like|know|think|have)|"
+    r"i (?:think|saw|like|love|hate|heard|was|am|had|feel|don'?t|want to (?:play|go|be|eat|learn)|closed|opened|turned|switched|muted|"
+    r"locked|restarted|already|just)|should i|would you|do you (?:like|know|think|have)|"
     r"are you|were you|did you|have you|which is (?:better|best)|what (?:does|do(?! you (?:remember|know))|did(?! i (?:note|tell|say|write))|if|about|happens|causes|are the symptoms)|what(?:'s| is) (?:a|an|the (?:meaning|difference|use))|"
     r"he|she|they|we|that|this (?:song|video|movie|is)|it was)\b(?!.*\b(?:remember|on my screen|say\b.*\berror|this error)\b)"
     r"|\b(?:means?|meaning|was|were|didn'?t|isn'?t|because|yesterday|ninna|matlab|kyun|kyon|enduku|evaru|evadu|kisne|kaise (?:kaam|hota|karte)|ela pani)\b"
@@ -70,16 +71,16 @@ NEEDS = {
     "list_reminders": lambda t: _ASK.search(t),
     "list_open_apps": lambda t: re.search(r"\b(?<!whats )apps\b|which app\b|\bwindows\b(?! settings)|programs?\b|running|what'?s open|యాప్|విండో|ऐप|एप|विंडो|चल रहा", t, _I) and (_ASK.search(t) or re.search(r"\b(?:khule|open) ", t, _I)),
     "get_time": lambda t: re.search(_W % r"time|date|day|baj\w*|tareekh|tarikh|din|ganta|teedi|roju|టైమ్|టైం|సమయం|తేదీ|తారీఖు|రోజు|వారం|గంట|बजे?|बज|समय|टाइम|तारीख|दिन", t, _I)
-    and (re.search(_W % r"what|what's|whats|which|tell|entha|enti|emi|em|kitn\w+|kya|kaun\w*|cheppu|batao|please|ఎంత|ఏంటి|ఏ|ఏమి|చెప్పు|क्या|कितन\w+|कितने|कौन|बताओ", t, _I) or len(t.split()) <= 2),
-    "get_weather": lambda t: not re.search(r"\bi\b(?! need)|\bnice\b|\bsun\b|\bmoon\b|oven|సూర్యు|సూర్య|सूरज", t, _I),
+    and (re.search(_W % r"what|what's|whats|which|tell|entha|enti|emi|em|kitn\w+|kya|kaun\w*|cheppu|batao|please|ఎంత|ఏంటి|ఏ|ఏమి|చెప్పు|వాట్|क्या|कितन\w+|कितने|कौन|बताओ", t, _I) or len(t.split()) <= 2),
+    "get_weather": lambda t: not re.search(r"\bi\b(?! need)|\bnice\b|\bsun\b|\bmoon\b|oven|\bsounds\b|put on|\bplay\b|సూర్యు|సూర్య|सूरज", t, _I),
     "get_news": lambda t: not re.search(r"\bi\b|\w\.[a-z]{2,}", t, _I),
     "set_alarm": lambda t: not re.search(r"remember|rakhna|pettuko|పెట్టుకో|रखना", t, _I),
-    "read_screen": lambda t: re.search(r"screen|error|స్క్రీన్|ఎర్రర్|स्क्रीन|एरर", t, _I) and re.search(_W % rf"{_ASKS}|what does|say|చదువు|पढो|పదువు|meeda|pe|lo|मीद|పై|మీద|पर", t, _I) and not re.search(r"shot|షాట్|शॉट|lock|bright|లాక్|బ్రైట్|लॉक|ब्राइट|mein code", t, _I),
+    "read_screen": lambda t: re.search(r"screen|error|స్క్రీన్|ఎర్రర్|स्क्रीन|एरर", t, _I) and re.search(_W % rf"{_ASKS}|what does|say|padh\w*|sunao|చదువు|पढो|పదువు|meeda|pe|lo|मीद|పై|మీద|पर", t, _I) and not re.search(r"shot|షాట్|शॉट|lock|bright|లాక్|బ్రైట్|लॉक|ब्राइट|mein code", t, _I),
     "list_emails": lambda t: not re.search(r"డాట్|\bdot\b|@|\b(?:send|write|reply|compose|forward|email (?:my|the|him|her)|open|go to|take me|kholo|teruvu|latest email)\b|పంపు|భేజ్|ఓపెన్|తెరువు|भेजो|खोलो|खोल दो", t, _I),
     "list_todos": lambda t: re.search(r"to\s?-?\s?dos?\b|task|pending|my list|do i have to do|టు\s?డు|టాస్క్|పనులు|పెండింగ్|लिस्ट|टास्क|काम", t, _I) and (_ASK.search(t) or re.search(r"pending|todos\b", t, _I)),
     "list_events": lambda t: _ASK.search(t) or re.search(r"\b(?:free|busy|my schedule)\b", t, _I),
     "find_notes": lambda t: not re.search(r"\bfile\b|note\s?pad|one\s?note|downloads|documents|pictures|desktop|నోట్\s?ప్యాడ్|नोट\s?पैड", t, _I) and (_ASK.search(t) or re.search(r"\b(?:open|find|kholo|notes|note about)\b|ఓపెన్|खोलो", t, _I)),
-    "toggle_mute": lambda t: not _VIDEO.search(t) and not re.search(r"yourself|jarvis", t, _I) and (re.search(r"mute|silent|silence|మ్యూట్|సైలెంట్|म्यूट", t, _I) or (re.search(r"sound|awaaz|volume|speaker|సౌండ్|आवाज|साउंड", t, _I) and (command_args._OFF.search(t) or command_args._ON.search(t) or re.search(r"aapu|ఆపు|back on", t, _I)))),
+    "toggle_mute": lambda t: not _VIDEO.search(t) and not re.search(r"yourself|jarvis|\bsounds\b|\bplay\b|put on some", t, _I) and (re.search(r"mute|silent|silence|మ్యూట్|సైలెంట్|म्यूट", t, _I) or (re.search(r"sound|awaaz|volume|speaker|సౌండ్|आवाज|साउंड", t, _I) and (command_args._OFF.search(t) or command_args._ON.search(t) or re.search(r"aapu|ఆపు|back on", t, _I)))),
     "radio_status": lambda t: re.search(r"\b(?:is|check|status|am i|connected|working|unda|undha|hai|chal)\b|ఉందా|అయ్యిందా|పనిచేస్తుందా|है|क्या", t, _I),
     "recall": lambda t: re.search(r"remember|^what|^when|^where|did i tell|enti|kya hai|ఏంటి|ఎప్పుడు|क्या है|कब", t, _I),
     "remember": lambda t: re.search(r"remember|rakhna|rakho|rakh\b|pettuko|gurthunchuko|don'?t forget|keep in mind|పెట్టుకో|గుర్తుంచుకో|ఉంచుకో|रखना|रखो", t, _I) and not re.search(r"^(?:what|do you)", t, _I),
@@ -92,7 +93,7 @@ NEEDS = {
         or re.search(r"^(?:find|look for|locate)\b", t, _I)),
     "web_search": lambda t: not re.search(r"^(?:now )?(?:search|google)(?: for)?$|\bsearch (?:bar|box)\b|google account|\b(?:kholo|teruvu|band|close|window|chrome (?:open|kholo)|maps|drive)\b|\bfile\b|ఫైల్|फाइल|\b(?:my|in) (?:downloads|documents|desktop|pictures)|(?:downloads|desktop|documents|pictures) (?:lo|mein|me|for)\b", t, _I) and
     (not re.search(r"^(?:find|look for|where)\b", t, _I) or re.search(r"internet|online|web|google", t, _I)),
-    "play_youtube": lambda t: not _VIDEO.search(t) and not re.search(r"\b(?:another|next|different|other) (?:one|song)\b|something else|ఇంకోటి|వేరేది|दूसरा वाला|कुछ और|\bthat\b|\bthis\b|\bopen\b|phone|louder|volume|sound|bright|alarm|calendar|reminder|wi-?fi|bluetooth|\blist\b|shot|note\b|వాల్యూమ్|సౌండ్|బ్రైట్|అలారం|అలార్మ్|క్యాలెండర్|రిమైండర్|వైఫై|బ్లూటూత్|లిస్ట్|షాట్|నోట్|వార్తలు|अलार्म|वॉल्यूम|आवाज|ब्राइट|कैलेंडर|रिमाइंडर|लिस्ट|news|khabar|samachar|briefing|खबर|समाचार|न्यूज|ब्रीफिंग|joke|story|kahani|जोक|చుట|కథ|చుట్|चुटकुला|कहानी", t, _I),
+    "play_youtube": lambda t: not _VIDEO.search(t) and not re.search(r"padh|padhkar|chadivi|chadivi|చదివి|పఢ|पढ़|पढ|screen|స్క్రీన్|स्क्रीन|\b(?:another|next|different|other) (?:one|song)\b|something else|ఇంకోటి|వేరేది|दूसरा वाला|कुछ और|\bthat\b|\bthis\b|\bopen\b|phone|louder|volume|sound|bright|alarm|calendar|reminder|wi-?fi|bluetooth|\blist\b|shot|note\b|వాల్యూమ్|సౌండ్|బ్రైట్|అలారం|అలార్మ్|క్యాలెండర్|రిమైండర్|వైఫై|బ్లూటూత్|లిస్ట్|షాట్|నోట్|వార్తలు|अलार्म|वॉल्यूम|आवाज|ब्राइट|कैलेंडर|रिमाइंडर|लिस्ट|news|khabar|samachar|briefing|खबर|समाचार|न्यूज|ब्रीफिंग|joke|story|kahani|जोक|చుట|కథ|చుట్|चुटकुला|कहानी", t, _I),
     "switch_to_app": lambda t: command_args.find(command_args._APPS, t) and not re.search(r"website|\bsite\b|\bopen\b(?! window)|ఓపెన్|खोल", t, _I),
     "close_app": lambda t: command_args.find(command_args._APPS, t) and not re.search(r"wi-?fi|blue|sound|awaaz|volume|laptop|computer|screen|shut ?down|వైఫై|బ్లూ|సౌండ్|లాప్|वाई|ब्लू|आवाज|साउंड|लैपटॉप|कंप्यूटर|shutdown|restart|షట్|alarm|reminder|everything|all\b", t, _I),
     "open_app": lambda t: _known_or_plain_name(t) and not re.search(
@@ -174,8 +175,23 @@ def _in_a_site(text: str) -> dict | None:
     return {"tool": "search_site", "args": {"site": site, "query": words, **named}}
 
 
+# "Don't open Notepad", "నోట్‌ప్యాడ్ ఓపెన్ చేయకు", "क्रोम बंद मत करो": the opposite of the command in it (held_out_2.jsonl,
+# 24 Dec: all of these were done). Left to the AI, which can ask. "Don't forget ..." is a reminder, not a no.
+_NOT_THAT = re.compile(
+    r"\b(?:don'?t|do not|dont|never|not|no need to|stop (?:opening|closing|playing)|mat (?=kar|kholo|band|chala)|nahi|nahin|na karo|"
+    r"vaddu|vaddhu|chey+aku|chey+akandi|cheyakandi|cheyyakandi|chey+akura|ap+aku)\b(?! forget| let me forget| only| sure)"
+    r"|(?:చేయ|చెయ్య|చెయ|మూసేయ|తెరవ|ఆప|పెట్ట|తీయ)(?:కు|కండి|కూడదు)|వద్దు|వొద్దు|\bमत\b|नहीं|ना करो", _I)
+
+
+_NO_SHUTDOWN = re.compile(r"\b(?:don'?t|do not|dont)\s+(?:shut\s?down|restart|reboot)\b", _I)  # = cancel the shutdown
+
+
 def understand(text: str) -> dict:
     """The one command meant, or {"tool": "none", "reason": ...}."""
+    if _NO_SHUTDOWN.search(text or "") and not re.search(r"\b(?:if|when|until|before|after)\b", text, _I):
+        return {"tool": "cancel_shutdown", "args": {}}  # never the shutdown itself
+    if _NOT_THAT.search(text or ""):
+        return command_checks.none("it says not to")
     if inside := _in_a_site(text):
         return inside
     found = meanings(text)

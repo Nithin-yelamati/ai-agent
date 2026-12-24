@@ -48,7 +48,8 @@ if __name__ == "__main__":
 
     args = sys.argv[1:]
     show = int(args.pop(args.index("--show") + 1)) if "--show" in args else 0
-    every = ("real_world.jsonl", "real_world_telugu.jsonl", "check.jsonl", "test.jsonl", "train.jsonl")
+    every = ("held_out_2.jsonl", "real_world.jsonl", "real_world_telugu.jsonl", "check.jsonl", "test.jsonl",
+             "train.jsonl")
     files = [Path(a) for a in args if a != "--show"] or [DATA / f for f in every]
     for f in files:
         score(f if f.exists() else DATA / f, understand, show)

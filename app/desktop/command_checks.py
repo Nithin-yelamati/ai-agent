@@ -73,7 +73,7 @@ _REMIND = r"remind|alarm|wake|yaad|gurthu|gurtu|గుర్తు|రిమై�
 # What must be said for a tool to be believed (lower-case). "బాగున్నావా జార్విస్" (how are you) once opened a browser.
 SAID_FOR = {
     "open_app": _OPEN,
-    "close_app": r"close|quit|exit|kill|stop|band|moose|moosi|mosey|shut|క్లోజ్|మూసి|మూసె|మూయి|बंद|क्लोज",
+    "close_app": r"close|quit|exit|kill|stop|band|moose|moosi|mosey|shut|క్లోజ్|మూసి|మూసె|మూసే|మూయి|बंद|क्लोज",
     "switch_to_app": r"switch|go to|take me|back to|bring|show|window|vellu|maaru|jao|మార్చు|మారు|వెళ్|చూపించు|విండో|स्विच|जाओ|दिखाओ",
     "list_open_apps": r"open|running|windows|apps|yaps|ఓపెన్|యాప్|నడుస్తున్న|ऐप|खुल|चल",
     "open_website": _OPEN + r"|go to|take me|load|\.com|\.in|site|website|visit|వెబ్|साइट",
