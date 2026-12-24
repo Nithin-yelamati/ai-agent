@@ -93,6 +93,9 @@ Things marked **asks first** never happen without your "yes".
 - **Its own window**: tray icon > Open Jarvis (or "open your window"): home, chat, activity, memory and permissions,
   performance
 - "Don't open Notepad" (and "చేయకు", "मत करो") is never done by the laptop's rules; "don't shut down" cancels it
+- Workflows by name ("start my development environment"); sheet totals; Word files; job ranking; WhatsApp delete;
+  Ctrl+Alt+S stops everything; AI caps and cost; weather and news kept briefly; updates; the window's Laptop health
+  and Settings screens
 - Installing: `install_jarvis.bat` (Python, its own environment, the keys, start with Windows); keys kept in Windows
   Credential Manager; `docs/USER_GUIDE.md`
 

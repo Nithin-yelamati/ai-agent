@@ -36,7 +36,8 @@ in the Jarvis folder. To check them later: `.venv\Scripts\python -m app.desktop.
 
 ## 2. Using it
 
-Say **"Hey Jarvis"**, wait for the beep, then speak. Or press **Ctrl+Alt+J**. Some things to try:
+Say **"Hey Jarvis"**, wait for the beep, then speak. Or press **Ctrl+Alt+J**. **Ctrl+Alt+S** stops everything,
+from any window. Some things to try:
 
 | Say | |
 |---|---|
@@ -48,6 +49,11 @@ Say **"Hey Jarvis"**, wait for the beep, then speak. Or press **Ctrl+Alt+J**. So
 | "Remind me in 15 minutes to drink water", "wake me up at 6" | Reminders and alarms |
 | "Check my laptop" | System Doctor: problems, fixes after your yes, and a health score |
 | "Collect today's invoices into an Excel report" | A real Excel file in Documents\Jarvis reports |
+| "Total sales by month in sales.xlsx", "save it as a Word file" | Sheets added up; letters and reports as Word |
+| "Make a workflow called development environment: open VS Code, open github.com", then "start my development environment" | Your own steps, in order, any time |
+| "Which of these jobs suit me best?" | Jobs ranked by your resume, the same job twice merged |
+| "Delete the message I sent to Amma" | Asks first; only your own message, for everyone |
+| "Check for updates" | Says what's new; "update Jarvis" asks first |
 | "Does my resume match this job?" | The skills you have and the ones missing |
 | "How much AI did you use today?" | Requests per service and what is left of the free limit |
 | "Remember that my project folder is D:\work", "what do you remember?", "stop remembering things" | Memory |
@@ -62,9 +68,11 @@ Right-click the icon near the clock and choose **Open Jarvis** (or say "open you
 - **Activity**: what Jarvis did in the last 24 hours, and what didn't work.
 - **Memory and permissions**: what it remembers (forget one, export all, switch memory off), and every tool with
   how much harm it could do.
-- **Performance**: how fast it answers, from its own log.
+- **Laptop health**: check the laptop with one click, its score, and fixes (after you confirm).
+- **Performance**: how fast it answers, and how much of the laptop Jarvis itself uses.
+- **Settings**: the language and voice, the AI services with today's use, the shortcuts, and updates.
 
-**Stop everything** is at the top of every screen, and in the icon's menu too.
+**Stop everything** is at the top of every screen, in the icon's menu, and on Ctrl+Alt+S.
 
 ## 3. Safety
 
