@@ -72,7 +72,7 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 **Use it from your phone** (Voice – Nithin)
 - [x] Telegram bot inside Jarvis: text it or send a voice note, it does the job and answers by text + voice
 - [x] Works for anything the laptop assistant does, including "call Hemanth and tell him I'm busy"
-- [ ] Works with the laptop off (needs a small always-on server; see "Known limits")
+- [x] Works with the laptop off: server mode, `python -m app.server` ([docs/SERVER_MODE.md](docs/SERVER_MODE.md)); real-VM test still to do
 
 **Brain & memory** (Brain – Hemanth)
 - [x] Remembers preferences and people ("call Amma" knows the number)
@@ -304,8 +304,9 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 Built and tested on real use: laptop text mode, Telegram text + voice notes, Telugu calls to others and to
 yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, or not built:
 
-- **Laptop must be on.** Telegram, calls and scheduled calls run inside Jarvis on the laptop. Next step: a
-  small always-on server (free cloud VM) running the same code without the mic.
+- **Laptop off:** Telegram, calls, reminders and routines keep working only if server mode runs on an
+  always-on machine ([docs/SERVER_MODE.md](docs/SERVER_MODE.md), free Google Cloud e2-micro). Voice and
+  laptop tasks still need the laptop. Not yet tried on a real VM.
 - **Call delay** of about 3–4 s per reply in simple mode, and Twilio's Telugu recognition sometimes gets
   words wrong. Faster option: Gemini Live API (speech in, speech out).
 - **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
