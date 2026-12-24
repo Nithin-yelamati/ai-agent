@@ -220,6 +220,9 @@ const screens = {
         <tr><td>Commands the laptop does by itself</td><td>${Math.round(100 * p.commands_done_by_laptop_rules_now)}%</td></tr>
         <tr><td>Replies saying it didn't work</td><td>${(100 * p.failed_replies).toFixed(1)}%</td></tr>
         <tr><td>Wake word</td><td>${esc(Object.entries(p.wake_word || {}).map(([k, v]) => k.replace("_", " ") + " " + v).join(", "))}</td></tr>
+        <tr><td>From "Hey Jarvis" to listening</td><td>${t(p.wake_to_listening_s)}</td></tr>
+        <tr><td>Jarvis's own processor use</td><td>${p.jarvis_cpu_percent?.count ? p.jarvis_cpu_percent.median.toFixed(1) + "% typical, " + p.jarvis_cpu_percent.p95.toFixed(1) + "% at most (5% of the time)" : "not measured yet"}</td></tr>
+        <tr><td>Jarvis's own memory</td><td>${p.jarvis_memory_mb?.count ? Math.round(p.jarvis_memory_mb.median) + " MB typical" : "not measured yet"}</td></tr>
       </table><p class="note">The same numbers: python -m app.desktop.benchmark</p>`;
   },
 };

@@ -58,12 +58,19 @@ def spread(values: list[float]) -> dict:
             "p95": round(percentile(values, 95) or 0, 3)}
 
 
+_RESOURCES = re.compile(r"cpu=([\d.]+)%\s+memory=([\d.]+)MB")
+
+
 def read_log(files: list[Path], since: str = "") -> tuple[list[Request], dict]:
     from app.desktop import day_report
 
     working = day_report._working_lines()
     requests: list[Request] = []
     heard: list[float] = []
+    woke_to_listening: list[float] = []
+    cpu: list[float] = []
+    memory: list[float] = []
+    woke_at: float | None = None
     wake = Counter()
     current: Request | None = None
     for path in files:
@@ -81,6 +88,15 @@ def read_log(files: list[Path], since: str = "") -> tuple[list[Request], dict]:
                         wake["turned_down"] += 1
                     elif "wake word: heard" in text:
                         wake["accepted"] += 1
+                        woke_at = at
+                    continue
+                if logger == "jarvis" and text.startswith("[listening") and woke_at is not None:
+                    if at - woke_at < 10:
+                        woke_to_listening.append(at - woke_at)
+                    woke_at = None
+                if text.startswith("resources cpu=") and (found := _RESOURCES.search(text)):
+                    cpu.append(float(found.group(1)))
+                    memory.append(float(found.group(2)))
                     continue
                 if logger == "jarvis" and text.startswith("You: "):
                     current = Request(at, text[5:].strip())
@@ -105,7 +121,8 @@ def read_log(files: list[Path], since: str = "") -> tuple[list[Request], dict]:
                     current.tools.append((found.group(1), float(found.group(2))))
                 elif text.startswith("timing voice=") and current.voice is None and current.first is not None:
                     current.voice = float(text.split("=")[1].rstrip("s"))
-    return requests, {"heard": heard, "wake": wake}
+    return requests, {"heard": heard, "wake": wake, "woke_to_listening": woke_to_listening, "cpu": cpu,
+                      "memory": memory}
 
 
 ANSWER = "an answer or the wake word"
@@ -207,6 +224,9 @@ def measure(files: list[Path], since: str = "") -> tuple[dict, list[Request], di
         "ai_calls_per_ai_request": spread([float(c) for c in calls]),
         "first_model": dict(first_models.most_common(6)),
         "wake_word": dict(extra["wake"]),
+        "wake_to_listening_s": spread(extra["woke_to_listening"]),
+        "jarvis_cpu_percent": spread(extra["cpu"]),
+        "jarvis_memory_mb": spread(extra["memory"]),
         "steps": dict(Counter((steps[r.said] or "the AI").split(":")[0] for r in requests).most_common()),
     }
     return report, requests, steps
@@ -235,7 +255,9 @@ def show(report: dict) -> str:
         f"said again within {day_report.SAID_AGAIN_SECONDS / 60:.0f} minutes: {report['said_again']:.1%}",
         f"AI calls per AI request: {_fmt(report['ai_calls_per_ai_request'], 'calls')}",
         f"First model: {report['first_model']}",
-        f"Wake word: {report['wake_word']}",
+        f"Wake word: {report['wake_word']}; from the wake word to listening: {_fmt(report['wake_to_listening_s'])}",
+        f"Jarvis's own processor use: {_fmt(report['jarvis_cpu_percent'], '%')}; "
+        f"memory: {_fmt(report['jarvis_memory_mb'], 'MB')}",
         f"Steps now: {report['steps']}",
     ]
     return "\n".join(lines)

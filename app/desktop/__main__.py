@@ -373,6 +373,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     if watchers.enabled() and hasattr(real_brain, "announce") and real_brain.announce is not None:
         # battery low, a download finished: said without being asked (and sent to the phone when away)
         watching = asyncio.ensure_future(watchers.watch(real_brain.announce))
+    from app.desktop import resources
+
+    measuring = asyncio.ensure_future(resources.watch()) if resources.enabled() else None
     if settings.learn_from_conversations and hasattr(real_brain, "memory") and hasattr(real_brain, "llm"):
         from app.brain.learning import learn_safely
 
@@ -393,6 +396,8 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     finally:
         if watching is not None:
             watching.cancel()
+        if measuring is not None:
+            measuring.cancel()
         put_back = getattr(on_status, "put_back", None)
         if put_back is not None:  # never leave the video quiet or paused when Jarvis stops
             await asyncio.to_thread(put_back)

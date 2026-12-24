@@ -6,6 +6,8 @@ from app.desktop import benchmark
 
 LOG = """\
 2026-12-20 10:00:00,000 INFO app.desktop.wakeword: wake word: heard, checked (0.40, 1 strong) 'hey jarvis'
+2026-12-20 10:00:00,150 INFO jarvis: [listening...]
+2026-12-20 10:00:00,500 INFO app.desktop.resources: resources cpu=1.5% memory=300MB
 2026-12-20 10:00:01,000 INFO jarvis: You: volume up
 2026-12-20 10:00:01,400 INFO jarvis: Assistant: Volume up.
 2026-12-20 10:00:01,900 INFO app.desktop.assistant: timing voice=0.50s
@@ -35,6 +37,8 @@ def test_measures_the_log(tmp_path):
     assert report["voice_start_s"]["median"] == 0.5
     assert report["hearing_end_s"]["median"] == 0.7
     assert report["wake_word"] == {"accepted": 1, "turned_down": 1}
+    assert report["wake_to_listening_s"]["median"] == 0.15
+    assert report["jarvis_cpu_percent"]["median"] == 1.5 and report["jarvis_memory_mb"]["median"] == 300
     assert report["first_model"] == {"gemini-3.5-flash-lite": 1}
     assert report["no_reply"] == 0.25 and report["failed_replies"] == 0.25 and report["said_again"] == 0.25
     assert steps["volume up"] and steps["what is the capital of france"] is None
@@ -62,3 +66,22 @@ def test_no_log_yet(tmp_path, capsys):
     assert "no Jarvis log yet" in capsys.readouterr().out
     assert benchmark.percentile([], 95) is None
     assert benchmark.spread([]) == {"count": 0, "median": None, "p95": None}
+
+
+def test_jarvis_measures_itself():
+    import asyncio
+    import types
+
+    from app.desktop import resources
+
+    process = types.SimpleNamespace(cpu_percent=lambda interval=None: 8.0,
+                                    memory_info=lambda: types.SimpleNamespace(rss=300 * 1_048_576))
+    cpu, memory = resources.sample(process)
+    assert memory == 300 and cpu == 8.0 / (__import__("os").cpu_count() or 1)
+
+    async def once():
+        task = asyncio.ensure_future(resources.watch(every=0.01))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(once())  # runs and stops cleanly (with or without psutil)
