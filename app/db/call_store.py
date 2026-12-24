@@ -24,7 +24,7 @@ class CallRecord:
     to_number: str
     from_number: str
     language: str
-    mode: str = "realtime"  # realtime | simple
+    mode: str = "realtime"  # realtime | simple | live (Gemini Live, app/voice/live.py)
     task: str | None = None
     report_to: str | None = None  # who gets the result (outbound task / message taken)
     report_via: str = "sms"  # sms | call | none

@@ -85,6 +85,13 @@ class OutboundService:
                 return "simple"
         return mode
 
+    async def _outbound_mode(self, req: OutboundRequest, lang, s: Settings) -> str:
+        """CALL_ENGINE=live: a call with a task talks through Gemini Live (app/voice/live.py), unless
+        this request asked for a mode itself."""
+        if req.mode is None and req.task and getattr(s, "live_calls", False):
+            return "live"
+        return await self._mode(req.mode or s.voice_mode, lang, s)
+
     async def place_call(self, req: OutboundRequest) -> CallRecord:
         s = self.settings
         # CALL_LANGUAGE (Telugu by default) wins over the language the owner asked in: the person
@@ -97,7 +104,7 @@ class OutboundService:
             to_number=req.to,
             from_number=s.twilio_phone_number,
             language=lang.code,
-            mode=await self._mode(req.mode or s.voice_mode, lang, s),
+            mode=await self._outbound_mode(req, lang, s),
             task=req.task,
             report_to=req.report_to or s.owner_phone_number or None,
             report_via=req.report_via,
