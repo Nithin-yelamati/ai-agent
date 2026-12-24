@@ -132,6 +132,9 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
     monkeypatch.setenv("WIDGET", "off")  # no real window from tests
+    monkeypatch.setenv("PANEL", "off")  # no Jarvis window server from tests (test_panel uses a test client)
+    monkeypatch.setattr("app.desktop.secrets_store.load", lambda name: None)  # never the real Credential Manager
+    monkeypatch.setattr("app.desktop.secrets_store.save", lambda name, value: False)
     monkeypatch.setattr("app.tools._shell._windows_folder", lambda key: None)  # never the laptop's real folders
     monkeypatch.setattr("app.tools.files.fixed_drives", lambda: [])  # a folder by name: never walk the real drives
     for where in ("app.tools.apps", "app.tools.whatsapp"):  # never bring a real window to the front

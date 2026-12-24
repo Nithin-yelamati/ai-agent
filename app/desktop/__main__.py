@@ -736,6 +736,9 @@ def main_background(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    from app.desktop import secrets_store
+
+    secrets_store.load_into_env()  # keys kept by setup in Windows Credential Manager (.env still wins)
     if args.background:
         return main_background(args)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
