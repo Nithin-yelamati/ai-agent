@@ -117,8 +117,9 @@ calls you "sir", interrupting, Firebase). These are the additions:
 **Voice upgrades** (Voice – Nithin)
 - [x] 8. Reminders to your phone for free through a Telegram bot (Twilio calls stay for later /
       trial account)
-- [ ] 9. Custom wake word trained on our own voices and accents (Telugu + Indian English),
-      trained on free Google Colab; replaces the stock `hey_jarvis` model via `WAKE_WORD=path.onnx`
+- [ ] 9. Custom wake word trained on our own voices and accents (Telugu + Indian English).
+      Kit ready ([docs/WAKE_WORD.md](docs/WAKE_WORD.md)): record, `check`, `pack`/`import` between laptops,
+      train the verifier, optional Colab model via `export`. Still to do: Nithin, Hemanth and Jai Surya record
 
 ### 5-day schedule
 
