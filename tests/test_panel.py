@@ -157,3 +157,25 @@ def test_switched_off(monkeypatch):
     monkeypatch.setenv("PANEL", "off")
     p = Panel()
     assert asyncio.run(p.attach(object(), object(), None)) is None and p.url is None
+
+
+def test_laptop_health_screen(window, monkeypatch):
+    p, client, _ = window
+    from app.tools import diagnostics, doctor
+
+    async def check(what="all"):
+        return {"summary": "I found one problem.", "problems": ["15 apps start with Windows"], "notes": [],
+                "fine": ["audio"], "ok": False, "score": 92, "fixes_available": ["open Startup apps settings"]}
+
+    fixed = []
+
+    async def fix():
+        fixed.append(1)
+        return {"summary": "Done: opened Startup apps settings."}
+
+    monkeypatch.setattr(diagnostics, "check_laptop", check)
+    monkeypatch.setattr(doctor, "fix_laptop", fix)
+    r = client.post("/api/health").json()
+    assert r["score"] == 92 and r["fixes_available"] == ["open Startup apps settings"]
+    assert client.post("/api/health/fix").json()["summary"].startswith("Done") and fixed == [1]
+    assert client.post("/api/health/fix", headers={"X-Jarvis-Token": "x"}).status_code == 403

@@ -82,6 +82,7 @@
     <button data-screen="home" aria-current="page">Home</button>
     <button data-screen="chat">Chat</button>
     <button data-screen="activity">Activity</button>
+    <button data-screen="health">Laptop health</button>
     <button data-screen="memory">Memory and permissions</button>
     <button data-screen="performance">Performance</button>
   </nav>
@@ -177,6 +178,13 @@ const screens = {
       <h3>What each group of tools can do</h3>
       <p class="muted">Level 1 only reads, 2 is easy to take back, 3 leaves the laptop (a message, a form, a call), 4 is destructive. Every level 3 and 4 tool asks first, apart from messages to your own phone.</p>${groups}`;
   },
+  async health() {
+    return `<h2>Laptop health</h2>
+      <p class="muted">The same check as "check my laptop": virus protection, apps, sound, files and drives, devices,
+      updates, internet and the apps that start with Windows. It only reads; nothing is changed without your yes.</p>
+      <div class="row"><button class="primary" type="button" id="check">Check my laptop</button></div>
+      <div id="result"></div>`;
+  },
   async performance() {
     const p = await api("/api/performance");
     if (p.error || !p.requests) return `<h2>Performance</h2><p class="muted">${esc(p.error || "No requests in the log yet.")}</p>`;
@@ -214,6 +222,29 @@ function wire(name) {
       const r = await api("/api/chat", {method: "POST", body: JSON.stringify({text})});
       chat.push({who: "jarvis", text: r.reply || r.error});
       show("chat");
+    };
+  }
+  if (name === "health") {
+    $("#check").onclick = async () => {
+      $("#result").innerHTML = '<p class="muted">Checking, about 10 seconds...</p>';
+      const r = await api("/api/health", {method: "POST"});
+      if (r.error) { $("#result").innerHTML = `<p class="error">${esc(r.error)}</p>`; return; }
+      const score = r.score !== undefined ? `<div class="card" style="max-width:240px"><div class="label">Health score</div>
+        <div class="value ${r.score >= 90 ? "r1" : r.score >= 70 ? "r3" : "r4"}">${r.score} / 100</div></div>` : "";
+      const list = (items, cls) => items.map(p => `<li class="${cls}">${esc(p)}</li>`).join("");
+      const fixes = r.fixes_available || [];
+      $("#result").innerHTML = `${score}
+        ${r.problems?.length ? `<h3>To fix</h3><ul>${list(r.problems, "r4")}</ul>` : '<h3 class="r1">No problems found</h3>'}
+        ${r.notes?.length ? `<h3>Good to know</h3><ul>${list(r.notes, "muted")}</ul>` : ""}
+        ${r.fine?.length ? `<p class="muted">Fine: ${esc(r.fine.join(", "))}</p>` : ""}
+        ${fixes.length ? `<h3>I can</h3><ul>${list(fixes, "")}</ul><button class="primary" type="button" id="fix">Fix these</button>` : ""}
+        <p class="note" id="fixnote"></p>`;
+      if ($("#fix")) $("#fix").onclick = async () => {
+        if (!confirm("Fix these on this laptop?\n\n" + fixes.join("\n"))) return;
+        $("#fixnote").textContent = "Fixing...";
+        const f = await api("/api/health/fix", {method: "POST"});
+        $("#fixnote").textContent = f.error || f.summary || "Done.";
+      };
     };
   }
   if (name === "memory") {

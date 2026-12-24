@@ -171,6 +171,20 @@ class Panel:
                            for g in groups.GROUPS],
                 "levels": {1: "only reads", 2: "easy to take back", 3: "leaves the laptop", 4: "destructive"}}
 
+    async def health(self) -> dict:
+        """'Check my laptop' from the window: the same read-only check as by voice, with its score and fixes."""
+        from app.tools import diagnostics
+
+        out = await diagnostics.check_laptop("all")
+        return {k: out[k] for k in ("summary", "problems", "notes", "fine", "score", "fixes_available", "error")
+                if k in out}
+
+    async def fix(self) -> dict:
+        """The fixes for what the last check found: the window's button is the yes (it asks again on screen)."""
+        from app.tools import doctor
+
+        return await doctor.fix_laptop()
+
     async def performance(self) -> dict:
         if self._performance and time.monotonic() - self._performance[0] < PERFORMANCE_FOR:
             return self._performance[1]
@@ -335,6 +349,16 @@ def make_app(panel: Panel, port: int) -> FastAPI:
     async def tools(request: Request):
         guard(request)
         return panel.tools()
+
+    @app.post("/api/health")
+    async def health(request: Request):
+        guard(request)
+        return await panel.health()
+
+    @app.post("/api/health/fix")
+    async def fix(request: Request):
+        guard(request)
+        return await panel.fix()
 
     @app.get("/api/performance")
     async def performance(request: Request):
