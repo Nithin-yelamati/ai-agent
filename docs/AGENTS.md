@@ -103,6 +103,9 @@ class CoordinatorBrain:                       # Hemanth: app/agents/coordinator.
 
 Then set `BRAIN_IMPL=app.agents.coordinator:CoordinatorBrain` in `.env`.
 
+In **server mode** (`JARVIS_ROLE=server`, [SERVER_MODE.md](SERVER_MODE.md)) `default_agents()` leaves out the
+Laptop agent: the always-on copy has no laptop to control.
+
 On outbound task calls ("call Amma and ask...") `CoordinatorBrain` talks to someone who is **not** the owner,
 so it uses a separate tool-less prompt: it asks the task, ends the call once it has the answer, and
 summarises the result into `CallResult.data`. Only the owner ever reaches the Coordinator:
