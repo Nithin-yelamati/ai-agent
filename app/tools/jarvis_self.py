@@ -65,6 +65,7 @@ async def quit_jarvis() -> dict:
 
 
 def get_tools() -> list[Tool]:
+    from app.agents import ai_usage
     from app.voice.free_voice import choose_voice
 
     return [
@@ -79,6 +80,11 @@ def get_tools() -> list[Tool]:
              params(day={"type": "string", "description": "today (default), yesterday, or YYYY-MM-DD"},
                     show={"type": "boolean", "description": "open the full report (only when asked to show it)"}),
              what_went_wrong),
+        Tool("ai_usage_today",
+             "How much AI Jarvis used today (or another day): requests per provider (Gemini, Groq...) and how many are "
+             "left of a free daily limit ('how much AI did you use today', 'how many Gemini requests are left').",
+             params(day={"type": "string", "description": "today (default), yesterday, or YYYY-MM-DD"}),
+             ai_usage.ai_usage_today),
         Tool("stop_listening",
              "Stop listening for the wake word for some minutes: 'mute yourself', 'stop listening', 'don't listen "
              "for 20 minutes', 'be quiet for a while'. Not the speakers' mute (that's toggle_mute).",

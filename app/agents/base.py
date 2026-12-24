@@ -149,6 +149,9 @@ class UsageTracker:
         self.output_tokens[agent] = self.output_tokens.get(agent, 0) + response.output_tokens
         log.info("llm call agent=%s model=%s in=%d out=%d", agent, response.model,
                  response.input_tokens, response.output_tokens)
+        from app.agents import ai_usage
+
+        ai_usage.record(response.model, response.input_tokens, response.output_tokens)  # per day, kept in a file
 
     def summary(self) -> dict[str, dict[str, int]]:
         return {

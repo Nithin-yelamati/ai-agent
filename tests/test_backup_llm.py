@@ -179,6 +179,7 @@ def test_keys_in_env_switch_it_on_in_order(monkeypatch):
         monkeypatch.delenv(f"{name}_API_KEY", raising=False)
         monkeypatch.delenv(f"{name}_MODELS", raising=False)
     monkeypatch.delenv("BACKUP_LLM", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_MODELS", raising=False)
     gemini = Gemini()
     assert with_backup(gemini) is gemini  # no key: exactly as before
     monkeypatch.setenv("MISTRAL_API_KEY", "m")
