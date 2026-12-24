@@ -100,9 +100,41 @@ async def change_volume(by: int, target: str = "") -> dict:
     return {"changed_by": presses * VOLUME_STEP * (1 if by > 0 else -1)}
 
 
-async def toggle_mute() -> dict:
+UNMUTE_TO = 30  # "unmute" with the volume at 0 brings back nothing: the volume comes up to this too (24 Dec)
+
+
+def _speaker_mute(mute: bool | None) -> dict | None:
+    """Mute or unmute Windows' speaker for real, reading what it is now; None if it can't be read (no pycaw)."""
+    from app.desktop.app_volume import _com
+
+    try:
+        utilities = _com()
+        device = utilities.GetSpeakers() if utilities is not None else None
+        volume = getattr(device, "EndpointVolume", None)
+        if volume is None:
+            return None
+        muted, level = bool(volume.GetMute()), round(volume.GetMasterVolumeLevelScalar() * 100)
+        want = (not muted) if mute is None else bool(mute)
+        if want != muted:
+            volume.SetMute(1 if want else 0, None)
+        raised = not want and level <= 5
+        if raised:
+            volume.SetMasterVolumeLevelScalar(UNMUTE_TO / 100, None)
+            level = UNMUTE_TO
+        return {"toggled_mute": True, "muted": want, "volume": level, "raised": raised}
+    except Exception:
+        return None
+
+
+async def toggle_mute(mute: bool | None = None) -> dict:
+    """mute: True mutes, False unmutes, None switches. 24 Dec: "unmute it" pressed the mute key while the sound
+    was on, so it muted the laptop, and with the volume at 0 there was nothing to hear anyway."""
     if not is_windows():
         return NOT_WINDOWS
+    if (state := await asyncio.to_thread(_speaker_mute, mute)) is not None:
+        if state["raised"]:
+            level_changed("volume", value=state["volume"])
+        return state
     await asyncio.to_thread(_press, VK_VOLUME_MUTE, 1)
     return {"toggled_mute": True}
 
@@ -418,7 +450,9 @@ def get_tools() -> list[Tool]:
              "about 40 for 'a lot' (బాగా, చాలా, bahut). target=video when the owner says video / YouTube / song / "
              "music (only that app); target=laptop for the laptop / system volume.",
              params(["by"], by={"type": "integer", "description": "-100 to 100"}, target=TARGET), change_volume),
-        Tool("toggle_mute", "Mute the speakers, or unmute them if they are muted.", params(), toggle_mute),
+        Tool("toggle_mute", "Mute or unmute the laptop's speakers. mute=true mutes, mute=false unmutes ('unmute', "
+             "'sound on'; it also turns the volume up if it is at 0); leave it out to switch.",
+             params(mute={"type": "boolean"}), toggle_mute),
         Tool("set_brightness", "Set the laptop screen brightness from 0 to 100.",
              params(["level"], level=percent), set_brightness),
         Tool("change_brightness",

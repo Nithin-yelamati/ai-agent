@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import threading
+import time
 
 from app.brain import load_brain
 from app.config import Settings, get_settings
@@ -108,6 +109,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--background", action="store_true",
                    help="Jarvis mode: run quietly with a tray icon, log to a file, retry until the mic and "
                         "internet are ready (used by: python -m app.desktop.autostart install)")
+    # "restart Jarvis": the new copy waits for the old one to close
+    p.add_argument("--after-restart", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     if args.background:
@@ -631,6 +634,7 @@ async def run_background(args: argparse.Namespace, settings: Settings, log_file)
     from app.tools import jarvis_self
 
     jarvis_self.QUIT_HOOK["quit"] = controls.quit  # "quit Jarvis" by voice (asked first)
+    jarvis_self.RESTART_HOOK["start"] = jarvis_self.start_again  # "restart Jarvis"
     greeted = False
 
     silent = False
@@ -726,12 +730,25 @@ def _seal_existing_files() -> None:
         log.warning("couldn't seal the existing files; they are sealed when next saved", exc_info=True)
 
 
+RESTART_WAIT = 60.0  # seconds a restarted Jarvis waits for the old one to close
+
+
+def _acquire(lock, wait: float, sleep=time.sleep) -> bool:
+    """The one-copy lock; after "restart Jarvis", tried again until the old copy has let go of it."""
+    deadline = time.monotonic() + wait
+    while not lock.acquire():
+        if time.monotonic() >= deadline:
+            return False
+        sleep(0.5)
+    return True
+
+
 def main_background(args: argparse.Namespace) -> int:
     from app.desktop.background import SingleInstance, setup_logging
 
     log_file = setup_logging(verbose=args.verbose)
     lock = SingleInstance()
-    if not lock.acquire():
+    if not _acquire(lock, RESTART_WAIT if args.after_restart else 0):
         log.info("Jarvis is already running; exiting")
         return 0
     log.info("Jarvis starting (background)")

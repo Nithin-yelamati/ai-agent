@@ -494,6 +494,8 @@ def _level(text: str) -> dict | None:
 
 
 _ON = re.compile(_W % r"on|enable|start|activate|chalu|chaalu|ఆన్|ऑन|आन|चालू|शुरू", _I)
+_UNMUTE = re.compile(r"\bun-?\s?mute|అన్‌?\s?మ్యూట్|अन\s?म्यूट|\b(?:sound|volume|audio|speakers?) (?:back )?on\b|\bback on\b"
+                     r"|\bturn on (?:the )?(?:sound|volume|audio|speakers?)\b|సౌండ్ ఆన్|आवाज़? (?:चालू|ऑन)", re.I)
 _OFF = re.compile(_W % r"off|disable|stop|deactivate|band|bandh|aapu|aapey|ఆఫ్|ఆపు|ఆపేయ్|ఆపేయి|ऑफ|आफ|बंद", _I)
 
 
@@ -654,12 +656,12 @@ def _text(key: str, text: str, patterns) -> dict | None:
 
 
 _NOTHING = frozenset({
-    "toggle_mute", "radio_status", "lock_screen", "sleep_computer", "shutdown_computer", "restart_computer",
+    "radio_status", "lock_screen", "sleep_computer", "shutdown_computer", "restart_computer",
     "cancel_shutdown", "take_screenshot", "read_screen", "list_reminders", "get_time", "list_open_apps", "list_routines"})
 _READERS = {
     "close_app": lambda t: _app(t, _CLOSE_WORDS), "switch_to_app": lambda t: _app(t, _SWITCH_WORDS),
     "web_search": _search, "play_youtube": _play, "set_volume": _level, "set_brightness": _level,
-    "change_volume": _step, "change_brightness": _step, "set_wifi": _switch_on, "set_bluetooth": _switch_on,
+    "toggle_mute": lambda t: {"mute": False} if _UNMUTE.search(t) else {}, "change_volume": _step, "change_brightness": _step, "set_wifi": _switch_on, "set_bluetooth": _switch_on,
     "type_text": lambda t: _text("text", t, _TYPE), "find_file": _file, "set_reminder": _reminder, "set_alarm": _alarm,
     "get_weather": _weather, "get_news": _news, "morning_briefing": lambda t: _only(_CITIES, "city", t),
     "list_emails": _emails, "list_events": lambda t: _only(_DAYS, "day", t), "create_event": _event,

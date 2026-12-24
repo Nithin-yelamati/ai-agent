@@ -409,7 +409,9 @@ MUST_SAY = {
 def said_for(tool: str) -> str | None:
     """None if the owner's words fit `tool` (or aren't known); else why it shouldn't run."""
     need, said = MUST_SAY.get(tool), SAID.get()
-    if need and said and not (tool == "play_youtube" and ANSWERING.get()) and not re.search(need, said, re.IGNORECASE):
+    # A "yes" to our own question: the words were checked when it was asked (24 Dec: "Delete your WhatsApp message
+    # in the chat with <contact>?" "Yes." was refused, because "Yes." has no "delete" in it).
+    if need and said and not ANSWERING.get() and not re.search(need, said, re.IGNORECASE):
         return f"The owner didn't ask for {tool} (they said {said[:80]!r}): don't do it; answer what they said."
     return None
 

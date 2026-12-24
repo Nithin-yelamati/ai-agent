@@ -35,7 +35,7 @@ GROUPS = [
        "read_screen read_aloud take_screenshot click_on_screen press_dialog_button set_volume change_volume "
        "toggle_mute set_brightness change_brightness lock_screen sleep_computer shutdown_computer restart_computer "
        "cancel_shutdown set_wifi set_bluetooth radio_status battery_status open_settings choose_voice "
-       "stop_listening quit_jarvis open_jarvis_window"),
+       "stop_listening quit_jarvis restart_jarvis open_jarvis_window"),
     _g("browser", "websites, searching, videos, web pages and forms",
        "search_site private_window web_search open_website play_youtube open_browser_profile list_browser_profiles "
        "youtube_choices browser_control play_shown_video video_control web_go web_look web_click web_click_final "

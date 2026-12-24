@@ -51,6 +51,10 @@ ASKED_HERE = {  # en, te, hi; English is the tool's own question
 }
 _QUIT = re.compile(r"(?:(?:ok|okay|now|please|can you|hey)[,.! ]+)*"
                    r"(?:quit|exit|close|shut ?down) (?:yourself|jarvis)(?: please| now)?[.!? ]*", re.I)
+# "Restart Jarvis": Jarvis itself, never the laptop, and never an answer to a question that is waiting (24 Dec).
+_RESTART_ME = re.compile(r"(?:(?:ok|okay|now|please|can you|could you|hey|so|jarvis)[,.! ]+)*"
+                         r"(?:restart|reload|reboot|refresh) (?:yourself|jarvis|the assistant)(?: please| now)?[.!? ]*",
+                         re.I)
 # Not now, not only this, or not at all: the AI's.
 _NOT_PLAIN = re.compile(
     r"\b(?:don'?t|do not|never|not|mat|vaddu|all|every\w*|except|and|then|after|before|when|if|in \d+|at \d+|"
@@ -185,6 +189,8 @@ class LocalFirst:
     async def _command(self, ctx, user_text: str, *, online: bool, only: frozenset | None = None) -> str | None:
         """Do the command if it's a simple one (and one of `only`), and say so; None: someone else's to answer."""
         try:
+            if enabled() and _RESTART_ME.fullmatch(user_text.strip()):
+                return await self._restart_me(ctx, user_text)
             if online and (asked := self.asks(user_text)):
                 return await self._ask(ctx, user_text, asked)
             call = self.understand(user_text)
@@ -207,6 +213,22 @@ class LocalFirst:
         except Exception:
             log.exception("the offline command step failed")
             return None
+
+    async def _restart_me(self, ctx, user_text: str) -> str | None:
+        """Jarvis restarts itself. A question still waiting is dropped first, so no later "yes" answers it."""
+        if ctx.direction != "local" or getattr(ctx, "task", None):
+            return None
+        drop = getattr(self.primary, "drop_pending", None)
+        if callable(drop):
+            drop(ctx.call_id)
+        runner, tool = find_tool(self.primary, "restart_jarvis")
+        if tool is None:
+            return None
+        from app.agents.base import ToolCall
+
+        call = ToolCall(id="offline-brain", name="restart_jarvis", args={})
+        log.info("on the laptop, no AI: %s -> restart_jarvis", user_text)
+        return await self._say(ctx, user_text, call, await runner._execute(call), online=False)
 
     def asks(self, user_text: str) -> dict | None:
         """The command, if it is one of ASKED_HERE said plainly."""

@@ -696,7 +696,10 @@ def test_video_commands_said_any_way_run_at_once(video_stubs, said, call):
 
 def test_mute_alone_is_still_the_laptop(video_stubs):
     _fast("mute")
-    assert video_stubs == [("toggle_mute", (), {})]
+    assert video_stubs == [("toggle_mute", (True,), {})]  # mutes, never switches (24 Dec: "unmute it" muted it)
+    video_stubs.clear()
+    _fast("unmute")
+    assert video_stubs == [("toggle_mute", (False,), {})]
 
 
 def test_a_video_at_full_volume_turns_the_laptop_up(monkeypatch):

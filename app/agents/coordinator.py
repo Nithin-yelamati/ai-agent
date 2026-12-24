@@ -426,7 +426,8 @@ _BARE_OK = re.compile(r"^\s*(?:ok(?:ay)?|sure|alright|right|yes|done|సరే|�
                       r"[,.!\s]*(?:sir|సర్|సార్|सर)?[.!\s]*$", re.IGNORECASE)
 _ASKS_TO_ACT = re.compile(
     r"\b(?:play|open|close|mute|unmute|volume|pause|resume|start|send|call|type|search|show|set|turn|"
-    r"delete|move|rename|copy|paste|press|click|increase|decrease|reduce|raise|lower|skip|refresh|reload)\b"
+    r"delete|move|rename|copy|paste|press|click|increase|decrease|reduce|raise|lower|skip|refresh|reload|"
+    r"restart|reboot|quit|exit)\b"
     r"|ప్లే|ఓపెన్|పెంచ|తగ్గి|తగ్గించ|పెట్ట|చేయండి|చెయ్యి|చేయి|నొక్క|మ్యూట్|ఆప|పంప|వెతుకు|తెరువు"
     r"|करो|कर दो|चलाओ|खोलो|बंद|बढ़ा|घटा|भेजो|दबाओ|लगाओ|म्यूट", re.IGNORECASE)
 
@@ -670,7 +671,8 @@ FAST_TOOLS = frozenset({
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
     "send_file_to_my_phone", "self_check", "video_control", "browser_control",
     "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
-    "quit_jarvis", "what_went_wrong", "ai_usage_today", "check_laptop", "fix_laptop", "scan_for_viruses",
+    "quit_jarvis", "restart_jarvis", "what_went_wrong", "ai_usage_today", "check_laptop", "fix_laptop",
+    "scan_for_viruses",
     "open_settings",
     "tab_control", "close_tab", "switch_tab_to", "window_control", "open_folder",
     # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
@@ -1262,6 +1264,11 @@ class CoordinatorBrain:
         result = coordinator._ask_first([LLMMessage(role="user", content=request)], [call], [call], 1)
         self._update_pending(call_id, result, request)
         return result.summary if result.needs_confirmation else None
+
+    def drop_pending(self, call_id: str) -> None:
+        """Forget the question waiting for a yes: a new command came instead (24 Dec: "Restart Jarvis")."""
+        if old := self._pending.pop(call_id, None):
+            self.coordinator._pending.pop(old[0].get("confirmation_id"), None)
 
     def _get_pending(self, call_id: str) -> dict | None:
         entry = self._pending.get(call_id)

@@ -148,7 +148,7 @@
 {"text": "Can you settings kholo aur biryani places near me dhundo please", "tool": "none"}
 {"text": "please turn off the alarm for tomorrow for me", "tool": "none"}
 {"text": "can you awaaz kam karo?", "tool": "change_volume", "args": {"by": -20}}
-{"text": "unmute the speakers", "tool": "toggle_mute"}
+{"text": "unmute the speakers", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "ra bayata weather ela undi please", "tool": "get_weather"}
 {"text": "please show all my todos including done ones", "tool": "list_todos", "args": {"include_done": true}}
 {"text": "take a note the wifi password is on the router", "tool": "add_note", "args": {"text": "the wifi password is on the router"}}
@@ -439,7 +439,7 @@
 {"text": "Mute karo jaldi.", "tool": "toggle_mute"}
 {"text": "Could you please విజయవాడ వెదర్ చెప్పు now", "tool": "get_weather", "args": {"city": "Vijayawada"}}
 {"text": "please fire up discord ra.", "tool": "open_app", "args": {"name": "Discord"}}
-{"text": "Turn the sound back on ra!", "tool": "toggle_mute"}
+{"text": "Turn the sound back on ra!", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "could you please రేపు 6 కి నన్ను లేపు ra", "tool": "set_alarm", "args": {"time": "06:00", "day": "tomorrow"}}
 {"text": "can you screenshot le lo yaar.", "tool": "take_screenshot"}
 {"text": "jarvis please note: the wifi password is on the router", "tool": "add_note", "args": {"text": "the wifi password is on the router"}}
@@ -528,7 +528,7 @@
 {"text": "which routines are set up jaldi", "tool": "list_routines"}
 {"text": "bro Anna ki call cheyyi now?", "tool": "none"}
 {"text": "on sunday 9:30 pm ko lunch with Ravi calendar mein daalo for 60 minutes now", "tool": "create_event", "args": {"title": "lunch with Ravi", "time": "21:30", "day": "sunday", "duration_minutes": 60}}
-{"text": "Bro unmute", "tool": "toggle_mute"}
+{"text": "Bro unmute", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "hey kaise ho for me", "tool": "none"}
 {"text": "Quit calc?", "tool": "close_app", "args": {"name": "Calculator"}}
 {"text": "hey jarvis move my invoice march to pictures please.", "tool": "none"}
@@ -702,7 +702,7 @@
 {"text": "Please send meeting at 5 to priya", "tool": "none"}
 {"text": "Can you Anna ki call cheyyi please", "tool": "none"}
 {"text": "laptop restart karo jaldi", "tool": "restart_computer"}
-{"text": "hey jarvis unmute", "tool": "toggle_mute"}
+{"text": "hey jarvis unmute", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "bro temperature kitna hai for me", "tool": "get_weather"}
 {"text": "ok jarvis remember Priya's number?", "tool": "none"}
 {"text": "launch zoom", "tool": "open_app", "args": {"name": "Zoom"}}
@@ -889,7 +889,7 @@
 {"text": "RA VOLUME KONCHAM PENCHU QUICKLY", "tool": "change_volume", "args": {"by": 10}}
 {"text": "hey jarvis put project review on my calendar at 10 am on monday for 30 minutes ra", "tool": "create_event", "args": {"title": "project review", "time": "10:00", "day": "monday", "duration_minutes": 30}}
 {"text": "Priya ki call cheyyi now?", "tool": "none"}
-{"text": "ok jarvis అన్‌మ్యూట్ చెయ్యి for me", "tool": "toggle_mute"}
+{"text": "ok jarvis అన్‌మ్యూట్ చెయ్యి for me", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "kal ka schedule batao please", "tool": "list_events", "args": {"day": "tomorrow"}}
 {"text": "ra turn off the alarm for tomorrow yaar", "tool": "none"}
 {"text": "add project review to my calendar on sunday at 10 pm for 30 minutes yaar", "tool": "create_event", "args": {"title": "project review", "time": "22:00", "day": "sunday", "duration_minutes": 30}}
@@ -1382,7 +1382,7 @@
 {"text": "can you telegram close cheyyi for me", "tool": "close_app", "args": {"name": "Telegram"}}
 {"text": "can you type Dear sir, please find the attached report", "tool": "type_text", "args": {"text": "Dear sir, please find the attached report"}}
 {"text": "Ok jarvis aaj ka briefing hindi mein ra", "tool": "morning_briefing", "args": {"language": "hi-IN"}}
-{"text": "unmute quickly", "tool": "toggle_mute"}
+{"text": "unmute quickly", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "bro శ్రీవల్లి పాట ప్లే చెయ్యి now", "tool": "play_youtube", "args": {"query": "శ్రీవల్లి పాట"}}
 {"text": "please వార్తలు చెప్పు yaar", "tool": "get_news", "args": {"language": "te-IN"}}
 {"text": "Screen brightness 60 for me", "tool": "set_brightness", "args": {"level": 60}}
@@ -1426,7 +1426,7 @@
 {"text": "can you meeting note chupinchu yaar", "tool": "find_notes", "args": {"query": "meeting"}}
 {"text": "bhai fire up steam quickly", "tool": "open_app", "args": {"name": "Steam"}}
 {"text": "can you remember that my bike number is AP 39 1234", "tool": "remember", "args": {"fact": "my bike number is AP 39 1234"}}
-{"text": "unmute the speakers now", "tool": "toggle_mute"}
+{"text": "unmute the speakers now", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "please షట్‌డౌన్ క్యాన్సిల్ చెయ్యి for me", "tool": "cancel_shutdown"}
 {"text": "జార్విస్ ఎడ్జ్ ఓపెన్ చెయ్", "tool": "open_app", "args": {"name": "Edge"}}
 {"text": "Look up python list comprehension please", "tool": "web_search", "args": {"query": "python list comprehension"}}
@@ -2061,7 +2061,7 @@
 {"text": "hey take me to yt quickly", "tool": "open_website", "args": {"site": "YouTube"}}
 {"text": "Could you please volume koncham tagginchu jaldi", "tool": "change_volume", "args": {"by": -10}}
 {"text": "please turn on wifi and open task manager ra", "tool": "none"}
-{"text": "Bhai turn the sound back on please", "tool": "toggle_mute"}
+{"text": "Bhai turn the sound back on please", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "jarvis please screen pe kya likha hai", "tool": "read_screen"}
 {"text": "what time is it", "tool": "get_time"}
 {"text": "hey jarvis what's the weather jaldi", "tool": "get_weather"}
@@ -2471,7 +2471,7 @@
 {"text": "Ra కంప్యూటర్ ఆఫ్ చెయ్యి for me", "tool": "shutdown_computer"}
 {"text": "jarvis aadhaar card scan downloads lo vetuku for me.", "tool": "find_file", "args": {"query": "aadhaar card scan", "folder": "downloads"}}
 {"text": "could you please youtube pe Jai Ho chalao", "tool": "play_youtube", "args": {"query": "Jai Ho"}}
-{"text": "bhai unmute the speakers for me?", "tool": "toggle_mute"}
+{"text": "bhai unmute the speakers for me?", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "jarvis please check the oven yaad dilana an hour and a half tarvata jaldi", "tool": "set_reminder", "args": {"text": "check the oven", "in_minutes": 90}}
 {"text": "write Dear sir, please find the attached report", "tool": "type_text", "args": {"text": "Dear sir, please find the attached report"}}
 {"text": "Bro Ramuloo Ramulaa pettu quickly", "tool": "play_youtube", "args": {"query": "Ramuloo Ramulaa"}}
@@ -2627,7 +2627,7 @@
 {"text": "hey turn on the wifi quickly?", "tool": "set_wifi", "args": {"on": true}}
 {"text": "could you please వార్తలు చెప్పు for me?", "tool": "get_news", "args": {"language": "te-IN"}}
 {"text": "HEY JARVIS గూగుల్‌లో ఐపీఎల్ పాయింట్ల పట్టిక వెతుకు JALDI", "tool": "web_search", "args": {"query": "ఐపీఎల్ పాయింట్ల పట్టిక"}}
-{"text": "can you unmute quickly", "tool": "toggle_mute"}
+{"text": "can you unmute quickly", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "Volume zero karo", "tool": "set_volume", "args": {"level": 0}}
 {"text": "వాల్యూమ్ 30 పెట్టి సామజవరగమన ప్లే చెయ్యి", "tool": "none"}
 {"text": "laptop restart karo please", "tool": "restart_computer"}
@@ -2673,7 +2673,7 @@
 {"text": "ok jarvis remove my morning alarm ra", "tool": "none"}
 {"text": "Jarvis go back to the previous page quickly", "tool": "none"}
 {"text": "Ok jarvis who is the prime minister of india please", "tool": "none"}
-{"text": "hey unmute the speakers yaar.", "tool": "toggle_mute"}
+{"text": "hey unmute the speakers yaar.", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "turn off the wifi", "tool": "set_wifi", "args": {"on": false}}
 {"text": "Can you silence please yaar", "tool": "toggle_mute"}
 {"text": "Bro connect my headphones ra?", "tool": "none"}
@@ -3359,7 +3359,7 @@
 {"text": "could you please save Suresh's number!", "tool": "none"}
 {"text": "jarvis mere routines dikhao", "tool": "list_routines"}
 {"text": "Bhai any meetings today", "tool": "list_events", "args": {"day": "today"}}
-{"text": "jarvis unmute the speakers yaar", "tool": "toggle_mute"}
+{"text": "jarvis unmute the speakers yaar", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "ra 2 గంటల తర్వాత నీళ్ళు తాగాలి అని గుర్తు చెయ్యి please.", "tool": "set_reminder", "args": {"text": "నీళ్ళు తాగాలి", "in_minutes": 120}}
 {"text": "HEY JARVIS రెజ్యూమ్ ఫైల్ డౌన్‌లోడ్స్‌కి మూవ్ చెయ్యి YAAR", "tool": "none"}
 {"text": "please email my boss that i will be late", "tool": "none"}
@@ -3571,7 +3571,7 @@
 {"text": "Hey jarvis నా 9 గంటల అలారం ఆపేయ్ please", "tool": "none"}
 {"text": "hey jarvis news headlines sunao quickly", "tool": "get_news"}
 {"text": "jarvis please volume full karo now", "tool": "set_volume", "args": {"level": 100}}
-{"text": "jarvis unmute teh speakers jaldi?", "tool": "toggle_mute"}
+{"text": "jarvis unmute teh speakers jaldi?", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "Please at raat 8 baje on friday yaad dila dena join the team meeting quickly", "tool": "set_reminder", "args": {"text": "join the team meeting", "time": "20:00", "day": "friday"}}
 {"text": "Jarvis routines chupinchu for me", "tool": "list_routines"}
 {"text": "bhai bluetooth off karo please", "tool": "set_bluetooth", "args": {"on": false}}
@@ -3765,7 +3765,7 @@
 {"text": "hey text nanna call me back ra", "tool": "none"}
 {"text": "what's on my screen for me", "tool": "read_screen"}
 {"text": "గూగుల్‌లో ఐపీఎల్ పాయింట్ల పట్టిక వెతుకు quickly", "tool": "web_search", "args": {"query": "ఐపీఎల్ పాయింట్ల పట్టిక"}}
-{"text": "unmute the speakers yaar", "tool": "toggle_mute"}
+{"text": "unmute the speakers yaar", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "Hey jarvis open camera, search cheap flights to Delhi ra", "tool": "none"}
 {"text": "Ok jarvis send reached home to amma?", "tool": "none"}
 {"text": "jarvis play Kesariya in edge for me", "tool": "play_youtube", "args": {"query": "Kesariya", "browser": "Edge"}}
@@ -3783,7 +3783,7 @@
 {"text": "give me my morning briefing", "tool": "morning_briefing"}
 {"text": "show my calendar", "tool": "list_events"}
 {"text": "could you please aaj ka briefing hindi mein quickly", "tool": "morning_briefing", "args": {"language": "hi-IN"}}
-{"text": "Ra unmute the speakers yaar", "tool": "toggle_mute"}
+{"text": "Ra unmute the speakers yaar", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "jarvis screen lock karo jaldi.", "tool": "lock_screen"}
 {"text": "Hey read my latest email", "tool": "none"}
 {"text": "CAN YOU DELETE THE WIFI NOTE PLEASE", "tool": "none"}
@@ -4078,7 +4078,7 @@
 {"text": "jarvis which apps are open for me", "tool": "list_open_apps"}
 {"text": "bro alarm hata do", "tool": "none"}
 {"text": "bhai email my boss that i will be late please", "tool": "none"}
-{"text": "please unmute the speakers!", "tool": "toggle_mute"}
+{"text": "please unmute the speakers!", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "Could you please ఒక జోక్ చెప్పు", "tool": "none"}
 {"text": "Ra ela unnav jarvis now", "tool": "none"}
 {"text": "what's today's date for me?", "tool": "get_time"}
@@ -4208,7 +4208,7 @@
 {"text": "jarvis please 10 at night ivala ki nannu lepu", "tool": "set_alarm", "args": {"time": "22:00", "day": "today"}}
 {"text": "hey jarvis good night quickly", "tool": "none"}
 {"text": "bhai tell me the time", "tool": "get_time"}
-{"text": "Jarvis turn the sound back on ra", "tool": "toggle_mute"}
+{"text": "Jarvis turn the sound back on ra", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "set the volume to half quickly", "tool": "set_volume", "args": {"level": 50}}
 {"text": "please volume 90 ki pettu", "tool": "set_volume", "args": {"level": 90}}
 {"text": "what windows are open right now quickly", "tool": "list_open_apps"}
@@ -4222,7 +4222,7 @@
 {"text": "hey jarvis on friday 7 o'clock in the morning ko college fees deadline calendar mein daalo for 30 minutes jaldi", "tool": "create_event", "args": {"title": "college fees deadline", "time": "07:00", "day": "friday", "duration_minutes": 30}}
 {"text": "can you create a night routine at 10 pm quickly", "tool": "none"}
 {"text": "jarvis please do i have meetings on monday for me", "tool": "list_events", "args": {"day": "monday"}}
-{"text": "could you please అన్‌మ్యూట్ చెయ్యి yaar", "tool": "toggle_mute"}
+{"text": "could you please అన్‌మ్యూట్ చెయ్యి yaar", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "jarvis train from Vijayawada to Hyderabad search karo", "tool": "web_search", "args": {"query": "train from Vijayawada to Hyderabad"}}
 {"text": "jarvis please search best laptop under 50000 in edge now", "tool": "web_search", "args": {"query": "best laptop under 50000", "browser": "Edge"}}
 {"text": "please documents mein offer letter dhundo", "tool": "find_file", "args": {"query": "offer letter", "folder": "documents"}}
@@ -4372,7 +4372,7 @@
 {"text": "ra amma number save cheyyi now", "tool": "none"}
 {"text": "bro on sunday calendar lo emi undi please", "tool": "list_events", "args": {"day": "sunday"}}
 {"text": "brightness full pettu for me", "tool": "set_brightness", "args": {"level": 100}}
-{"text": "Turn the sound back on ra", "tool": "toggle_mute"}
+{"text": "Turn the sound back on ra", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "set my alarm for 8 at night today jaldi", "tool": "set_alarm", "args": {"time": "20:00", "day": "today"}}
 {"text": "BHAI BRAVE KHOLO PHIR HOW TO MAKE BIRYANI SEARCH KARO", "tool": "none"}
 {"text": "please onenote close cheyyi quickly", "tool": "close_app", "args": {"name": "OneNote"}}
@@ -4588,7 +4588,7 @@
 {"text": "hey jarvis whatsapp open karo aur Kesariya bajao for me!", "tool": "none"}
 {"text": "Please play Samajavaragamana then lock the screen", "tool": "none"}
 {"text": "ra stop the alarm now!", "tool": "none"}
-{"text": "jarvis please unmute the speakers jaldi", "tool": "toggle_mute"}
+{"text": "jarvis please unmute the speakers jaldi", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "bro show my todos yaar", "tool": "list_todos"}
 {"text": "jarvis please what windows are open right now now", "tool": "list_open_apps"}
 {"text": "could you please mere routines dikhao for me", "tool": "list_routines"}
@@ -4975,7 +4975,7 @@
 {"text": "hey what windows are open right now please", "tool": "list_open_apps"}
 {"text": "could you please look up IPL points table", "tool": "web_search", "args": {"query": "IPL points table"}}
 {"text": "ok jarvis yaad rakhna my favourite food is biryani", "tool": "remember", "args": {"fact": "my favourite food is biryani"}}
-{"text": "Turn the sound back on", "tool": "toggle_mute"}
+{"text": "Turn the sound back on", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "ok jarvis జార్విస్ vs code ఓపెన్ చెయ్ now", "tool": "open_app", "args": {"name": "VS Code"}}
 {"text": "Jarvis is bluetooth on??", "tool": "radio_status"}
 {"text": "bro అలారం తీసేయ్ please", "tool": "none"}
@@ -5008,7 +5008,7 @@
 {"text": "could you please google drive kholo yaar", "tool": "open_website", "args": {"site": "Google Drive"}}
 {"text": "Bro wifi and bluetooth status please", "tool": "radio_status"}
 {"text": "what's Kiran's number!", "tool": "find_contact", "args": {"name": "Kiran"}}
-{"text": "bhai unmute the speakers", "tool": "toggle_mute"}
+{"text": "bhai unmute the speakers", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "hey summarise my unread emails jaldi", "tool": "none"}
 {"text": "Please volume full karo", "tool": "set_volume", "args": {"level": 100}}
 {"text": "Ok jarvis alarm lagao 5 in the morning please", "tool": "set_alarm", "args": {"time": "05:00"}}
@@ -5106,7 +5106,7 @@
 {"text": "could you please make a note that meeting notes: launch on Friday", "tool": "add_note", "args": {"text": "meeting notes: launch on Friday"}}
 {"text": "bro ఈరోజు వర్షం పడుతుందా please?", "tool": "get_weather"}
 {"text": "hey set an alarm for 10 in the morning for me", "tool": "set_alarm", "args": {"time": "10:00"}}
-{"text": "could you please అన్‌మ్యూట్ చెయ్యి", "tool": "toggle_mute"}
+{"text": "could you please అన్‌మ్యూట్ చెయ్యి", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "jarvis add college fees deadline to my calendar on friday at raat 8 baje for 60 minutes please", "tool": "create_event", "args": {"title": "college fees deadline", "time": "20:00", "day": "friday", "duration_minutes": 60}}
 {"text": "ra move my resume pdf to desktop please", "tool": "none"}
 {"text": "Send i'm coming to priya now?", "tool": "none"}
@@ -5146,7 +5146,7 @@
 {"text": "List reminders quickly", "tool": "list_reminders"}
 {"text": "Please sound band karo", "tool": "toggle_mute"}
 {"text": "bhai bring note pad to the front yaar", "tool": "switch_to_app", "args": {"name": "Notepad"}}
-{"text": "unmute the speakers quickly", "tool": "toggle_mute"}
+{"text": "unmute the speakers quickly", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "Hey jarvis వాల్యూమ్ 40 శాతం చెయ్యి", "tool": "set_volume", "args": {"level": 40}}
 {"text": "Jarvis ravi ko bolo dinner is ready", "tool": "none"}
 {"text": "Hey show my wifi note please!", "tool": "find_notes", "args": {"query": "wifi"}}
@@ -5161,7 +5161,7 @@
 {"text": "Ra cancel my 5 pm reminder jaldi", "tool": "none"}
 {"text": "hey jarvis full brightness jaldi", "tool": "set_brightness", "args": {"level": 100}}
 {"text": "close notepad and open youtube for me!", "tool": "none"}
-{"text": "bro unmute the speakers yaar", "tool": "toggle_mute"}
+{"text": "bro unmute the speakers yaar", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "outlook moseyi for me", "tool": "close_app", "args": {"name": "Outlook"}}
 {"text": "వార్తలు చెప్పు", "tool": "get_news", "args": {"language": "te-IN"}}
 {"text": "can you firefox ki vellu please", "tool": "switch_to_app", "args": {"name": "Firefox"}}
@@ -5265,7 +5265,7 @@
 {"text": "JARVIS PLEASE SHOW MY MEETING NOTE", "tool": "find_notes", "args": {"query": "meeting"}}
 {"text": "hey Butta Bomma vinipinchu", "tool": "play_youtube", "args": {"query": "Butta Bomma"}}
 {"text": "bro aaj ki khabrein batao now", "tool": "get_news", "args": {"language": "hi-IN"}}
-{"text": "hey unmute the speakers", "tool": "toggle_mute"}
+{"text": "hey unmute the speakers", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "Bhai do i have meetings on sunday?", "tool": "list_events", "args": {"day": "sunday"}}
 {"text": "Can you thanks bro yaar", "tool": "none"}
 {"text": "bro check bluetooth yaar", "tool": "radio_status"}
@@ -5355,7 +5355,7 @@
 {"text": "BHAI SEARCH GOOGLE FOR WEATHER IN HYDERABAD TOMORROW JALDI?", "tool": "web_search", "args": {"query": "weather in Hyderabad tomorrow"}}
 {"text": "hey time cheppu ra", "tool": "get_time"}
 {"text": "ok jarvis switch to powershell", "tool": "switch_to_app", "args": {"name": "PowerShell"}}
-{"text": "bro turn the sound back on ra", "tool": "toggle_mute"}
+{"text": "bro turn the sound back on ra", "tool": "toggle_mute", "args": {"mute": false}}
 {"text": "switch to edge ra?", "tool": "switch_to_app", "args": {"name": "Edge"}}
 {"text": "can you half an hour baad yaad dila dena check the oven ra?", "tool": "set_reminder", "args": {"text": "check the oven", "in_minutes": 30}}
 {"text": "could you please in 2 hours mujhe yaad dilana drink water", "tool": "set_reminder", "args": {"text": "drink water", "in_minutes": 120}}
