@@ -109,6 +109,10 @@ _H: list[tuple[str, str]] = [
     (r"\b(?:went wrong|report|log|failed)\b|లాగ్|లాగ్స్|लॉग", "what_went_wrong open_jarvis_log recent_activity"),
     (r"\b(?:check|test) yourself\b|are you (?:working|ok|there)|why can'?t you|నువ్వు బాగానే|तुम ठीक", "self_check"),
     (r"stop listening|don'?t listen|be quiet for|వినకు|मत सुनो", "stop_listening"),
+    (r"\b(?:invoices?|bills?|receipts?|excel report|spreadsheet|report of)\b|ఇన్వాయిస్|బిల్స్|रसीद|इनवॉइस|रिपोर्ट|రిపోర్ట్",
+     "make_report write_email"),
+    (r"\b(?:resume|cv|cover letter|skills? (?:for|missing)|missing (?:for|skills?)|match (?:this|the) job)\b|రెజ్యూమ్|रिज्यूमे",
+     "match_resume_to_job read_page search_jobs"),
     (r"\b(?:ai|gemini|groq|grok|ollama)\b.*\b(?:usage|used|use|left|limit|quota|requests?)\b|\bhow much ai\b|\bai usage\b|"
      r"\b(?:requests?|quota) (?:left|remaining)\b|ఏఐ ఎంత|एआई कितना", "ai_usage_today"),
     (r"\b(?:quit|exit|close|shut down) (?:yourself|jarvis)\b", "quit_jarvis"),
