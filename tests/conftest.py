@@ -42,6 +42,7 @@ def no_real_browser_in_front(monkeypatch):
     except ImportError:  # pragma: no cover
         return
     monkeypatch.setattr(browser, "_foreground_browser", lambda: None)
+    monkeypatch.setattr(browser, "default_browser", lambda: None)  # never this laptop's real setting
     monkeypatch.setattr(browser, "_last_browser", {"name": None})
     monkeypatch.setattr(browser, "_last_youtube", {"query": "", "browser": None, "result": 0})
 

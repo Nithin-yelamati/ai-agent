@@ -310,6 +310,16 @@ def only_noise(text: str) -> bool:
 _CHANGES_IT = re.compile(
     r"\b(?:instead|change|rather|say|add|make it|not|but|what|who|which|when|where|why|how|tell|actually|wait|"
     r"first|after|message is|write)\b|\?|బదులు|మార్చ|కాదు|ఏంటి|ఎవరు|అని|बदल|के बजाय|क्या|कौन|लिख", re.IGNORECASE)
+def step_words(tool: str, result) -> str:
+    """A workflow step's result in a few spoken words, when there is no fixed sentence for it."""
+    if tool == "get_weather" and isinstance(result, dict) and result.get("place"):
+        day = result.get("now") or result.get("tomorrow") or ""
+        later = f", today {result['today']}" if result.get("today") else ""
+        rain = f", {result['chance_of_rain']} chance of rain" if result.get("chance_of_rain") else ""
+        return f"Weather in {result['place']}: {day}{later}{rain}."
+    return "Done."
+
+
 SAY_YES_OR_NO = {
     "en-IN": "Sorry, I didn't catch that. {question} Yes or no?",
     "te-IN": "క్షమించండి, సరిగ్గా వినిపించలేదు. {question} అవునా, వద్దా?",
@@ -886,7 +896,7 @@ class CoordinatorBrain:
                 result = await runner._execute(tc)
                 if isinstance(result, dict) and result.get("error"):
                     return False, str(result["error"])
-                return True, instant_reply([(tc, result)], "en-IN") or "Done."
+                return True, instant_reply([(tc, result)], "en-IN") or step_words(tc.name, result)
             result = await self.routine_coordinator.chat([LLMMessage(
                 role="user", content=f"Do this one step of {self.owner}'s workflow now, and nothing else: {step}")])
             if _confirmations(result):

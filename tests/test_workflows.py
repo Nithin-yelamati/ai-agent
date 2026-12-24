@@ -37,7 +37,8 @@ def test_make_and_run_by_name(setup):
     store, t, done, _ = setup
     assert go(t["create_workflow"]("development environment", DEV))["say_to_run"] == "start my development environment"
     out = go(t["run_workflow"]("development environment"))
-    assert out["say"] == "Done: development environment, 3 steps." and done == DEV
+    assert out["say"] == ("Did open VS Code. Did open the folder D:\\work. Did open github.com. "
+                          "Done: development environment, 3 steps.") and done == DEV
 
 
 def test_a_failed_step_stops_and_continue_skips_what_worked(setup):

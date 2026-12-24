@@ -157,6 +157,7 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "stop_listening": lambda a, r: (f"Okay, I won't listen for {r['not_listening_for_minutes']} minutes. "
                                     "Unmute me from the tray icon to start sooner.")
     if r.get("not_listening_for_minutes") else None,
+    "run_workflow": lambda a, r: r.get("say") if not r.get("error") else None,  # what the steps found, as said
     "restart_jarvis": lambda a, r: ("Restarting myself. I'll be back in about 20 seconds."
                                     if r.get("restarting") else None),
     "quit_jarvis": lambda a, r: "Goodbye, sir." if r.get("quitting") else None,

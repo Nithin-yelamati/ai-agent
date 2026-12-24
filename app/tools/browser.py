@@ -74,6 +74,23 @@ def browser_key(name: str | None) -> str | None:
 
 NOT_OPENED = "none"  # no browser could be started at all
 
+# Windows' default browser, from its ProgId (HKCU ... UrlAssociations\https\UserChoice): "MSEdgeHTM" -> edge
+_PROG_IDS = (("brave", "brave"), ("chrome", "chrome"), ("msedge", "edge"), ("firefox", "firefox"))
+
+
+def default_browser() -> str | None:
+    """The browser Windows opens links in: brave, chrome, edge or firefox; None if another or unknown.
+    24 Dec (Jai Surya): everything opens there unless the owner names a browser."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
+                            r"\UrlAssociations\https\UserChoice") as key:
+            prog_id = str(winreg.QueryValueEx(key, "ProgId")[0]).lower()
+    except (ImportError, OSError):
+        return None
+    return next((name for part, name in _PROG_IDS if part in prog_id), None)
+
 
 def _open(url: str) -> bool:
     """The default browser; False if none could be started."""
@@ -133,13 +150,16 @@ def _type_into_tab(url: str, browser: str) -> bool:
 
 
 async def _go(url: str, browser: str | None = None, new_tab: bool = False) -> str:
-    """Open url in the browser the owner named, else the one in front, else the one used last.
-    When that browser is the window in front, use the tab that's open ("open Brave", then "open
-    YouTube" stays in that tab); otherwise it opens a new tab. Returns the browser used."""
+    """Open url in the browser the owner named, else in Windows' default browser (24 Dec: another browser only
+    when the owner names it). Only if the default can't be read: the one in front, else the one used last.
+    When that browser is the window in front, use the tab that's open ("open YouTube", then "open Gmail" stays
+    in that tab); otherwise it opens a new tab. Returns the browser used."""
     from app.tools._shell import is_windows
 
     front = await asyncio.to_thread(_foreground_browser) if is_windows() else None
-    chosen = browser_key(browser) or front or _last_browser["name"]
+    named = browser_key(browser)
+    default = None if named else await asyncio.to_thread(default_browser) if is_windows() else None
+    chosen = named or default or front or _last_browser["name"]
     if chosen and chosen == front and not new_tab and await asyncio.to_thread(_type_into_tab, url, chosen):
         return chosen
     return await asyncio.to_thread(_open_in, url, chosen or browser)
@@ -206,8 +226,8 @@ async def private_window(browser: str | None = None) -> dict:
     """A new private (incognito) window of the browser named, else of the one in use."""
     from app.tools import apps
 
-    name = BROWSERS.get((browser or "").strip().lower()) or await asyncio.to_thread(_foreground_browser) \
-        or _last_browser["name"] or "chrome"
+    name = BROWSERS.get((browser or "").strip().lower()) or await asyncio.to_thread(default_browser) \
+        or await asyncio.to_thread(_foreground_browser) or _last_browser["name"] or "chrome"
     target = await asyncio.to_thread(apps.find_app, name)
     if target is None or name not in PRIVATE:
         return {"error": f"I couldn't find {name.title()} on this laptop."}
@@ -424,12 +444,19 @@ def tab_keys(number: int) -> list[tuple[int, ...]]:
     return [(VK_CONTROL, ord("8"))] + [(VK_CONTROL, VK_TAB)] * (number - 8)
 
 
+JARVIS_WINDOW_TITLE = "Jarvis"  # app/desktop/panel_page.html: Jarvis's own window, an Edge/Chrome app window
+
+
 def _foreground_browser() -> str | None:
-    """The browser in front, if the window in front is one (Windows only)."""
-    from app.tools._shell import foreground_exe
+    """The browser in front, if the window in front is one (Windows only). Jarvis's own window runs in Edge, but
+    it is no browser: 24 Dec, "open Gmail" with it in front typed the address into it and nothing opened."""
+    from app.tools._shell import foreground_exe, foreground_title
 
     exe = foreground_exe().lower().removesuffix(".exe")
-    return _BROWSER_PROCESSES.get(exe)
+    browser = _BROWSER_PROCESSES.get(exe)
+    if browser and foreground_title().strip() == JARVIS_WINDOW_TITLE:
+        return None
+    return browser
 
 
 async def _bring_browser_to_front(browser: str | None) -> str | None:
@@ -441,7 +468,9 @@ async def _bring_browser_to_front(browser: str | None) -> str | None:
         in_front = await asyncio.to_thread(_foreground_browser)
         if in_front:
             return in_front
-    for name in dict.fromkeys(n for n in (named, _last_browser["name"], "brave", "chrome", "edge", "firefox") if n):
+    default = None if named else await asyncio.to_thread(default_browser)
+    for name in dict.fromkeys(n for n in (named, default, _last_browser["name"], "brave", "chrome", "edge", "firefox")
+                              if n):
         out = await switch_to_app(name)
         if "switched_to" in out:
             await asyncio.sleep(0.35)  # let the window come to the front before the keys

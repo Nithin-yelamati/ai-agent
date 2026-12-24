@@ -202,3 +202,107 @@ def test_a_new_request_without_delete_is_still_refused():
         assert base.said_for("delete_whatsapp_message")
     finally:
         base.SAID.reset(said)
+
+
+# --- the morning workflow: Gmail typed into Jarvis's own window; the weather never told -------------------------
+
+from app.tools.browser import _foreground_browser as real_foreground_browser  # noqa: E402 (conftest patches it)
+
+
+@pytest.mark.parametrize("exe, title, browser", [
+    ("msedge.exe", "Jarvis", None),  # Jarvis's own window: no browser
+    ("msedge.exe", "Inbox - Gmail - Microsoft Edge", "edge"),
+    ("brave.exe", "Jarvis - Brave", "brave"),  # a page about Jarvis in a real browser
+    ("notepad.exe", "Jarvis", None),
+])
+def test_jarvis_own_window_is_not_a_browser(monkeypatch, exe, title, browser):
+    monkeypatch.setattr("app.tools._shell.foreground_exe", lambda: exe)
+    monkeypatch.setattr("app.tools._shell.foreground_title", lambda: title)
+    assert real_foreground_browser() == browser
+
+
+def test_a_workflow_tells_what_its_steps_found(tmp_path, monkeypatch):
+    from app.brain import workflows
+
+    monkeypatch.setenv("AGENT_DATA_DIR", str(tmp_path))
+    store = workflows.WorkflowStore()
+    flow = workflows.Workflow("morning", ["open Gmail", "show weather"], id="w1")
+    replies = iter([(True, "Opening Gmail in Brave."), (True, "Weather in Hyderabad: 24°C, clear sky.")])
+
+    async def step(_):
+        return next(replies)
+
+    out = asyncio.run(workflows.run(store, flow, step))
+    assert out["say"] == "Opening Gmail in Brave. Weather in Hyderabad: 24°C, clear sky. Done: morning, 2 steps."
+
+
+def test_the_weather_step_is_said_in_words():
+    from app.agents.coordinator import step_words
+
+    said = step_words("get_weather", {"place": "Hyderabad", "now": "24°C, clear sky", "today": "clear, 16 to 29°C",
+                                      "chance_of_rain": "0%"})
+    assert said == "Weather in Hyderabad: 24°C, clear sky, today clear, 16 to 29°C, 0% chance of rain."
+    assert step_words("open_app", {"opened": "x"}) == "Done."
+
+
+def test_run_workflow_is_said_as_the_steps_said_it():
+    from app.agents.base import ToolCall
+    from app.agents.instant import instant_reply
+
+    call = ToolCall(id="1", name="run_workflow", args={"name": "morning"})
+    assert instant_reply([(call, {"say": "Weather in Hyderabad: 24°C. Done: morning, 2 steps."})], "en-IN") \
+        == "Weather in Hyderabad: 24°C. Done: morning, 2 steps."
+
+
+# --- the default browser for everything, another only when named ------------------------------------------------
+
+@pytest.fixture
+def opened(monkeypatch):
+    from app.tools import browser
+
+    got = []
+    monkeypatch.setattr("app.tools._shell.is_windows", lambda: True)
+    monkeypatch.setattr(browser, "_open_in", lambda url, name=None, folder=None: got.append(("new", name)) or name)
+    monkeypatch.setattr(browser, "_type_into_tab", lambda url, name: got.append(("tab", name)) or True)
+    return got
+
+
+def test_a_site_opens_in_the_default_browser_though_brave_was_used_last(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    monkeypatch.setitem(browser._last_browser, "name", "brave")
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "brave")  # even with Brave in front
+    assert asyncio.run(browser.open_website("Gmail"))["browser"] == "edge" and opened == [("new", "edge")]
+
+
+def test_a_named_browser_is_used(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    assert asyncio.run(browser.open_website("Gmail", browser="Brave"))["browser"] == "brave"
+    assert opened == [("new", "brave")]
+
+
+def test_the_default_browser_in_front_keeps_its_tab(monkeypatch, opened):
+    from app.tools import browser
+
+    monkeypatch.setattr(browser, "default_browser", lambda: "edge")
+    monkeypatch.setattr(browser, "_foreground_browser", lambda: "edge")
+    asyncio.run(browser.open_website("YouTube"))
+    assert opened == [("tab", "edge")]
+
+
+from app.tools.browser import default_browser as real_default_browser  # noqa: E402 (conftest stubs it)
+
+
+@pytest.mark.parametrize("prog_id, name", [("MSEdgeHTM", "edge"), ("BraveHTML", "brave"), ("ChromeHTML", "chrome"),
+                                           ("FirefoxURL-308046B0AF4A39CB", "firefox"), ("OperaStable", None)])
+def test_windows_default_browser_is_read_from_its_prog_id(monkeypatch, prog_id, name):
+    import contextlib
+    import sys
+
+    fake = types.SimpleNamespace(HKEY_CURRENT_USER=0, OpenKey=lambda *a: contextlib.nullcontext(),
+                                 QueryValueEx=lambda key, value: (prog_id, 1))
+    monkeypatch.setitem(sys.modules, "winreg", fake)  # never this laptop's registry
+    assert real_default_browser() == name
