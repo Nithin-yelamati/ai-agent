@@ -79,7 +79,8 @@ async def _switch(m: re.Match) -> str | None:
     return _done(out, f"Switched to {apps._last_app['name'] or name}.")  # "switch to it": say which
 
 
-_NUMBER_WORDS = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+_NUMBER_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                 "nine": 9, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
                  "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "one hundred": 100,
                  "full": 100, "max": 100, "maximum": 100}
 _LEVEL = r"(?P<n>\d{1,3}|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + ")"
@@ -389,11 +390,20 @@ _VOLUME_WORDS = re.compile(r"volume|sound|వాల్యూమ్|సౌండ�
 VOLUME_TARGET: contextvars.ContextVar[str] = contextvars.ContextVar("volume_target", default="")
 
 
+# "the volume in the video that's playing", "the volume of the video? To 3%": where the volume is, said after it
+_MEDIA_PLACE = re.compile(r"\b(?:in|of|on|for)\s+(?:the\s+|this\s+)?(?:youtube\s+)?"
+                          r"(?:video|song|music|movie|player|youtube)"
+                          r"\b(?:\s+(?:that|which)(?:'s|\s+is)?\s+(?:playing|on)\b|\s+playing\b)?"
+                          r"|\b(?:that|which)(?:'s|\s+is)?\s+playing\b", re.IGNORECASE)
+
+
 def media_volume(text: str) -> tuple[str, str]:
     """('video', the text without the video words) for a video / music volume command; else ('', text)."""
-    if not (_VOLUME_WORDS.search(text) and _MEDIA_WORDS.search(text)):
+    if not (_VOLUME_WORDS.search(text) and (_MEDIA_WORDS.search(text + " ") or _MEDIA_PLACE.search(text))):
         return "", text
-    said = _MEDIA_WORDS.sub(" ", text)
+    said = _MEDIA_PLACE.sub(" ", text)
+    said = re.sub(r"\s*[?.!,]+\s*(?=to\b)", " ", said, flags=re.IGNORECASE)  # "the volume? To 3%"
+    said = _MEDIA_WORDS.sub(" ", said)
     said = re.sub(r"(వాల్యూమ్|సౌండ్)(?:ని|ను)", r"\1", said)  # "వాల్యూమ్ని" -> "వాల్యూమ్"
     return "video", " ".join(said.split())
 
@@ -676,6 +686,7 @@ FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quie
 # "వాల్యూమ్", "म्यूट"). Whole sentence -> the English command FAST understands. Replies: a short "done".
 _TE_DO = r"(?:చేయి|చేయండి|చెయ్యి|చెయ్యండి|చేయ్)"
 _HI_DO = r"(?:करो|कर दो|कीजिए|करिए)"
+_TE_THAT = r"(?:(?:అది|ఇది|ఆ|ఈ) )?(?:(?:వీడియో|పేజీ|పేజ్|యూట్యూబ్|వాట్సాప్)(?:ని|ను|లో)? )?"  # 'అది వీడియోని స్క్రోల్ అప్'
 SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
     (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")", "volume down"),
@@ -694,15 +705,18 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     (r"(?:వెనక్కి|బ్యాక్) (?:వెళ్ళు|వెళ్ళండి|వెళ్లు|వెళ్లండి|వెళ్దాం|పో|పోండి|పోదాం|పోవు)", "go back"),
     (r"(?:(?:పేజీ|పేజ్|వీడియో|వీడియోలు|వీడియోని|యూట్యూబ్)(?:ని|ను)? )?(?:రిఫ్రెష్|రీలోడ్) " + _TE_DO, "reload"),
     (r"(?:బ్యాటరీ|ఛార్జ్|చార్జ్)(?: ఎంత| ఎంత ఉంది| ఎంత మిగిలింది| ఎంతుంది)?", "battery"),
-    (r"స్క్రోల్(?: డౌన్)?(?: " + _TE_DO + ")?", "scroll down"),
+    (_TE_THAT + r"స్క్రోల్(?: డౌన్)?(?: " + _TE_DO + ")?", "scroll down"),
     (r"(?:नीचे )?स्क्रॉल(?: डाउन)?(?: " + _HI_DO + ")?", "scroll down"),
     (r"(?:రివైండ్ " + _TE_DO + "|వెనక్కి తిప్పు|కొంచెం వెనక్కి)", "rewind"),
     (r"(?:ఫార్వర్డ్ " + _TE_DO + "|ముందుకు తిప్పు|కొంచెం ముందుకు)", "skip ahead"),
     (r"(?:(?:వీడియో|వీడియోని|పాట|పాటని) )?(?:మళ్ళీ|మళ్లీ|మొదటి నుంచి|మొదటినుంచి) "
      r"(?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)", "play it again"),
+    (r"(?:(?:వీడియో|వీడియోని|పాట|పాటని) )?(?:(?:మళ్ళీ|మళ్లీ|అగైన్) )?(?:మొదటి నుంచి|మొదటినుంచి|(?:బిగినింగ్|స్టార్టింగ్|స్టార్ట్) "
+     r"(?:నుంచి|నుండి)) (?:ప్లే " + _TE_DO + "|పెట్టు|పెట్టండి)|(?:అగైన్ )?ప్లే ఫ్రమ్ (?:ది )?(?:బిగినింగ్|స్టార్ట్|స్టార్టింగ్)",
+     "play it again"),
     (r"(?:బ్రైట్‌?నెస్|వెలుతురు) (?:కొంచెం )?(?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "brighter"),
     (r"(?:బ్రైట్‌?నెస్|వెలుతురు) (?:కొంచెం )?(?:తగ్గించు|తగ్గించండి|తక్కువ " + _TE_DO + ")", "dimmer"),
-    (r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
+    (_TE_THAT + r"స్క్రోల్ అప్(?: " + _TE_DO + ")?", "scroll up"),
     (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:बढ़ाओ|बढ़ा दो|तेज़ " + _HI_DO + "|तेज " + _HI_DO + "|ज़्यादा " + _HI_DO + ")",
      "volume up"),
     (r"(?:आवाज़|आवाज|वॉल्यूम|साउंड) (?:कम " + _HI_DO + "|धीमी " + _HI_DO + "|घटाओ)", "volume down"),
@@ -801,7 +815,8 @@ _SAID_NUMBERS = {
     "పది": 10, "ఇరవై": 20, "ముప్పై": 30, "ముప్ఫై": 30, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70,
     "ఎనభై": 80, "తొంభై": 90, "వంద": 100, "సగం": 50, "జీరో": 0, "టెన్": 10, "ట్వంటీ": 20, "థర్టీ": 30, "ఫార్టీ": 40,
     "ఫోర్టీ": 40, "ఫిఫ్టీ": 50, "సిక్స్టీ": 60, "సెవెంటీ": 70, "ఎయిటీ": 80, "ఎయిట్టీ": 80, "నైంటీ": 90,
-    "హండ్రెడ్": 100, "ఫుల్": 100,
+    "హండ్రెడ్": 100, "ఫుల్": 100, "వన్": 1, "టూ": 2, "త్రీ": 3, "ఫోర్": 4, "ఫైవ్": 5, "సిక్స్": 6, "సెవెన్": 7,
+    "ఎయిట్": 8, "నైన్": 9,
     "दस": 10, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
     "सौ": 100, "आधा": 50, "आधी": 50, "ज़ीरो": 0, "जीरो": 0, "टेन": 10, "ट्वेंटी": 20, "थर्टी": 30, "फोर्टी": 40,
     "फ़िफ्टी": 50, "फिफ्टी": 50, "सिक्सटी": 60, "सेवेंटी": 70, "सेवंटी": 70, "एटी": 80, "नाइंटी": 90, "हंड्रेड": 100,
@@ -812,6 +827,10 @@ _SAID_LEVEL = re.compile(
     + r"\s*(?:%|పర్సెంట్|పర్సెంటు|శాతం|శాతానికి|परसेंट|प्रतिशत|percent)?\s*(?:కి|కు|కీ| पर| तक| पे)?\s*"
     r"(?:పెట్టు|పెట్టండి|పెట్టేయండి|తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|పెంచు|పెంచండి|చేయి|చేయండి|చెయ్యి|చేయ్|"
     r"సెట్ \S+|करो|कर दो|कीजिए|करिए|रखो|रख दो|घटाओ|घटा दो|बढ़ाओ|बढ़ा दो|कम करो|कम कर दो)$")
+# English said in Telugu letters, verb first: 'డిక్రీస్ వాల్యూమ్ టూ టూ పర్సెంట్' (decrease the volume to two percent)
+_SAID_EN_LEVEL = re.compile(
+    r"(?:డిక్రీస్|ఇంక్రీస్|సెట్|రెడ్యూస్|చేంజ్|టర్న్)(?: ది)? (?:వాల్యూమ్|సౌండ్)(?: (?:టు|టూ))? " + _SAID_NUM
+    + r"\s*(?:%|పర్సెంట్|పర్సెంటు)?$")
 _UNMUTE_SAID = re.compile(r"అన్‌?\s?మ్యూట్|अन\s?म्यूट|\bunmute\b", re.IGNORECASE)
 _MUTE_SAID = re.compile(r"మ్యూట్|म्यूट|\bmute\b", re.IGNORECASE)
 _VIDEO_SAID = re.compile(r"వీడియో|యూట్యూబ్|వీడియో|वीडियो|यूट्यूब|\bvideo\b|\byoutube\b", re.IGNORECASE)
@@ -837,7 +856,7 @@ def spoken_fast(text: str) -> str | None:
         return f"play the {_NTH_WORD[_NTH_SAID[nth['o']]]} video"
     target, text = media_volume(text)
     said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
-    if level := _SAID_LEVEL.search(said):
+    if level := _SAID_LEVEL.search(said) or _SAID_EN_LEVEL.match(said):
         n = level["n"]
         n = _SAID_NUMBERS.get(n, None) if not n.isdigit() else int(n)
         if n is not None and 0 <= n <= 100:
@@ -852,7 +871,8 @@ def spoken_fast(text: str) -> str | None:
 def clean(text: str) -> str:
     t = re.sub(r"[.!?]+$", "", text.strip())
     for _ in range(3):  # "Ok. Can you please open ..." -> "open ..."
-        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|now|please|can you|could you|will you)[,.!? ]+", "", t,
+        t = re.sub(r"^(?:hey jarvis|jarvis|ok|okay|k|alright|all right|so|now|please|can you|could you|will you)"
+                   r"[,.!? ]+", "", t,
                    flags=re.I)
     for _ in range(2):  # "go back, Jarvis, please" -> "go back"
         t = re.sub(r"[,.!? ]+(?:please|jarvis)$", "", t, flags=re.I)

@@ -38,6 +38,8 @@ def test_measures_the_log(tmp_path):
     assert report["first_model"] == {"gemini-3.5-flash-lite": 1}
     assert report["no_reply"] == 0.25 and report["failed_replies"] == 0.25 and report["said_again"] == 0.25
     assert steps["volume up"] and steps["what is the capital of france"] is None
+    assert report["answers_and_wake_words"] == 0
+    assert report["commands_done_by_laptop_rules_now"] == 0.75  # "open the thing" is open_app
 
 
 def test_prints_numbers_only_unless_asked(tmp_path, capsys):
@@ -46,6 +48,13 @@ def test_prints_numbers_only_unless_asked(tmp_path, capsys):
     assert "First answer, no AI" in out and "capital of france" not in out
     assert benchmark.main(["--log", str(_log(tmp_path)), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["requests"] == 5
+
+
+def test_answers_are_counted_apart():
+    router = benchmark.Router()
+    assert router.step("Yes.") == router.step("S") == router.step("Hey Jarvis") == benchmark.ANSWER
+    assert router.step("Restart the laptop.") == "asked here: restart_computer"
+    assert router.step("tell me a story about a cat") is None
 
 
 def test_no_log_yet(tmp_path, capsys):

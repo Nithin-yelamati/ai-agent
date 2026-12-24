@@ -108,6 +108,9 @@ def read_log(files: list[Path], since: str = "") -> tuple[list[Request], dict]:
     return requests, {"heard": heard, "wake": wake}
 
 
+ANSWER = "an answer or the wake word"
+
+
 class Router:
     """Which of the laptop's own steps would take these words, without running anything."""
 
@@ -133,11 +136,18 @@ class Router:
 
     def step(self, text: str) -> str | None:
         """The step that would answer without the AI, or None (the AI's)."""
+        from app.agents.coordinator import clear_answer
         from app.desktop import compound, follow_up, laptop_words, whatsapp_local, window_words, workplace
-        from app.desktop.offline import COMMANDS, FAST, clean, media_volume, spoken_fast
+        from app.desktop.offline import _JUST_OK, _ONLY_WAKE, COMMANDS, FAST, clean, media_volume, spoken_fast
+        from app.desktop.offline_brain import asks_here
 
+        if clear_answer(text) is not None or _JUST_OK.match(text.strip()) or _ONLY_WAKE.match(text.strip()) \
+                or re.fullmatch(r"\W*(?:hey |hi )?(?:jarvis|జార్విస్|जार्विस)\W*", text, re.I):
+            return ANSWER  # a yes, no, okay or the wake word: what it means depends on what was asked
         text = self.plain(text)
         t = clean(media_volume(text)[1])
+        if asks_here(call := self.understand(text), text):
+            return f"asked here: {call['tool']}"
         if follow_up.parse(text) is not None:
             return "follow-up"
         if compound.split(text, self.brain._knows):
@@ -176,7 +186,8 @@ def measure(files: list[Path], since: str = "") -> tuple[dict, list[Request], di
                 if day_report._norm(a.said) and day_report._norm(a.said) == day_report._norm(b.said)
                 and b.at - a.at < day_report.SAID_AGAIN_SECONDS)
     steps, took = route_all([r.said for r in requests])
-    local_now = sum(1 for r in requests if steps[r.said])
+    commands = [r for r in requests if steps[r.said] != ANSWER]
+    local_now = sum(1 for r in commands if steps[r.said])
     calls = [len(r.models) for r in requests if r.models]
     first_models = Counter(r.models[0].split("/")[0] for r in requests if r.models)
     n = max(1, len(requests))
@@ -187,7 +198,8 @@ def measure(files: list[Path], since: str = "") -> tuple[dict, list[Request], di
         "voice_start_s": spread([r.voice for r in answered if r.voice is not None]),
         "hearing_end_s": spread(extra["heard"]),
         "answered_without_ai_then": round(sum(1 for r in answered if not r.models) / max(1, len(answered)), 3),
-        "handled_by_laptop_rules_now": round(local_now / n, 3),
+        "answers_and_wake_words": round((len(requests) - len(commands)) / n, 3),
+        "commands_done_by_laptop_rules_now": round(local_now / max(1, len(commands)), 3),
         "choosing_ms": spread(took),
         "failed_replies": round(len(failed) / n, 3),
         "no_reply": round(sum(1 for r in requests if not r.replies) / n, 3),
@@ -215,8 +227,9 @@ def show(report: dict) -> str:
         f"First answer, with AI: {_fmt(report['first_answer_with_ai_s'])}",
         f"Voice starts after:    {_fmt(report['voice_start_s'])}",
         f"End of words noticed:  {_fmt(report['hearing_end_s'])}",
-        f"Done without AI back then: {report['answered_without_ai_then']:.0%}; "
-        f"the laptop's rules take {report['handled_by_laptop_rules_now']:.0%} of the same words now",
+        f"Done without AI back then: {report['answered_without_ai_then']:.0%} of the answered requests",
+        f"Replayed now: {report['answers_and_wake_words']:.0%} are answers (yes, no, okay) or the wake word; "
+        f"the laptop's rules do {report['commands_done_by_laptop_rules_now']:.0%} of the rest without the AI",
         f"Choosing the step:     {_fmt(report['choosing_ms'], 'ms')}",
         f"Replies saying it failed: {report['failed_replies']:.1%}; no reply: {report['no_reply']:.1%}; "
         f"said again within {day_report.SAID_AGAIN_SECONDS / 60:.0f} minutes: {report['said_again']:.1%}",
@@ -248,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
         for r in sorted((r for r in requests if r.first is not None), key=lambda r: -(r.first or 0))[:args.examples]:
             print(f"  {r.first:5.1f} s  AI calls {len(r.models)}  {r.said[:70]!r}")
         print("\nStill the AI's (said most):")
-        for said, n in Counter(r.said for r in requests if not steps[r.said]).most_common(args.examples):
+        for said, n in Counter(r.said for r in requests if steps[r.said] is None).most_common(args.examples):
             print(f"  {n}x {said[:80]!r}")
     return 0
 
