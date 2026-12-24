@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from app.voice.calls import TERMINAL, OutboundRequest
 from app.voice.container import VoiceContainer, get_container
+from app.voice.live import StreamDone
 from app.voice.security import is_valid_twilio_request
 
 log = logging.getLogger(__name__)
@@ -100,12 +101,14 @@ async def status(
 async def stream(ws: WebSocket):
     c = get_container()
     await ws.accept()
-    session = c.new_realtime_session(send=lambda m: ws.send_text(json.dumps(m)))
+    session = c.new_stream_session(send=lambda m: ws.send_text(json.dumps(m)))
     try:
         while True:
             await session.handle(json.loads(await ws.receive_text()))
     except WebSocketDisconnect:
         pass
+    except StreamDone:  # Gemini Live couldn't start: Twilio's <Redirect> carries the call on
+        await ws.close()
     except PermissionError as exc:
         log.warning("rejected media stream: %s", exc)
         await ws.close(code=1008)
