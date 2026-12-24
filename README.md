@@ -296,7 +296,9 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 - [ ] Skill 2: real test call, then list free
 
 **Jai Surya**
-- [ ] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots
+- [x] Test notify-when-done inside a coding agent (Claude Code, 23 Dec) and the screenshots (`skills/screenshots/`)
+- [ ] Demo videos for the listings (`skills/VIDEO_SCRIPTS.md`)
+- [x] Listing texts, logos and the zip checker for all four skills (`skills/LISTINGS.md`, `skills/make_zips.py`)
 - [x] Skill 3, windows-laptop-health: report from `diagnostics.py` / `doctor.py`, SKILL.md, tests
 - [x] Skill 4, organize-downloads: dry run + undo, using the safe moves in `files.py`, SKILL.md, tests
 
