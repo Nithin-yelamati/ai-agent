@@ -117,11 +117,13 @@ def nothing_done_lately(monkeypatch):
 @pytest.fixture(autouse=True)
 def fresh_send_limits():
     """Each test starts with no sends counted against the hourly limits."""
-    from app.agents import limits
+    from app.agents import cache, limits
 
     limits.reset()
+    cache.clear()  # and no weather or news kept from another test
     yield
     limits.reset()
+    cache.clear()
 
 
 @pytest.fixture(autouse=True)
