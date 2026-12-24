@@ -37,7 +37,8 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
       folder), ask "run the tests and ping me when done", check the agent uses the script by itself.
       Done 23 Dec in Claude Code: it found the skill by itself; the test caught a bug (.venv/Scripts/python
       not found on Python 3.10), fixed
-- [ ] Jai Surya: a 20-second demo GIF or video and 2 screenshots (terminal + Telegram message) for the listing
+- [x] Jai Surya: screenshots for the listing (`skills/screenshots/notify-when-done-telegram.png`)
+- [ ] Jai Surya: a 30-second demo video (script in `skills/VIDEO_SCRIPTS.md`)
 - [ ] Nithin: create the Agensi account and list it **free** (title, short description, tags:
       notifications, telegram, long-running jobs, Telugu), upload `notify-when-done.zip`
 - [ ] Nithin: share the listing link in the main README and on LinkedIn
