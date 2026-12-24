@@ -99,3 +99,19 @@ Windows unlocks them when the owner signs in. Files from before are sealed at th
 
 Tell Jai Surya (tools, laptop agent, desktop app), Nithin (voice, phone calls) or Hemanth (brain). Don't
 post keys or logs with keys in issues.
+
+## Risk levels, stopping, and sending twice (Dec 2026)
+
+- Every tool has a risk level (`app/agents/risk.py`): 1 read only, 2 easy to take back, 3 leaves the laptop (a
+  message, an email, a form, a call), 4 destructive (delete, shut down, forget everything). A test checks that every
+  level 3 and 4 tool asks first; the few level 3 exceptions (messages to the owner's own phone, the one fact the owner
+  just asked to forget) each have their reason written next to them.
+- **Stop everything now** in the tray icon's menu: Jarvis stops speaking, running work is cancelled and no question
+  waits for a yes any more.
+- The same message to the same person within 2 minutes isn't sent a second time unless the owner asks again
+  (`app/agents/limits.py`), on top of the hourly caps (20 messages, 6 calls).
+- Memory can be switched off ("stop remembering things"), facts can be forgotten after a number of days, and
+  everything remembered can be exported to a file on the laptop (`app/brain/memory_settings.py`).
+- AI providers: one is used only when its own setting is in `.env`; paid ones (xAI Grok) also need `BACKUP_PAID=on`,
+  and models on the laptop need `LOCAL_LLM_MODELS`. AI use per day is kept in `ai_usage.json` on the laptop only.
+

@@ -126,3 +126,32 @@ python -m app.desktop.benchmark --json > after.json
 python -m brain.evaluate                        # the command reader on the test sentences
 python -m pytest -q                             # all tests
 ```
+
+## 7. What was done (24 Dec 2026)
+
+Each step is its own commit on `jai/master-prompt`, with tests. Phases 13 (the separate app) and 17 (selling) were
+left out, as agreed.
+
+| Step | Phase | What changed | Measured |
+|---|---|---|---|
+| 1 | 2, 4 | New laptop rules for misses from real use: the volume "in the video", "K." and "so" as false starts, English said in Telugu letters ("డిక్రీస్ ... టూ పర్సెంట్"), Telugu "play it from the beginning" and "scroll up that video" | Of the 529 real requests, the commands the rules do without the AI: **43% before, 45% after** (answers like yes / no / okay and the wake word, 13%, counted apart). Choosing: 1.5 ms. The command reader's test sets: unchanged (99.0%, 99.3%, 95.0%, 96.7%) |
+| 2 | 3 | AI use counted per model and day in `ai_usage.json`; "how much AI did you use today"; a warning at 80% of a daily limit (`AI_DAILY_LIMITS`, Gemini 500 by default); xAI Grok only with `BACKUP_PAID=on`; models on the laptop (Ollama) only with `LOCAL_LLM_MODELS` | Tests: the counts survive in the file, 30 days kept, one warning a day; no provider without its own setting. (`OLLAMA_MODELS` was avoided on purpose: Ollama itself uses that name for its folder, and it is set on this laptop) |
+| 3 | 12 | The same message to the same person within 2 minutes isn't sent twice by mistake; asked again, it goes; an interrupted send can still go on its yes | Tests with a stand-in send |
+| 4 | 14 | A risk level 1-4 for every tool; a test that every level 3-4 tool asks first (it found `delete_contact` didn't: now it does); "Stop everything now" in the tray | Tests; the stop is checked with every bit of sound (~80 ms) |
+| 5 | 10 | Memory: off and on by voice, forget facts after N days, export to a file on the laptop; off means nothing is saved, used or learned (contacts stay) | Tests |
+| 6 | 11 | Routines keep what they did: a failed step is tried once more after 5 minutes, and the steps that worked aren't done again | Tests |
+| 7 | 9 | System Doctor: apps that start with Windows (8 or more is a problem, with Startup apps settings as the fix) and a health score out of 100 after "check my laptop", in English, Telugu and Hindi | On this laptop: 15 startup apps found in 0.9 s; the whole check 6.7 s |
+| 8 | 7, 8 | `make_report`: an Excel (.xlsx) or .csv report of the invoices in a folder (number, date, total, added up), read on the laptop. `match_resume_to_job`: the job's skills the resume has and misses, a match percent | Tests with made-up invoices and a resume; Jarvis reads its own report back |
+| 9 | 5 | Clicking prefers the button Windows names (UI Automation: no mouse, right even if the window moved), looked up at the same time as the screen's words | Tests |
+| 10 | 6 | The ten "agents" as groups of tools in the one brain (`app/agents/groups.py`): no extra AI calls; every tool in exactly one group | Tests |
+
+**Tests:** 2,818 pass on Windows (`.venv`, 152 skipped: they need things this laptop doesn't have) and 2,794 on the CI setup (`.venv-ci`); the volume
+didn't move during any run; `ruff` is clean.
+
+**Not changed yet, and why**
+- Response times in section 3 come from the log, so they move only once the new version has been used for a while:
+  run the benchmark again after a few days.
+- A sentence cut in two by a pause is in the voice part (Nithin's).
+- Testing other screen sizes and display scaling needs a second laptop or a virtual machine.
+- The 434 sentences kept apart for checking the command reader stay as they are: new ones from real use went into
+  tests (`tests/test_more_local_rules.py`) instead, because labelling them by hand for the data set is still to do.
