@@ -853,9 +853,23 @@ class CoordinatorBrain:
     async def run_routine(self, routine: Routine) -> str:
         """Do a routine's steps. They were approved when the routine was saved, so confirmations
         that come up while running are answered yes automatically."""
-        from app.agents.base import SAID
+        from app.agents.base import SAID, STEPS
+        from app.brain.routines import step_text
 
         SAID.set("")  # nobody is speaking now: its steps were agreed to when it was made
+        steps: list = []
+        token = STEPS.set(steps)
+        try:
+            return await self._run_routine(routine)
+        finally:
+            STEPS.reset(token)
+            worked = [step_text(n, a) for n, a, r in steps if not (isinstance(r, dict) and r.get("error"))
+                      and n not in ("confirm_action", "find_tool")]
+            routine.done_steps = [*dict.fromkeys([*routine.done_steps, *worked])]
+            routine.failed_steps = [f"{step_text(n, a)}: {str(r['error'])[:80]}" for n, a, r in steps
+                                    if isinstance(r, dict) and r.get("error")]
+
+    async def _run_routine(self, routine: Routine) -> str:
         coordinator = self.routine_coordinator
         context = {"now": self.clock().strftime("%A %d %B %Y, %I:%M %p"), "channel": "scheduled routine"}
         messages = [LLMMessage(role="user", content=routine_instruction(routine, self.owner)

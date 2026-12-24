@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 WEEK = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DAY_GROUPS = {"daily": WEEK, "everyday": WEEK, "every day": WEEK, "weekdays": WEEK[:5], "weekends": WEEK[5:]}
 GRACE = dt.timedelta(minutes=10)  # still run if we were busy or just started; later than this = skipped
+RETRY_AFTER = dt.timedelta(minutes=5)  # a step failed: the routine tries again this much later, once
+MAX_TRIES = 2
 CHECK_EVERY = 30.0  # seconds
 
 
@@ -52,12 +54,18 @@ class Routine:
     last_run: str = ""  # date of the last run, "2026-12-01"
     last_result: str = ""
     date: str = ""  # one-off: runs only on this date ("2026-12-09"), then switches itself off
+    done_steps: list[str] = field(default_factory=list)  # today's steps that worked, if some failed (not done again)
+    failed_steps: list[str] = field(default_factory=list)  # the steps that failed in the last run
+    tries: int = 0  # runs today
+    retry_at: str = ""  # "2026-12-24T22:05": one more try then, for the steps that failed
 
     def brief(self) -> dict:
         days = f"once, {self.date}" if self.date else describe_days(self.days)
         return {"name": self.name, "time": self.time, "days": days, "steps": self.steps}
 
     def due(self, now: dt.datetime) -> bool:
+        if self.enabled and self.retry_at and self.last_run == now.date().isoformat():
+            return now.isoformat(timespec="minutes") >= self.retry_at  # the steps that failed, once more
         if not self.enabled or self.last_run == now.date().isoformat():
             return False
         if self.date:
@@ -267,30 +275,53 @@ class Scheduler:
         now = self.clock()
         ran = []
         for routine in await self.store.list(self.user_id):
-            if routine.due(now) and await self.store.claim_run(self.user_id, routine.id, now.date().isoformat()):
+            if not routine.due(now):
+                continue
+            retry = bool(routine.retry_at and routine.last_run == now.date().isoformat())
+            if retry or await self.store.claim_run(self.user_id, routine.id, now.date().isoformat()):
                 await self.run_one(routine, now)
                 ran.append(routine.name)
         return ran
 
     async def run_one(self, routine: Routine, now: dt.datetime | None = None) -> str:
         now = now or self.clock()
-        log.info("running routine %r", routine.name)
+        today = now.date().isoformat()
+        if routine.last_run != today:  # a new day: nothing of it is done yet
+            routine.done_steps, routine.failed_steps, routine.tries = [], [], 0
+        routine.tries += 1
+        routine.retry_at = ""
+        log.info("running routine %r (try %d)", routine.name, routine.tries)
         try:
             result = await self.run(routine)
         except Exception as exc:
             log.exception("routine %r failed", routine.name)
             result = f"Failed: {exc}"
-        routine.last_run, routine.last_result = now.date().isoformat(), result
-        if routine.date:  # one-off: done
+            routine.failed_steps = routine.failed_steps or [str(exc)[:120]]
+        routine.last_run, routine.last_result = today, result
+        if routine.failed_steps and routine.tries < MAX_TRIES:
+            routine.retry_at = (now + RETRY_AFTER).isoformat(timespec="minutes")
+            log.info("routine %r: %d step(s) failed, trying those again at %s", routine.name,
+                     len(routine.failed_steps), routine.retry_at[11:])
+        elif routine.date:  # one-off: done
             routine.enabled = False
         await self.store.save(self.user_id, routine)
         return result
 
 
+def step_text(tool: str, args: dict) -> str:
+    """'open_app name=Spotify': one done step, short enough to tell the AI what not to do again."""
+    said = ", ".join(f"{k}={str(v)[:40]}" for k, v in args.items() if v not in (None, "", [], {}))
+    return f"{tool} {said}".strip()
+
+
 def routine_instruction(routine: Routine, owner: str) -> str:
-    return (f'It is time for {owner}\'s routine "{routine.name}". {owner} set it up and approved these steps '
-            f"in advance, so do them now without asking: {routine.steps}\n"
-            f"When done, reply with one short sentence saying what you did and anything that failed.")
+    said = (f'It is time for {owner}\'s routine "{routine.name}". {owner} set it up and approved these steps '
+            f"in advance, so do them now without asking: {routine.steps}\n")
+    if routine.done_steps:  # a second try: only what failed
+        said += ("Some steps failed a few minutes ago. These are DONE already, so don't do them again: "
+                 + "; ".join(routine.done_steps) + ". Do only the rest"
+                 + (f" (it failed: {'; '.join(routine.failed_steps)})" if routine.failed_steps else "") + ".\n")
+    return said + "When done, reply with one short sentence saying what you did and anything that failed."
 
 
 # ---- tools for the Coordinator (laptop only) ---------------------------------------------------------

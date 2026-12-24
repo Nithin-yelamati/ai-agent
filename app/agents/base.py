@@ -328,6 +328,8 @@ class ToolLoopAgent:
             from app.agents import recent
 
             recent.note(call.name, call.args or {}, result)  # so "the same to Daddy" means something
+            if (steps := STEPS.get()) is not None:  # a routine keeps what it has done (routines.py checkpoints)
+                steps.append((call.name, dict(call.args or {}), result))
         return result
 
     async def _execute_one(self, call: ToolCall) -> dict:
@@ -387,6 +389,9 @@ class ToolLoopAgent:
         for cid in [k for k, p in self._pending.items() if now - p.created > self.confirm_ttl]:
             del self._pending[cid]
 
+
+# The tools a routine ran, in order, with their results: what is done if it has to be tried again (run_routine).
+STEPS: contextvars.ContextVar[list | None] = contextvars.ContextVar("routine_steps", default=None)
 
 # What the owner said for the request being handled (the coordinator sets it). Some tools only make sense when
 # the words ask for them: a mis-heard "Hajar20." was once saved with remember (18 Dec log).
