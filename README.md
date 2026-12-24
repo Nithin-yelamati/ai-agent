@@ -307,7 +307,9 @@ yourself, reminder calls, scheduled calls. Built but **not yet tested enough**, 
 - **Laptop must be on.** Telegram, calls and scheduled calls run inside Jarvis on the laptop. Next step: a
   small always-on server (free cloud VM) running the same code without the mic.
 - **Call delay** of about 3–4 s per reply in simple mode, and Twilio's Telugu recognition sometimes gets
-  words wrong. Faster option: Gemini Live API (speech in, speech out).
+  words wrong. `CALL_ENGINE=live` sends calls Jarvis makes for you through Gemini Live (speech in, speech
+  out, one model; see docs/ARCHITECTURE.md "Voice modes"). Built and tested with a fake Gemini; still to be
+  tried on a real Telugu call.
 - **Wake word** uses the stock `hey_jarvis` model; a model trained on our own voices is still to do (#9).
 - **Real mic + speaker** testing of the hands-free loop is still pending. Recent help: the mic opens in
   Windows' speech mode (WASAPI), a new headset is picked up, people talking nearby are ignored, and
