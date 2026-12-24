@@ -145,7 +145,12 @@ left out, as agreed.
 | 9 | 5 | Clicking prefers the button Windows names (UI Automation: no mouse, right even if the window moved), looked up at the same time as the screen's words | Tests |
 | 10 | 6 | The ten "agents" as groups of tools in the one brain (`app/agents/groups.py`): no extra AI calls; every tool in exactly one group | Tests |
 
-**Tests:** 2,818 pass on Windows (`.venv`, 152 skipped: they need things this laptop doesn't have) and 2,794 on the CI setup (`.venv-ci`); the volume
+| 11 | 4 | A new set of 150 sentences (English, Roman Telugu and Hindi, Telugu and Hindi letters, English in Telugu letters, negations), kept apart for checking: 584 in all | **92.0% right on first sight**, with 9 wrong actions, among them "don't open Notepad" opening it. After the fixes: 99.3% and no wrong action (no longer unseen); the old sets unchanged |
+| 12 | 12 | "Remove what you typed" without the AI; the results of the new tools said at once (one AI call less) | Since 21 Dec (the version in use): AI answers 1.7 s typical, 5.5 s p95 (22 requests) |
+| 13 | 13 | Jarvis's own window: home, chat, activity, memory and permissions, performance, Stop everything; dark and light; served by Jarvis on 127.0.0.1 with a new key each start, shown in Edge's app mode; no new package | Test client for every screen; headless pictures of each screen; a request without the key or from another host is refused |
+| 14 | 17 | Setup asks for each key (hidden), checks it with its own service only, and keeps it in Windows Credential Manager; the installer finds Python 3.11+ (the launcher first: plain `python` is 3.10 on this laptop), makes `.venv`, installs, runs setup and autostart; `/dry` shows what it would do; `docs/USER_GUIDE.md` | Tests with stand-ins; a real Credential Manager save, read and delete with a test name; the installer's dry run |
+
+**Tests:** 2,864 pass on Windows (`.venv`) and 2,840 on the CI setup after the last steps; earlier: 2,818 pass on Windows (`.venv`, 152 skipped: they need things this laptop doesn't have) and 2,794 on the CI setup (`.venv-ci`); the volume
 didn't move during any run; `ruff` is clean.
 
 **Not changed yet, and why**

@@ -90,6 +90,11 @@ Things marked **asks first** never happen without your "yes".
 - **Stop everything now** in the tray menu
 - More plain commands without the AI: the volume "in the video", English said in Telugu letters, Telugu "play from
   the beginning"
+- **Its own window**: tray icon > Open Jarvis (or "open your window"): home, chat, activity, memory and permissions,
+  performance
+- "Don't open Notepad" (and "చేయకు", "मत करो") is never done by the laptop's rules; "don't shut down" cancels it
+- Installing: `install_jarvis.bat` (Python, its own environment, the keys, start with Windows); keys kept in Windows
+  Credential Manager; `docs/USER_GUIDE.md`
 
 ### Built, but not working until it is set up
 
