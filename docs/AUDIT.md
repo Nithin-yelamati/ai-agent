@@ -150,7 +150,13 @@ left out, as agreed.
 | 13 | 13 | Jarvis's own window: home, chat, activity, memory and permissions, performance, Stop everything; dark and light; served by Jarvis on 127.0.0.1 with a new key each start, shown in Edge's app mode; no new package | Test client for every screen; headless pictures of each screen; a request without the key or from another host is refused |
 | 14 | 17 | Setup asks for each key (hidden), checks it with its own service only, and keeps it in Windows Credential Manager; the installer finds Python 3.11+ (the launcher first: plain `python` is 3.10 on this laptop), makes `.venv`, installs, runs setup and autostart; `/dry` shows what it would do; `docs/USER_GUIDE.md` | Tests with stand-ins; a real Credential Manager save, read and delete with a test name; the installer's dry run |
 
-**Tests:** 2,864 pass on Windows (`.venv`) and 2,840 on the CI setup after the last steps; earlier: 2,818 pass on Windows (`.venv`, 152 skipped: they need things this laptop doesn't have) and 2,794 on the CI setup (`.venv-ci`); the volume
+| 15 | 11 | Workflows by name, with a checkpoint after every step; steps that need a yes can't be in one | Tests, including the brain's own step runner |
+| 16 | 13 | The window: Laptop health (check, score, fixes after a confirm) and Settings (language, voice, AI services, shortcuts, updates); editing a remembered fact | Test client; headless pictures |
+| 17 | 7, 8 | Sheet totals by month or column; Word files; jobs ranked by the resume, duplicates merged, applied ones marked | Tests with made-up sheets and jobs |
+| 18 | 3, 15 | Daily caps that stop a provider; cost with prices; Jarvis's own processor and memory; from "Hey Jarvis" to listening | 0.16 s typical in the log; caps tested with Gemini and the backup |
+| 19 | 14, 2, 17 | Ctrl+Alt+S stops everything; weather and news kept briefly; updates only as a fast-forward; licences, privacy policy draft, reports | Tests; licences from the installed packages (piper-tts is GPL) |
+
+**Tests (end of the day):** 2,905 pass on Windows and 2,881 on the CI setup. Before that: 2,864 pass on Windows (`.venv`) and 2,840 on the CI setup after the last steps; earlier: 2,818 pass on Windows (`.venv`, 152 skipped: they need things this laptop doesn't have) and 2,794 on the CI setup (`.venv-ci`); the volume
 didn't move during any run; `ruff` is clean.
 
 **Not changed yet, and why**
