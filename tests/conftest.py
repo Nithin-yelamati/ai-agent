@@ -131,6 +131,7 @@ def no_watchers(monkeypatch):
     monkeypatch.setenv("DUCK", "off")  # and don't lower the laptop's real apps while Jarvis "listens"
     monkeypatch.setenv("PAUSE_VIDEOS", "off")
     monkeypatch.setenv("TALK_KEY", "off")  # no real global shortcut from tests
+    monkeypatch.setenv("STOP_KEY", "off")
     monkeypatch.setenv("WIDGET", "off")  # no real window from tests
     monkeypatch.setenv("PANEL", "off")  # no Jarvis window server from tests (test_panel uses a test client)
     monkeypatch.setattr("app.desktop.secrets_store.load", lambda name: None)  # never the real Credential Manager

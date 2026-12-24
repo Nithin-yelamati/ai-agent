@@ -53,3 +53,28 @@ def test_real_shortcut_press_reaches_jarvis_and_can_be_registered_again():
     again = talk_key.TalkKey("ctrl+alt+shift+f24", lambda: None).start()
     assert again.registered.wait(3)
     again.stop()
+
+
+def test_the_stop_key_setting(monkeypatch):
+    monkeypatch.delenv("STOP_KEY", raising=False)
+    assert talk_key.stop_setting() == "ctrl+alt+s"
+    monkeypatch.setenv("STOP_KEY", "ctrl+shift+f12")
+    assert talk_key.stop_setting() == "ctrl+shift+f12"
+    monkeypatch.setenv("STOP_KEY", "off")
+    assert talk_key.stop_setting() is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows hotkeys")
+def test_the_stop_key_stops_everything_alongside_the_talk_key():
+    """Both shortcuts at once (ids 1 and 2), and a press of the second sets the tray's stop."""
+    import ctypes
+    import threading
+
+    stop_now = threading.Event()
+    talk = talk_key.TalkKey("ctrl+alt+shift+f23", lambda: None).start()
+    stop = talk_key.TalkKey("ctrl+alt+shift+f24", stop_now.set, hotkey_id=2).start()
+    assert talk.registered.wait(3) and stop.registered.wait(3)
+    assert ctypes.windll.user32.PostThreadMessageW(stop._thread_id, talk_key.WM_HOTKEY, 2, 0)  # no real key press
+    assert stop_now.wait(3)
+    talk.stop()
+    stop.stop()

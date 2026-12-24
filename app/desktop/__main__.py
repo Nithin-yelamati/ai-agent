@@ -468,6 +468,10 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
         talk = talk_key.TalkKey(talk_key.setting(),
                                 lambda: loop.call_soon_threadsafe(lambda: asyncio.ensure_future(assistant.on_wake())))
         talk.start()
+    stop_key = None
+    if controls is not None and getattr(controls, "stop_now", None) is not None and talk_key.stop_setting():
+        # Ctrl+Alt+S (STOP_KEY): the emergency stop from any window, without finding the tray icon
+        stop_key = talk_key.TalkKey(talk_key.stop_setting(), controls.stop_now.set, hotkey_id=2).start()
 
     mic.start()
     if args.mode == "always":
@@ -481,8 +485,9 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
                 raise SpeakerStopped("the speaker stopped working")
             await _handle_frame(frame, assistant, args, controls, detector)
     finally:
-        if talk is not None:
-            talk.stop()
+        for key in (talk, stop_key):
+            if key is not None:
+                key.stop()
         mic.close()
 
 
