@@ -288,7 +288,8 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 
 **Nithin**
 - [x] notify-when-done: SKILL.md, script, tests, certificate fix (#75, #76)
-- [ ] notify-when-done: real test with Telegram, and a Telugu `--call` with Twilio
+- [x] notify-when-done: real test with Telegram (done by Jai Surya, 23 Dec)
+- [ ] notify-when-done: a Telugu `--call` with Twilio
 - [ ] Create the Agensi account and list notify-when-done for free
 - [x] notify-when-done v2: guided setup, test command, plain-English errors, Telugu/Hindi call wording
 - [x] Skill 2, telugu-reminder-call: SKILL.md, script, tests
