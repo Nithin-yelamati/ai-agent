@@ -139,6 +139,56 @@ class Panel:
             return {"error": "Days must be 0 to 3650 (0 = until you say forget)."}
         return await asyncio.to_thread(memory_settings.set_choice, on, keep_days)
 
+    async def edit_fact(self, fact_id: str, text: str) -> dict:
+        from app.brain.memory import Fact, holds_secret
+
+        text = (text or "").strip()
+        if not text:
+            return {"error": "Type the fact, or use Forget to remove it."}
+        if holds_secret(text):
+            return {"error": "I don't keep passwords, PINs, OTPs or card or Aadhaar numbers."}
+        brain = self.real_brain()
+        mem = getattr(brain, "memory", None)
+        if mem is None:
+            return {"error": "Memory isn't available in this Jarvis."}
+        user = getattr(brain, "user_id", "owner")
+        found = [f for f in await mem.store.list_facts(user) if f.id == fact_id]
+        if not found:
+            return {"error": "That fact isn't there any more."}
+        await mem.store.save_fact(user, Fact(text=text, id=fact_id, created_at=found[0].created_at))
+        return {"changed": text}
+
+    def settings(self) -> dict:
+        from app.agents import ai_usage, backup_llm
+        from app.desktop import talk_key
+        from app.voice import free_voice
+
+        providers = ["gemini" if keys_set().get("GEMINI_API_KEY") else None,
+                     *[p.name for p in backup_llm.providers_from_env()]]
+        today = ai_usage.day_summary()["providers"]
+        return {"language": getattr(getattr(self.assistant, "ctx", None), "language", ""),
+                "languages": {"en-IN": "English", "te-IN": "Telugu", "hi-IN": "Hindi"},
+                "voice": "fast" if free_voice._choice.get("fast") else "normal",
+                "providers": [{"name": p, "today": today.get(p, {}).get("calls", 0),
+                               "cap": ai_usage.caps().get(p), "limit": ai_usage.limits().get(p)}
+                              for p in providers if p],
+                "talk_key": talk_key.setting(), "stop_key": talk_key.stop_setting(),
+                "window_port": self.port}
+
+    async def set_language(self, code: str) -> dict:
+        if code not in ("en-IN", "te-IN", "hi-IN"):
+            return {"error": "English, Telugu or Hindi."}
+        choose = getattr(self.assistant, "choose_language", None)
+        if not callable(choose):
+            return {"error": "Jarvis isn't listening yet."}
+        choose(code)
+        return {"language": code}
+
+    async def set_voice(self, fast: bool) -> dict:
+        from app.voice.free_voice import choose_voice
+
+        return await choose_voice(bool(fast))
+
     async def forget(self, fact_id: str) -> dict:
         brain = self.real_brain()
         mem = getattr(brain, "memory", None)
@@ -334,6 +384,26 @@ def make_app(panel: Panel, port: int) -> FastAPI:
         days = data.get("keep_days")
         return await panel.memory_choice(on if isinstance(on, bool) else None,
                                          int(days) if isinstance(days, int | float) else None)
+
+    @app.put("/api/memory/{fact_id}")
+    async def edit_fact(request: Request, fact_id: str):
+        guard(request)
+        return await panel.edit_fact(fact_id, str((await body(request)).get("text", "")))
+
+    @app.get("/api/settings")
+    async def settings(request: Request):
+        guard(request)
+        return panel.settings()
+
+    @app.post("/api/settings/language")
+    async def set_language(request: Request):
+        guard(request)
+        return await panel.set_language(str((await body(request)).get("language", "")))
+
+    @app.post("/api/settings/voice")
+    async def set_voice(request: Request):
+        guard(request)
+        return await panel.set_voice(bool((await body(request)).get("fast")))
 
     @app.delete("/api/memory/{fact_id}")
     async def forget(request: Request, fact_id: str):

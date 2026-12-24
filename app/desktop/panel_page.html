@@ -85,6 +85,7 @@
     <button data-screen="health">Laptop health</button>
     <button data-screen="memory">Memory and permissions</button>
     <button data-screen="performance">Performance</button>
+    <button data-screen="settings">Settings</button>
   </nav>
   <main id="main" tabindex="-1"></main>
 </div>
@@ -163,7 +164,8 @@ const screens = {
   async memory() {
     const [m, t] = await Promise.all([api("/api/memory"), api("/api/tools")]);
     const facts = (m.facts || []).map(f => `<tr><td>${esc(f.text)}</td><td class="muted">${esc(f.saved)}</td>
-      <td><button type="button" data-forget="${esc(f.id)}">Forget</button></td></tr>`).join("");
+      <td><button type="button" data-edit="${esc(f.id)}" data-text="${esc(f.text)}">Edit</button>
+      <button type="button" data-forget="${esc(f.id)}">Forget</button></td></tr>`).join("");
     const groups = (t.groups || []).map(g => `<details><summary>${esc(g.name)} <span class="chip r${g.highest_risk}">up to level ${g.highest_risk}</span></summary>
       <p class="muted">${esc(g.does)}</p><table><tr><th>Tool</th><th>Level</th><th>Asks first</th></tr>
       ${g.tools.map(x => `<tr><td>${esc(x.name.replaceAll("_", " "))}</td><td class="r${x.risk}">${x.risk}: ${esc(t.levels[x.risk])}</td><td>${x.asks_first ? "yes" : ""}</td></tr>`).join("")}</table></details>`).join("");
@@ -184,6 +186,27 @@ const screens = {
       updates, internet and the apps that start with Windows. It only reads; nothing is changed without your yes.</p>
       <div class="row"><button class="primary" type="button" id="check">Check my laptop</button></div>
       <div id="result"></div>`;
+  },
+  async settings() {
+    const s = await api("/api/settings");
+    if (s.error) return `<h2>Settings</h2><p class="error">${esc(s.error)}</p>`;
+    const langs = Object.entries(s.languages).map(([code, name]) =>
+      `<button type="button" data-lang="${code}" ${code === s.language ? 'class="primary"' : ""}>${name}</button>`).join(" ");
+    const rows = s.providers.map(p => `<tr><td>${esc(p.name.charAt(0).toUpperCase() + p.name.slice(1))}</td><td>${p.today}</td><td>${p.limit ?? ""}</td>
+      <td>${p.cap ?? '<span class="muted">none</span>'}</td></tr>`).join("");
+    return `<h2>Settings</h2>
+      <h3>Language Jarvis answers in</h3><div class="row">${langs}</div>
+      <h3>Voice</h3><div class="row">
+        <button type="button" data-voice="false" ${s.voice === "normal" ? 'class="primary"' : ""}>Normal (from the internet)</button>
+        <button type="button" data-voice="true" ${s.voice === "fast" ? 'class="primary"' : ""}>Fast (made on the laptop)</button></div>
+      <h3>AI services</h3>
+      ${rows ? `<table><tr><th>Service</th><th>Requests today</th><th>Free limit</th><th>Your cap</th></tr>${rows}</table>`
+             : '<p class="muted">No AI key is set yet: run setup.</p>'}
+      <p class="note">Set a cap in .env, e.g. AI_DAILY_CAPS=gemini=400. Keys: .venv\\Scripts\\python -m app.desktop.setup</p>
+      <h3>Shortcuts</h3>
+      <table><tr><td>Talk (like "Hey Jarvis")</td><td>${esc(s.talk_key || "off")}</td></tr>
+        <tr><td>Stop everything</td><td>${esc(s.stop_key || "off")}</td></tr></table>
+      <p class="note" id="setnote"></p>`;
   },
   async performance() {
     const p = await api("/api/performance");
@@ -247,7 +270,21 @@ function wire(name) {
       };
     };
   }
+  if (name === "settings") {
+    document.querySelectorAll("[data-lang]").forEach(b => b.onclick = async () => {
+      const r = await api("/api/settings/language", {method: "POST", body: JSON.stringify({language: b.dataset.lang})});
+      if (r.error) $("#setnote").textContent = r.error; else show("settings"); });
+    document.querySelectorAll("[data-voice]").forEach(b => b.onclick = async () => {
+      await api("/api/settings/voice", {method: "POST", body: JSON.stringify({fast: b.dataset.voice === "true"})});
+      show("settings"); });
+  }
   if (name === "memory") {
+    document.querySelectorAll("[data-edit]").forEach(b => b.onclick = async () => {
+      const text = prompt("Change what Jarvis remembers:", b.dataset.text);
+      if (text === null) return;
+      const r = await api("/api/memory/" + encodeURIComponent(b.dataset.edit), {method: "PUT", body: JSON.stringify({text})});
+      if (r.error) { $("#memnote").textContent = r.error; return; }
+      show("memory"); });
     document.querySelectorAll("[data-forget]").forEach(b => b.onclick = async () => {
       await api("/api/memory/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}); show("memory"); });
     if ($("#memtoggle")) $("#memtoggle").onclick = async () => {

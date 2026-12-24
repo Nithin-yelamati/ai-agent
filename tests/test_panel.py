@@ -179,3 +179,33 @@ def test_laptop_health_screen(window, monkeypatch):
     assert r["score"] == 92 and r["fixes_available"] == ["open Startup apps settings"]
     assert client.post("/api/health/fix").json()["summary"].startswith("Done") and fixed == [1]
     assert client.post("/api/health/fix", headers={"X-Jarvis-Token": "x"}).status_code == 403
+
+
+def test_settings_screen_and_switching_language_and_voice(window, monkeypatch, tmp_path):
+    p, client, _ = window
+    chosen = []
+    p.assistant.choose_language = chosen.append
+    from app.voice import free_voice
+
+    monkeypatch.setattr(free_voice, "_choice_file", lambda: types.SimpleNamespace(save=lambda v: None))
+    monkeypatch.setenv("AI_DAILY_CAPS", "gemini=400")
+    monkeypatch.setenv("GEMINI_API_KEY", "set-for-the-test")
+    s = client.get("/api/settings").json()
+    assert s["language"] == "en-IN" and s["languages"]["te-IN"] == "Telugu"
+    assert {"name": "gemini", "today": 0, "cap": 400, "limit": 500} in s["providers"]
+    assert "set-for-the-test" not in str(s)
+    assert client.post("/api/settings/language", json={"language": "te-IN"}).json() == {"language": "te-IN"}
+    assert chosen == ["te-IN"]
+    assert "error" in client.post("/api/settings/language", json={"language": "fr-FR"}).json()
+    assert client.post("/api/settings/voice", json={"fast": True}).json() == {"voice": "fast"}
+
+
+def test_editing_a_fact(window):
+    p, client, _ = window
+    fact = asyncio.run(p.brain.memory.remember("owner", "my project folder is D:\\old"))
+    assert client.put(f"/api/memory/{fact.id}", json={"text": "my project folder is D:\\work"}).json() == \
+        {"changed": "my project folder is D:\\work"}
+    assert client.get("/api/memory").json()["facts"][0]["text"] == "my project folder is D:\\work"
+    secret = client.put(f"/api/memory/{fact.id}", json={"text": "my password is x9"}).json()
+    assert "don't keep passwords" in secret["error"]
+    assert "error" in client.put("/api/memory/nope", json={"text": "x"}).json()
