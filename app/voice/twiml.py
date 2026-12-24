@@ -16,12 +16,15 @@ def _say(text: str, voice: str, language: str) -> str:
     return f"<Say{_attrs({'voice': voice, 'language': language})}>{escape(text)}</Say>"
 
 
-def stream_twiml(ws_url: str, parameters: dict[str, str]) -> str:
-    """Connect the call audio to our WebSocket (bidirectional Media Stream)."""
+def stream_twiml(ws_url: str, parameters: dict[str, str], fallback_url: str | None = None) -> str:
+    """Connect the call audio to our WebSocket (bidirectional Media Stream). With `fallback_url`, Twilio
+    goes there if the stream ends while the call is still up (Gemini Live couldn't start, say)."""
     params = "".join(
         f"<Parameter{_attrs({'name': k, 'value': v})}/>" for k, v in parameters.items()
     )
-    return f"{_HEADER}<Response><Connect><Stream{_attrs({'url': ws_url})}>{params}</Stream></Connect></Response>"
+    after = f'<Redirect method="POST">{escape(fallback_url)}</Redirect>' if fallback_url else ""
+    return (f"{_HEADER}<Response><Connect><Stream{_attrs({'url': ws_url})}>{params}</Stream></Connect>"
+            f"{after}</Response>")
 
 
 def gather_twiml(
