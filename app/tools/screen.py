@@ -11,6 +11,7 @@ are only pressed by send_now, which asks the owner first.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import tempfile
@@ -19,6 +20,8 @@ from pathlib import Path
 
 from app.agents.base import Tool, params
 from app.tools._shell import NOT_WINDOWS, WINRT_AWAIT, home, is_windows, known_folder, powershell
+
+log = logging.getLogger(__name__)
 
 MAX_TEXT = 4000
 NO_OCR_LANGUAGE = ("Windows has no text-recognition (OCR) language installed. Add one in Settings > "
@@ -447,12 +450,22 @@ def _window() -> str:
 
 
 async def _click_text(text: str, number: int, prefer_button: bool = False) -> dict:
-    words = await _words()
+    # Both at once: the control Windows names (pressed through UI Automation, no mouse, right even if the window
+    # moves) is used when there is exactly one; else the words read from the screen, as before.
+    reading = asyncio.ensure_future(_words())
+    try:
+        named = await _named_one(text, prefer_button)
+    except Exception:
+        log.debug("looking up the named controls failed", exc_info=True)
+        named = None
+    if named is not None and (pressed := await _click_named(text, prefer_button, named)):
+        reading.cancel()
+        await asyncio.gather(reading, return_exceptions=True)
+        return pressed
+    words = await reading
     if isinstance(words, dict):
         return words
     found = find_text(words, text)
-    if not found and (named := await _click_named(text, prefer_button)):  # an icon: no words, but a name
-        return named
     if not found:
         return {"error": f"I can't see {text!r} on the screen.",
                 "hint": "It may be further down (browser_control scroll_down) or worded differently: "
@@ -491,9 +504,8 @@ def _sends(name: str) -> bool:
     return any(" ".join(words[:n]) in SEND_BUTTONS for n in range(1, min(len(words), 3) + 1))
 
 
-async def _click_named(text: str, may_send: bool = False) -> dict | None:
-    """Press an on-screen control by its screen-reader name. Only send_now (asked first) may press one
-    that sends or posts."""
+async def _named_one(text: str, may_send: bool = False):
+    """(window title, the one on-screen control with this screen-reader name), or None (none, or several)."""
     from app.tools import uia
 
     got = await uia.window_elements()
@@ -502,8 +514,19 @@ async def _click_named(text: str, may_send: bool = False) -> dict | None:
     title, elements = got
     found = [e for e in named_matches(elements, text) if e.on_screen and e.type != "Document"
              and (may_send or not _sends(e.name))]
-    if len(found) != 1:
-        return None  # none, or several: the OCR answer (which asks which one) is clearer
+    return (title, found[0]) if len(found) == 1 else None  # several: the OCR answer (which asks which) is clearer
+
+
+async def _click_named(text: str, may_send: bool = False, named=None) -> dict | None:
+    """Press an on-screen control by its screen-reader name. Only send_now (asked first) may press one
+    that sends or posts."""
+    from app.tools import uia
+
+    named = named or await _named_one(text, may_send)
+    if named is None:
+        return None
+    title, element = named
+    found = [element]
     result = await uia.press(found[0])
     if result.did == "gone":
         return None
