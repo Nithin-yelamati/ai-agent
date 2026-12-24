@@ -170,9 +170,22 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "set_bluetooth": lambda a, r: f"Bluetooth is {r['Bluetooth']}." if r.get("Bluetooth") in ("on", "off") else None,
     "list_reminders": lambda a, r: _reminders(r.get("reminders")),
     "disk_space": lambda a, r: _drives(r.get("drives")),
+    "ai_usage_today": lambda a, r: r.get("said"),
+    "make_report": lambda a, r: (f"Done: {r['rows']} file{'s' * (r['rows'] != 1)} in {r['file']}"
+                                 + (f", {r['total']:,.2f} in all" if r.get("total") else "")
+                                 + (f"; {len(r['without_a_total'])} without a total I could read"
+                                    if r.get("without_a_total") else "")
+                                 + ".") if r.get("file") else None,
+    "export_memory": lambda a, r: (f"Saved {r['facts']} fact{'s' * (r['facts'] != 1)} and {r['contacts']} "
+                                   f"contact{'s' * (r['contacts'] != 1)} to a file on the laptop.")
+    if "saved_to" in r else None,
+    "memory_choice": lambda a, r: None if "memory_on" not in r else (
+        ("My memory is on" if r["memory_on"] else "My memory is off: I won't save or use anything new")
+        + (f", and I forget facts after {r['keep_days']} days." if r.get("keep_days") else ".")),
 }
 # Results said in English only: in Telugu / Hindi the LLM words them (a fixed "done" would hide them).
-ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space", "what_went_wrong", "scan_for_viruses"}
+ENGLISH_ONLY = {"self_check", "list_reminders", "disk_space", "what_went_wrong", "scan_for_viruses", "ai_usage_today",
+                "make_report", "export_memory", "memory_choice"}
 IN_THEIR_LANGUAGE = {"check_laptop", "fix_laptop",  # the tool's own summary already is
                      "ask_about_file", "look_at_screen", "think_hard"}
 SAY_AT_MOST = 3  # more reminders than this: the LLM groups them instead of a long list

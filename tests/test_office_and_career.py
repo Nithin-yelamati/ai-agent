@@ -131,3 +131,20 @@ def test_skill_words_dont_misfire():
     assert career.skills_in("JavaScript and Java") == ["Java", "JavaScript"]
     assert "Go" not in career.skills_in("you will go to the office") and "C" not in career.skills_in("a b c d")
     assert career.skills_in("therapist with patience") == []
+
+
+def test_said_at_once_without_a_second_ai_call():
+    from app.agents.base import ToolCall
+    from app.agents.instant import instant_reply
+
+    def said(tool, result, language="en-IN"):
+        return instant_reply([(ToolCall("1", tool, {}), result)], language)
+
+    assert said("make_report", {"file": "invoices-1.xlsx", "rows": 2, "total": 3630.5}) == \
+        "Done: 2 files in invoices-1.xlsx, 3,630.50 in all."
+    assert said("make_report", {"error": "no invoices"}) is None
+    assert said("ai_usage_today", {"said": "Gemini 3 requests."}) == "Gemini 3 requests."
+    assert said("memory_choice", {"memory_on": False, "keep_days": 0}).startswith("My memory is off")
+    assert said("export_memory", {"saved_to": "x", "facts": 1, "contacts": 2}) == \
+        "Saved 1 fact and 2 contacts to a file on the laptop."
+    assert said("make_report", {"file": "a.xlsx", "rows": 1, "total": 5}, "te-IN") is None  # Telugu: the AI words it

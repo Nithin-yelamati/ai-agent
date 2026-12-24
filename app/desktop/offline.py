@@ -367,6 +367,13 @@ async def _battery_in(language: str) -> str:
     return BATTERY[language].format(r["percent"])
 
 
+async def _clear_typed(m: re.Match) -> str:
+    from app.tools import keyboard
+
+    r = await keyboard.clear_typed_text()
+    return r.get("error") or "Removed what I typed."
+
+
 async def _browser_key(m: re.Match) -> str:
     from app.tools import browser
 
@@ -608,6 +615,10 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
     (_p(r"(?:check|test|diagnose) yourself|(?:run )?(?:a )?(?:self[- ]?check|self[- ]?test|health check)|"
         r"are you (?:working|ok|okay|alright)(?: properly)?|is everything (?:working|ok|okay)"), _self_check),
     (_p(r"(?:open|show)(?: me)?(?: the| your| my)? (?:jarvis'?s? )?(?:logs?|log file)(?: file)?"), _open_log),
+    # "remove the typed text", "delete what you typed": Jarvis's own typing, never the owner's document (keyboard.py)
+    (_p(r"(?:remove|delete|erase|clear|undo|backspace|take back)(?: the| what| all the)?(?: you| i)?(?: just)? "
+        r"(?:typed|type|wrote|written)(?: text| message| words| it)?(?: (?:in|from) the (?:box|chat|message box))?|"
+        r"clear the (?:text|message|typing) box|(?:remove|delete|erase) (?:that|the) (?:text|typing)"), _clear_typed),
     (_p(r"(?:go |navigate )?back(?: to the (?:last |previous )?page)?|go (?:to the )?previous page|"
         r"(?:go )?forward(?: a page)?|(?:reload|refresh)(?: the| this)?(?: page| tab)?|"
         r"(?:open )?(?:a )?new tab|(?:go to |switch to )?(?:the )?(?:next|previous) tab|zoom (?:in|out)"),
@@ -680,7 +691,7 @@ FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quie
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
                              _self_check, _went_wrong, _whatsapp, _submit,
                              _check_laptop, _virus_scan, _settings,
-                             _screenshots, _count_files, _play_nth, _play_short, _video_mute})
+                             _screenshots, _count_files, _play_nth, _play_short, _video_mute, _clear_typed})
 
 
 # The same plain commands said in Telugu or Hindi (speech-to-text writes English words in that script:

@@ -87,3 +87,25 @@ def test_where_the_volume_is_said_after_it():
         "Can you increase the volume To 3%?"
     assert offline.media_volume("volume up") == ("", "volume up")
     assert offline.media_volume("open the video") == ("", "open the video")  # no volume word: not a volume command
+
+
+@pytest.mark.parametrize("said", ["Remove the typed text", "delete what you typed", "Okay. Clear the text box.",
+                                  "erase what I typed", "backspace the typed message", "undo what you just typed"])
+def test_remove_what_was_typed_without_the_ai(monkeypatch, said):
+    from app.tools import keyboard
+
+    done = []
+
+    async def clear():
+        done.append(1)
+        return {"removed": 5}
+
+    monkeypatch.setattr(keyboard, "clear_typed_text", clear)
+    assert asyncio.run(offline.handle(said, fast_only=True)) == "Removed what I typed."
+    assert done == [1]
+
+
+def test_typing_itself_isnt_taken_for_removing():
+    rule = [p for p, h in offline.COMMANDS if h is offline._clear_typed]
+    for said in ("type hello", "remove the file", "delete the screenshot", "clear the chat"):
+        assert not any(p.match(offline.clean(said)) for p in rule), said
