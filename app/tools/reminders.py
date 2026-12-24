@@ -93,9 +93,17 @@ def call_script(kind: str, text: str, language: str | None = None) -> dict:
     return {"language": lang.code, "voice": lang.twilio_voice, "lines": [intro, text, again, text]}
 
 
+def on_server() -> bool:
+    """Server mode (app/server): no Task Scheduler; reminders are only saved, and
+    app/server/reminder_runner.py sets them off from the running server."""
+    from app.config import server_mode
+
+    return server_mode() and not is_windows()
+
+
 async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float, repeat: str,
                     call_me: bool = False) -> dict:
-    if not is_windows():
+    if not is_windows() and not on_server():
         return NOT_WINDOWS
     if call_me and not calls_ready():
         return CALL_NOT_SET_UP
@@ -115,13 +123,12 @@ async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float
         data["items"][item_id]["call"] = call_script(kind, text.strip())
     STORE.save(data)  # before the task exists, so it can always find its text
 
-    out = await powershell(REGISTER, at=when.isoformat(), repeat=repeat, args=task_arguments(item_id),
-                           name=task_name(item_id), folder=TASK_FOLDER, wake="1" if kind == "alarm" else "0")
-    if "ok" not in out.stdout:
+    out = await _register(kind, when, repeat, item_id)
+    if out is not None:
         data = STORE.load()
         data["items"].pop(item_id, None)
         STORE.save(data)
-        return {"error": "Windows didn't accept the reminder: " + (out.stderr or out.stdout).strip()[:200]}
+        return {"error": out}
     _last_set["id"] = item_id
     result = {"id": item_id, "when": _when.spoken(when, now)}
     if repeat != "none":
@@ -129,6 +136,18 @@ async def _schedule(kind: str, text: str, time: str, day: str, in_minutes: float
     if call_me:
         result["calls_your_phone"] = True
     return result
+
+
+async def _register(kind: str, when: datetime, repeat: str, item_id: str) -> str | None:
+    """Make the Windows task for a saved reminder; None when done, else what went wrong.
+    On the server there is nothing to register: the runner reads reminders.json."""
+    if on_server():
+        return None
+    out = await powershell(REGISTER, at=when.isoformat(), repeat=repeat, args=task_arguments(item_id),
+                           name=task_name(item_id), folder=TASK_FOLDER, wake="1" if kind == "alarm" else "0")
+    if "ok" not in out.stdout:
+        return "Windows didn't accept the reminder: " + (out.stderr or out.stdout).strip()[:200]
+    return None
 
 
 async def set_reminder(text: str, time: str = "", day: str = "", in_minutes: float = 0,
@@ -250,7 +269,7 @@ def _which_reminders(said: str, items: list[dict]) -> list[str] | None:
 
 
 async def cancel_reminder(reminder_id: str) -> dict:
-    if not is_windows():
+    if not is_windows() and not on_server():
         return NOT_WINDOWS
     data = STORE.load()
     if reminder_id not in data["items"]:  # "call Amma", "the second one", "it", "the alarm"
@@ -265,7 +284,8 @@ async def cancel_reminder(reminder_id: str) -> dict:
     item = data["items"].pop(reminder_id, None)
     if item is None:
         return {"error": f"No reminder with id {reminder_id}; use list_reminders."}
-    await powershell(UNREGISTER, name=task_name(reminder_id), folder=TASK_FOLDER)
+    if not on_server():
+        await powershell(UNREGISTER, name=task_name(reminder_id), folder=TASK_FOLDER)
     STORE.save(data)
     return {"cancelled": item["text"], "kind": item["kind"]}
 
