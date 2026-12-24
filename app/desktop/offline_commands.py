@@ -94,7 +94,7 @@ NEEDS = {
     "web_search": lambda t: not re.search(r"^(?:now )?(?:search|google)(?: for)?$|\bsearch (?:bar|box)\b|google account|\b(?:kholo|teruvu|band|close|window|chrome (?:open|kholo)|maps|drive)\b|\bfile\b|ఫైల్|फाइल|\b(?:my|in) (?:downloads|documents|desktop|pictures)|(?:downloads|desktop|documents|pictures) (?:lo|mein|me|for)\b", t, _I) and
     (not re.search(r"^(?:find|look for|where)\b", t, _I) or re.search(r"internet|online|web|google", t, _I)),
     "play_youtube": lambda t: not _VIDEO.search(t) and not re.search(r"padh|padhkar|chadivi|chadivi|చదివి|పఢ|पढ़|पढ|screen|స్క్రీన్|स्क्रीन|\b(?:another|next|different|other) (?:one|song)\b|something else|ఇంకోటి|వేరేది|दूसरा वाला|कुछ और|\bthat\b|\bthis\b|\bopen\b|phone|louder|volume|sound|bright|alarm|calendar|reminder|wi-?fi|bluetooth|\blist\b|shot|note\b|వాల్యూమ్|సౌండ్|బ్రైట్|అలారం|అలార్మ్|క్యాలెండర్|రిమైండర్|వైఫై|బ్లూటూత్|లిస్ట్|షాట్|నోట్|వార్తలు|अलार्म|वॉल्यूम|आवाज|ब्राइट|कैलेंडर|रिमाइंडर|लिस्ट|news|khabar|samachar|briefing|खबर|समाचार|न्यूज|ब्रीफिंग|joke|story|kahani|जोक|చుట|కథ|చుట్|चुटकुला|कहानी", t, _I),
-    "switch_to_app": lambda t: command_args.find(command_args._APPS, t) and not re.search(r"website|\bsite\b|\bopen\b(?! window)|ఓపెన్|खोल", t, _I),
+    "switch_to_app": lambda t: command_args.find(command_args._APPS, t) and not re.search(r"website|\bsite\b|\bopen\b(?! window)|ఓపెన్|खोल", t, _I) and not _CLOSE_SAID.search(t),
     "close_app": lambda t: command_args.find(command_args._APPS, t) and not re.search(r"wi-?fi|blue|sound|awaaz|volume|laptop|computer|screen|shut ?down|వైఫై|బ్లూ|సౌండ్|లాప్|वाई|ब्लू|आवाज|साउंड|लैपटॉप|कंप्यूटर|shutdown|restart|షట్|alarm|reminder|everything|all\b", t, _I),
     "open_app": lambda t: _known_or_plain_name(t) and not re.search(
         r"\b(?:which|what|list|apps|windows(?! settings)|programs)\b|wi-?fi|blue\s?tooth|sound|volume|bright|screen|alarm|timer|వైఫై|బ్లూటూత్|సౌండ్|యాప్స్|వాల్యూమ్|బ్రైట్|"
@@ -177,8 +177,12 @@ def _in_a_site(text: str) -> dict | None:
 
 # "Don't open Notepad", "నోట్‌ప్యాడ్ ఓపెన్ చేయకు", "क्रोम बंद मत करो": the opposite of the command in it (held_out_2.jsonl,
 # 24 Dec: all of these were done). Left to the AI, which can ask. "Don't forget ..." is a reminder, not a no.
+# "close the settings window": closing, never switching to it (24 Dec)
+_CLOSE_SAID = re.compile(r"\b(?:close|quit|exit|kill|shut)\b|క్లోజ్|మూసెయ్|మూసేయ్|क्लोज|बंद कर", _I)
+# "doesn't / didn't ..." tells what went wrong: never a command (24 Dec: "It doesn't close the settings" asked
+# "Close Settings?" again)
 _NOT_THAT = re.compile(
-    r"\b(?:don'?t|do not|dont|never|not|no need to|stop (?:opening|closing|playing)|mat (?=kar|kholo|band|chala)|nahi|nahin|na karo|"
+    r"\b(?:doesn'?t|does not|didn'?t|did not|isn'?t|wasn'?t|won'?t|don'?t|do not|dont|never|not|no need to|stop (?:opening|closing|playing)|mat (?=kar|kholo|band|chala)|nahi|nahin|na karo|"
     r"vaddu|vaddhu|chey+aku|chey+akandi|cheyakandi|cheyyakandi|chey+akura|ap+aku)\b(?! forget| let me forget| only| sure)"
     r"|(?:చేయ|చెయ్య|చెయ|మూసేయ|తెరవ|ఆప|పెట్ట|తీయ)(?:కు|కండి|కూడదు)|వద్దు|వొద్దు|\bमत\b|नहीं|ना करो", _I)
 

@@ -379,3 +379,60 @@ def test_the_newer_windows_11_choice_wins(monkeypatch):
     assert real_default_browser() == "chrome"
     del places["UserChoiceLatest\\ProgId"]  # older Windows: only UserChoice
     assert real_default_browser() == "edge"
+
+
+# --- 24 Dec late: Settings never closed; "only close Spotify" closed VS Code too ----------------------------------
+
+@pytest.mark.parametrize("said, tool", [
+    ("Close the settings window.", "close_app"), ("close the spotify window", "close_app"),
+    ("switch to the settings window", "switch_to_app"), ("go to spotify window", "switch_to_app"),
+])
+def test_close_a_window_is_close_not_switch(said, tool):
+    assert understand(said)["tool"] == tool
+
+
+@pytest.mark.parametrize("said", ["No. It doesn't close the settings service.", "it didn't close spotify",
+                                  "settings isn't closing"])
+def test_saying_what_went_wrong_is_no_command(said):
+    assert understand(said)["tool"] == "none"
+
+
+def _calls(*names):
+    from app.agents.base import ToolCall
+
+    return [ToolCall(id=str(i), name="close_app", args={"name": n}) for i, n in enumerate(names)]
+
+
+def test_only_runs_the_one_named():
+    from app.agents.coordinator import only_these
+
+    both = _calls("Spotify", "VS Code")
+    assert [c.args["name"] for c in only_these(both, "Then only close the Spotify.")] == ["Spotify"]
+    assert [c.args["name"] for c in only_these(both, "just vs code")] == ["VS Code"]
+    assert only_these(both, "yes close both") == both  # no "only": all of them
+    assert only_these(both, "only the first one") == []  # "only", nothing named: ask, never all
+    assert only_these(_calls("Spotify"), "only spotify") == _calls("Spotify")
+
+
+def test_settings_is_closed_by_its_window_and_checked(monkeypatch):
+    from app.tools import apps
+
+    open_ = {"hwnd": 42}
+    closed = []
+    monkeypatch.setattr(apps, "is_windows", lambda: True)
+    monkeypatch.setattr(apps, "_framed_window", lambda title: open_["hwnd"] if title == "Settings" else None)
+    monkeypatch.setattr(apps, "_close_window", lambda hwnd: closed.append(hwnd) or open_.update(hwnd=None))
+    monkeypatch.setattr(apps, "run", lambda *a, **k: pytest.fail("taskkill must not be used for Settings"))
+    assert asyncio.run(apps.close_app("Settings")) == {"closed": "Settings"} and closed == [42]
+    assert asyncio.run(apps.close_app("Settings")) == {"error": "Settings isn't open."}
+
+
+def test_settings_that_stays_open_is_never_called_closed(monkeypatch):
+    from app.tools import apps
+
+    monkeypatch.setattr(apps, "is_windows", lambda: True)
+    monkeypatch.setattr(apps, "_framed_window", lambda title: 42)  # it stays
+    monkeypatch.setattr(apps, "_close_window", lambda hwnd: None)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(apps.asyncio, "sleep", lambda s: real_sleep(0))
+    assert asyncio.run(apps.close_app("Settings")) == {"error": "Settings didn't close."}

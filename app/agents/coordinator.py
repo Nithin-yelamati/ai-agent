@@ -310,6 +310,25 @@ def only_noise(text: str) -> bool:
 _CHANGES_IT = re.compile(
     r"\b(?:instead|change|rather|say|add|make it|not|but|what|who|which|when|where|why|how|tell|actually|wait|"
     r"first|after|message is|write)\b|\?|బదులు|మార్చ|కాదు|ఏంటి|ఎవరు|అని|बदल|के बजाय|क्या|कौन|लिख", re.IGNORECASE)
+_ONLY = re.compile(r"\b(?:only|just)\b|మాత్రమే|సిర్ఫ్|सिर्फ|केवल|बस", re.IGNORECASE)
+
+
+def _plain_words(text: str) -> str:
+    return " ".join(re.sub(r"[^\w]+", " ", (text or "").lower()).split())
+
+
+def only_these(calls: list, said: str) -> list:
+    """Of the calls waiting for a yes, the ones the owner's "only ..." names; all of them without "only"; none
+    if "only" names none of them (then ask which, never do all). 24 Dec: "Close Spotify? Also, close VS Code?"
+    "Then only close the Spotify." closed both."""
+    if len(calls) < 2 or not _ONLY.search(said or ""):
+        return calls
+    words = f" {_plain_words(said)} "
+    picked = [c for c in calls if any(isinstance(v, str) and _plain_words(v) and f" {_plain_words(v)} " in words
+                                      for v in (c.args or {}).values())]
+    return picked
+
+
 def step_words(tool: str, result) -> str:
     """A workflow step's result in a few spoken words, when there is no fixed sentence for it."""
     if tool == "get_weather" and isinstance(result, dict) and result.get("place"):
@@ -578,12 +597,20 @@ class Coordinator(ToolLoopAgent):
                 return await delegated_confirm(confirmation_id=confirmation_id, approved=approved)
             if not approved:
                 return {"ok": True, "summary": "Cancelled.", "data": {"cancelled": True}}
+            calls = only_these(own.calls, SAID.get())
+            if not calls:  # "only that one": which, isn't clear
+                self._pending[confirmation_id] = own
+                return {"error": "The owner said 'only' but named none of them: ask which one, by its name.",
+                        "waiting": [f"{c.name} {c.args}" for c in own.calls]}
             try:
-                done = await self._run_tools(own.calls, [])
+                done = await self._run_tools(calls, [])
             except asyncio.CancelledError:  # interrupted halfway: the question still stands
                 self._pending[confirmation_id] = own
                 raise
-            return {"ok": True, "data": {call.name: result for call, result in done}}
+            out = {"ok": True, "data": {call.name: result for call, result in done}}
+            if len(calls) < len(own.calls):
+                out["not_done"] = [f"{c.name} {c.args}" for c in own.calls if c not in calls]
+            return out
 
         self.tools["confirm_action"] = replace(self.tools["confirm_action"], handler=confirm_action)
 

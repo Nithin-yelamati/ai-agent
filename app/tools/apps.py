@@ -240,6 +240,40 @@ async def _process_by_description(key: str) -> str | None:
     return f"{found}.exe" if found and re.fullmatch(r"[\w.\- ]+", found) else None
 
 
+# Store apps: the window belongs to ApplicationFrameHost.exe, so taskkill without /F reaches no window and still
+# says "SUCCESS" (24 Dec: "Closed Settings" three times, the window stayed). Their window is closed by its title.
+FRAMED = {"systemsettings.exe": "Settings", "calculatorapp.exe": "Calculator"}
+
+
+def _framed_window(title: str) -> int | None:
+    """The Store app's window with exactly this title (Windows only)."""
+    from app.tools._shell import _window_exe
+    from app.tools.windows import _others
+
+    for hwnd, text in _others(0):
+        if text.strip() == title and _window_exe(hwnd).lower().endswith("applicationframehost.exe"):
+            return hwnd
+    return None
+
+
+def _close_window(hwnd: int) -> None:
+    import ctypes
+
+    ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE: like clicking X
+
+
+async def _close_framed(name: str, title: str) -> dict:
+    hwnd = await asyncio.to_thread(_framed_window, title)
+    if hwnd is None:
+        return {"error": f"{name} isn't open."}
+    await asyncio.to_thread(_close_window, hwnd)
+    for _ in range(10):  # up to 2 s
+        await asyncio.sleep(0.2)
+        if await asyncio.to_thread(_framed_window, title) is None:
+            return {"closed": name}
+    return {"error": f"{name} didn't close."}
+
+
 async def close_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -250,6 +284,11 @@ async def close_app(name: str) -> dict:
     image = known.process if known else f"{key.replace(' ', '')}.exe"
     if image.lower() in PROTECTED:
         return {"error": f"I won't close {name}: Windows or the assistant needs it."}
+    if image.lower() in FRAMED:
+        out = await _close_framed(name, FRAMED[image.lower()])
+        if "closed" in out and _last_app["name"] == name:
+            _last_app["name"] = None
+        return out
     if not await _running(image):
         found = None if known else await _process_by_description(key)
         if found is None:
