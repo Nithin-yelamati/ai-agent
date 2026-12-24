@@ -79,11 +79,14 @@ TEXT: dict[str, tuple[str, str, str]] = {
     "restart": ("Windows has updates waiting for a restart", "విండోస్ అప్‌డేట్స్ కోసం రీస్టార్ట్ చేయాలి", "Windows अपडेट के लिए रीस्टार्ट बाकी है"),
     "uptime": ("the laptop hasn't been restarted for {days} days", "ల్యాప్‌టాప్ {days} రోజులుగా రీస్టార్ట్ కాలేదు", "लैपटॉप {days} दिन से रीस्टार्ट नहीं हुआ"),
     "internet": ("{why}", "ఇంటర్నెట్ లేదు", "इंटरनेट नहीं है"),
+    "startup": ("{n} apps start with Windows, which slows the start: switch off the ones you don't need",
+                "విండోస్‌తో పాటు {n} యాప్స్ స్టార్ట్ అవుతున్నాయి, అందుకే స్టార్ట్ నెమ్మదిగా ఉంది: అవసరం లేనివి ఆఫ్ చేయండి",
+                "Windows के साथ {n} ऐप्स शुरू होते हैं, इसलिए शुरू होने में देर लगती है: जो ज़रूरी नहीं उन्हें बंद कीजिए"),
 }
 PART_NAMES = {
     "virus protection": ("వైరస్ ప్రొటెక్షన్", "वायरस प्रोटेक्शन"), "apps": ("యాప్స్", "ऐप्स"), "audio": ("ఆడియో", "ऑडियो"),
     "files and drives": ("ఫైల్స్, డ్రైవ్స్", "फाइलें और ड्राइव"), "devices": ("డివైసెస్", "डिवाइस"), "command prompt": ("కమాండ్ ప్రాంప్ట్", "कमांड प्रॉम्प्ट"),
-    "updates": ("అప్‌డేట్స్", "अपडेट"), "internet": ("ఇంటర్నెట్", "इंटरनेट"), "security": ("వైరస్ ప్రొటెక్షన్", "वायरस प्रोटेक्शन"), "files": ("ఫైల్స్", "फाइलें"),
+    "updates": ("అప్‌డేట్స్", "अपडेट"), "internet": ("ఇంటర్నెట్", "इंटरनेट"), "speed": ("వేగం", "स्पीड"), "security": ("వైరస్ ప్రొటెక్షన్", "वायरस प्रोटेक्शन"), "files": ("ఫైల్స్", "फाइलें"),
 }
 
 
@@ -291,6 +294,7 @@ FIXES: dict[str, Fix] = {
     "audio_driver": _open("device manager", "Device Manager"), "device": _open("device manager", "Device Manager"),
     "mic_silent": _open("sound", "Sound settings"), "no_mic": _open("sound", "Sound settings"), "no_speaker": _open("sound", "Sound settings"),
     "restart": _open("update", "Windows Update"), "blue": _open("update", "Windows Update"), "crash": _open("apps", "Apps settings"),
+    "startup": _open("startup apps", "Startup apps settings"),
 }
 FIXES["never_scanned"] = FIXES["old_scan"]
 FIX_AT_MOST = 4
@@ -308,7 +312,8 @@ ASK = {
     "part_fine": ("No problems with {what}.", "{what} లో సమస్యలు లేవు.", "{what} में कोई दिक्कत नहीं।"),
     "one": ("I found one problem:", "ఒక సమస్య ఉంది:", "एक दिक्कत मिली:"), "many": ("I found {n} problems.", "{n} సమస్యలు ఉన్నాయి.", "{n} दिक्कतें मिलीं।"),
     "more": ("And {n} more: ask me for the rest.", "ఇంకా {n} ఉన్నాయి.", "और {n} हैं।"), "also": ("Also, {what}.", "ఇంకా, {what}.", "और, {what}."),
-    "unchecked": ("I couldn't check {what}.", "{what} చెక్ చేయలేకపోయాను.", "{what} नहीं देख पाया।"), "others_fine": ("{what} {are} fine.", "మిగతావి బాగున్నాయి: {what}.", "बाकी ठीक हैं: {what}."),
+    "unchecked": ("I couldn't check {what}.", "{what} చెక్ చేయలేకపోయాను.", "{what} नहीं देख पाया।"),
+    "score": ("Health score: {score} out of 100.", "హెల్త్ స్కోర్: 100 కి {score}.", "हेल्थ स्कोर: 100 में से {score}।"), "others_fine": ("{what} {are} fine.", "మిగతావి బాగున్నాయి: {what}.", "बाकी ठीक हैं: {what}."),
 }
 JOIN = (" and ", ", ", " और ")
 

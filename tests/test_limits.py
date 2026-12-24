@@ -9,21 +9,22 @@ from tests.test_coordinator import ScriptedLLM
 
 
 def agent(handler):
-    tools = [Tool("send_whatsapp_to", "x", params(), handler), Tool("set_volume", "x", params(), lambda: {"ok": 1})]
+    tools = [Tool("send_whatsapp_to", "x", params(text={"type": "string"}), handler),
+             Tool("set_volume", "x", params(), lambda: {"ok": 1})]
     return ToolLoopAgent(name="a", description="d", instructions="i", tools=tools, llm=ScriptedLLM())
 
 
-def run_tool(a, name):
-    return asyncio.run(a._execute(ToolCall(id="1", name=name, args={})))
+def run_tool(a, name, **args):
+    return asyncio.run(a._execute(ToolCall(id="1", name=name, args=args)))
 
 
 def test_sends_stop_at_the_hourly_limit(monkeypatch):
     monkeypatch.setitem(limits.LIMITS, "messages", 3)
     sent = []
-    a = agent(lambda: sent.append(1) or {"sent": True})
-    for _ in range(3):
-        assert run_tool(a, "send_whatsapp_to")["sent"] is True
-    refused = run_tool(a, "send_whatsapp_to")
+    a = agent(lambda **_: sent.append(1) or {"sent": True})
+    for i in range(3):  # three different messages (the same one twice is held back: test_no_double_send.py)
+        assert run_tool(a, "send_whatsapp_to", text=f"message {i}")["sent"] is True
+    refused = run_tool(a, "send_whatsapp_to", text="message 4")
     assert refused["limit_reached"] == "messages" and "limit" in refused["error"]
     assert len(sent) == 3  # the 4th never ran
     assert run_tool(a, "set_volume")["ok"] == 1  # other tools aren't capped

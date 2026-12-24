@@ -1,4 +1,4 @@
-"""Save text as a document (Jai Surya): "save it as a PDF", "make a PDF of the letter".
+"""Save text as a document (Jai Surya): "save it as a PDF", "make a PDF of the letter", "save it as a Word file".
 
 With no text given it saves the last answer from ChatGPT or another AI site (app/tools/ai_sites.py).
 PDFs are printed by Chrome or Edge in the background (Playwright, already used for web forms), so
@@ -17,7 +17,7 @@ from app.agents.base import Tool, params
 from app.tools import ai_sites, files
 from app.tools._shell import home, known_folder
 
-FORMATS = ("pdf", "txt")
+FORMATS = ("pdf", "docx", "txt")
 NAME_WORDS = 6
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
 body {{ font-family: "Segoe UI", "Nirmala UI", "Segoe UI Emoji", sans-serif; font-size: 12pt; line-height: 1.5;
@@ -34,6 +34,30 @@ def name_from(text: str) -> str:
         if words:
             return " ".join(words[:NAME_WORDS]).rstrip(".,:;!") or "Jarvis document"
     return "Jarvis document"
+
+
+def write_docx(text: str, dest: Path) -> None:
+    """A plain Word file without any extra library: the first line as its heading, each line a paragraph."""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    def para(line: str, heading: bool = False) -> str:
+        style = '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' if heading else ""
+        bold = "<w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr>" if heading else ""
+        return f'<w:p>{style}<w:r>{bold}<w:t xml:space="preserve">{escape(line)}</w:t></w:r></w:p>'
+
+    lines = text.splitlines() or [""]
+    first = re.sub(r"^#+\s*", "", lines[0])
+    body = para(first, heading=len(lines) > 1 and len(first) <= 120) + "".join(
+        para(re.sub(r"^#+\s*", "", line)) for line in lines[1:])
+    files_in = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',  # noqa: E501
+        "_rels/.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',  # noqa: E501
+        "word/document.xml": '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '<w:sectPr><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>',  # noqa: E501
+    }
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files_in.items():
+            z.writestr(name, data)
 
 
 def _render_pdf(text: str, dest: Path) -> None:
@@ -64,7 +88,7 @@ async def save_document(text: str = "", name: str = "", format: str = "pdf", fol
         return {"error": "What should I save? Ask an AI first, or tell me the text."}
     kind = (format or "pdf").strip().lower().lstrip(".")
     if kind not in FORMATS:
-        return {"error": f"I can save a PDF or a text file, not {format!r}."}
+        return {"error": f"I can save a PDF, a Word file or a text file, not {format!r}."}
     target = known_folder(folder or "documents") or Path(folder).expanduser()
     if not target.is_dir():
         if (folder or "documents").lower() != "documents":
@@ -77,6 +101,8 @@ async def save_document(text: str = "", name: str = "", format: str = "pdf", fol
     try:
         if kind == "pdf":
             await asyncio.to_thread(_render_pdf, text, dest)
+        elif kind == "docx":
+            await asyncio.to_thread(write_docx, text, dest)
         else:
             await asyncio.to_thread(dest.write_text, text, "utf-8")
     except ImportError:
@@ -91,8 +117,9 @@ async def save_document(text: str = "", name: str = "", format: str = "pdf", fol
 def get_tools() -> list[Tool]:
     return [
         Tool("save_document",
-             "Save text as a PDF (or .txt) file, in Documents unless another folder is named: 'save it as a "
-             "PDF', 'make a PDF of the letter'. Leave text empty to save the last ChatGPT / AI answer.",
+             "Save text as a PDF, a Word file (docx) or .txt, in Documents unless another folder is named: 'save it as "
+             "a PDF', 'make a Word file of the letter', a cover letter, a report or an email draft written for the "
+             "owner. Leave text empty to save the last ChatGPT / AI answer.",
              params([], text={"type": "string", "description": "empty = the last AI answer"},
                     name={"type": "string", "description": "file name without extension; empty = from the text"},
                     format={"type": "string", "enum": list(FORMATS)},

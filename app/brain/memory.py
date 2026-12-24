@@ -189,13 +189,15 @@ class Memory:
     # ---- context for the Coordinator (no LLM call) ---------------------------------
 
     async def context_for(self, user_id: str, text: str) -> dict:
-        """Contacts mentioned in `text` and facts that look relevant to it."""
-        contacts, facts = await asyncio.gather(self.store.list_contacts(user_id), self.store.list_facts(user_id))
+        """Contacts mentioned in `text` and facts that look relevant to it (no facts while memory is off)."""
+        from app.brain import memory_settings
+
+        contacts, facts = await asyncio.gather(self.store.list_contacts(user_id), self.facts(user_id))
         out: dict = {}
         mentioned = [c.brief() for c in contacts if any(_mentions(text, n) for n in c.names())]
         if mentioned:
             out["known_contacts"] = mentioned[:MAX_RESULTS]
-        relevant = _rank(text, facts)[:3]
+        relevant = _rank(text, facts)[:3] if memory_settings.is_on() else []
         if relevant:
             out["remembered_facts"] = [f.text for f in relevant]
         return out
@@ -228,6 +230,19 @@ class Memory:
 
     # ---- facts ---------------------------------------------------------------------------------
 
+    async def facts(self, user_id: str) -> list[Fact]:
+        """The remembered facts, without those older than the owner's keep_days (they are deleted here)."""
+        from app.brain import memory_settings
+
+        facts = await self.store.list_facts(user_id)
+        days = memory_settings.keep_days()
+        if not days:
+            return facts
+        cutoff = time.time() - days * 86400
+        for old in [f for f in facts if f.created_at < cutoff]:
+            await self.store.delete_fact(user_id, old.id)
+        return [f for f in facts if f.created_at >= cutoff]
+
     async def remember(self, user_id: str, text: str) -> Fact:
         fact = Fact(text=text.strip())
         await self.store.save_fact(user_id, fact)
@@ -247,7 +262,7 @@ class Memory:
         return len(facts)
 
     async def recall(self, user_id: str, query: str) -> list[Fact]:
-        facts = await self.store.list_facts(user_id)
+        facts = await self.facts(user_id)
         if not query.strip():
             return sorted(facts, key=lambda f: -f.created_at)[:MOST_LISTED]
         return _rank(query, facts)[:MAX_RESULTS]
@@ -276,6 +291,11 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
         return {"deleted": exact[0].name}
 
     async def remember(fact: str) -> dict:
+        from app.brain import memory_settings
+
+        if not memory_settings.is_on():
+            return {"error": "My memory is switched off, so I didn't save that. Say 'you can remember things again' "
+                             "to switch it on."}
         if holds_secret(fact):
             return {"error": "I don't save passwords, PINs, OTPs or card / Aadhaar numbers, even when asked: "
                              "they'd sit in plain text and be read out on recall. Keep them in a password manager. "
@@ -290,6 +310,10 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
         return {"remembered": f.text}
 
     async def recall(query: str = "") -> dict:
+        from app.brain import memory_settings
+
+        if not memory_settings.is_on():
+            return {"facts": [], "note": "my memory is switched off; the owner can switch it on again"}
         facts = await memory.recall(user_id, query)
         if not facts:
             return {"facts": [], "note": "nothing remembered about that"}
@@ -308,6 +332,42 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
             return {"error": "Say the nickname and the chat's name as it is saved in WhatsApp."}
         whatsapp.save_nickname(nickname, chat)
         return {"nickname": nickname.strip(), "chat": chat.strip()}
+
+    async def memory_choice(on: bool | None = None, keep_days: int | None = None) -> dict:
+        from app.brain import memory_settings
+
+        if on is None and keep_days is None:
+            return {"memory_on": memory_settings.is_on(), "keep_days": memory_settings.keep_days()}
+        if keep_days is not None and not 0 <= int(keep_days) <= 3650:
+            return {"error": "Say a number of days up to 3650, or 0 to keep facts until you say forget."}
+        return await asyncio.to_thread(memory_settings.set_choice, on, keep_days)
+
+    async def export_memory() -> dict:
+        import json as _json
+        from datetime import datetime
+
+        from app.tools._shell import data_dir
+
+        facts = await memory.facts(user_id)
+        contacts = await memory.store.list_contacts(user_id)
+        folder = data_dir() / "exports"
+        lines = [f"What Jarvis remembers, {datetime.now():%d %B %Y %H:%M}", "", "Facts:"]
+        lines += [f"- {f.text}  ({datetime.fromtimestamp(f.created_at):%d %b %Y})" for f in facts] or ["- (none)"]
+        lines += ["", "Contacts:"] + ([f"- {c.name}: {c.phone}" + (f" ({c.relation})" if c.relation else "")
+                                       for c in contacts] or ["- (none)"])
+
+        def write():
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = f"{datetime.now():%Y-%m-%d-%H%M}"
+            text_file = folder / f"jarvis-memory-{stamp}.txt"
+            text_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            (folder / f"jarvis-memory-{stamp}.json").write_text(_json.dumps(
+                {"facts": [{"text": f.text, "created_at": f.created_at} for f in facts],
+                 "contacts": [c.brief() for c in contacts]}, ensure_ascii=False, indent=1), encoding="utf-8")
+            return text_file
+
+        path = await asyncio.to_thread(write)
+        return {"saved_to": str(path), "facts": len(facts), "contacts": len(contacts)}
 
     async def forget(fact: str) -> dict:
         matches = await memory.recall(user_id, fact)
@@ -330,7 +390,8 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
              "already in Context.known_contacts.",
              params(["name"], name={"type": "string"}), find_contact),
         Tool("delete_contact", "Delete one of the owner's contacts, only when the owner clearly asks.",
-             params(["name"], name={"type": "string"}), delete_contact),
+             params(["name"], name={"type": "string"}), delete_contact,
+             confirm="Delete the contact {name}?"),
         Tool("remember", "Save a lasting fact or preference the owner tells you, e.g. 'my wifi password "
              "is on the fridge', 'I prefer Telugu', 'my sister's birthday is 3 May'. Also to change one: "
              "say the new fact in the same words and it replaces the old one.",
@@ -344,6 +405,16 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
              "'delete all your memories'). Contacts, notes and reminders stay.",
              params(), forget_everything,
              confirm="Delete everything I remember about you? Your contacts, notes and reminders stay."),
+        Tool("memory_choice",
+             "Switch Jarvis's memory off or on, or say how long facts are kept: 'stop remembering things' (on=false), "
+             "'you can remember things again' (on=true), 'forget facts after 90 days' (keep_days=90; 0 = until I "
+             "say forget), 'is your memory on?' (nothing). Off: nothing new is saved or used; contacts stay.",
+             params(on={"type": "boolean"}, keep_days={"type": "integer", "description": "0-3650"}),
+             memory_choice),
+        Tool("export_memory",
+             "Save everything Jarvis remembers (facts and contacts) to a file the owner can read or keep "
+             "('export your memory', 'save what you know about me to a file').",
+             params(), export_memory),
         Tool("save_nickname", "What the owner calls a WhatsApp chat: 'when I say Mummy I mean the chat Amma Jio', "
              "'remember that boss means this chat'. Used whenever that name is said for WhatsApp.",
              params(["nickname", "chat"], nickname={"type": "string"},

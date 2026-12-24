@@ -348,6 +348,12 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
                                options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
+    from app.desktop import panel
+
+    try:  # Jarvis's own window (tray: Open Jarvis); the voice works the same without it
+        await panel.PANEL.attach(assistant, brain, controls)
+    except Exception:
+        log.exception("the Jarvis window couldn't start")
     real_brain = _unwrap(brain)
     if hasattr(real_brain, "announce"):
         # slow requests finish in the background and are announced when done ("On it, sir"); when the owner
@@ -367,6 +373,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     if watchers.enabled() and hasattr(real_brain, "announce") and real_brain.announce is not None:
         # battery low, a download finished: said without being asked (and sent to the phone when away)
         watching = asyncio.ensure_future(watchers.watch(real_brain.announce))
+    from app.desktop import resources
+
+    measuring = asyncio.ensure_future(resources.watch()) if resources.enabled() else None
     if settings.learn_from_conversations and hasattr(real_brain, "memory") and hasattr(real_brain, "llm"):
         from app.brain.learning import learn_safely
 
@@ -387,6 +396,8 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
     finally:
         if watching is not None:
             watching.cancel()
+        if measuring is not None:
+            measuring.cancel()
         put_back = getattr(on_status, "put_back", None)
         if put_back is not None:  # never leave the video quiet or paused when Jarvis stops
             await asyncio.to_thread(put_back)
@@ -462,6 +473,10 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
         talk = talk_key.TalkKey(talk_key.setting(),
                                 lambda: loop.call_soon_threadsafe(lambda: asyncio.ensure_future(assistant.on_wake())))
         talk.start()
+    stop_key = None
+    if controls is not None and getattr(controls, "stop_now", None) is not None and talk_key.stop_setting():
+        # Ctrl+Alt+S (STOP_KEY): the emergency stop from any window, without finding the tray icon
+        stop_key = talk_key.TalkKey(talk_key.stop_setting(), controls.stop_now.set, hotkey_id=2).start()
 
     mic.start()
     if args.mode == "always":
@@ -475,8 +490,9 @@ async def _voice_loop(assistant: LocalAssistant, args: argparse.Namespace, setti
                 raise SpeakerStopped("the speaker stopped working")
             await _handle_frame(frame, assistant, args, controls, detector)
     finally:
-        if talk is not None:
-            talk.stop()
+        for key in (talk, stop_key):
+            if key is not None:
+                key.stop()
         mic.close()
 
 
@@ -546,6 +562,11 @@ def _apply_pause(controls, status=None, idle: bool = True) -> bool:
 
 
 async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.Namespace, controls, detector):
+    stop = getattr(controls, "stop_now", None)
+    if stop is not None and stop.is_set():  # the tray's emergency stop: checked with every bit of sound (~80 ms)
+        stop.clear()
+        await assistant.emergency_stop()
+        return
     idle = assistant.state is State.IDLE
     paused = _apply_pause(controls, getattr(assistant, "_on_status", None), idle)
     if idle and (paused or (controls is not None and controls.muted.is_set())):
@@ -725,6 +746,9 @@ def main_background(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    from app.desktop import secrets_store
+
+    secrets_store.load_into_env()  # keys kept by setup in Windows Credential Manager (.env still wins)
     if args.background:
         return main_background(args)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,

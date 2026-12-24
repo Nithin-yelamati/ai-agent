@@ -45,9 +45,15 @@ def _city(city: str) -> str:
     return city.strip() or get_settings().home_city
 
 
+WEATHER_FOR, NEWS_FOR = 900.0, 600.0  # seconds an answer is kept (app/agents/cache.py): it hasn't changed
+
+
 async def get_weather(city: str = "", day: str = "today") -> dict:
+    from app.agents.cache import cached
+
     try:
-        return await _weather(city, day)
+        key = ("weather", _city(city).lower(), (day or "today").strip().lower())
+        return await cached(key, WEATHER_FOR, lambda: _weather(city, day))
     except (httpx.HTTPError, ValueError, KeyError) as exc:  # no internet, or the service had a bad moment
         log.warning("weather failed: %s", exc)
         return {"error": "I couldn't reach the weather service. Is the internet on?"}
@@ -103,8 +109,11 @@ def parse_headlines(rss: str, limit: int = HEADLINES) -> list[dict]:
 
 
 async def get_news(topic: str = "", language: str = "en-IN") -> dict:
+    from app.agents.cache import cached
+
     try:
-        return await _news(topic, language)
+        key = ("news", (topic or "").strip().lower(), language)
+        return await cached(key, NEWS_FOR, lambda: _news(topic, language))
     except (httpx.HTTPError, ET.ParseError) as exc:  # no internet, or a consent page instead of the feed
         log.warning("news failed: %s", exc)
         return {"error": "I couldn't get the news right now. Is the internet on?"}

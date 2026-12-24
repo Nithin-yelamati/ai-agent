@@ -38,7 +38,8 @@ _H: list[tuple[str, str]] = [
     (r"\b(?:how many|count)\b|ఎన్ని|कितन", "list_folder list_todos list_reminders"),
     (r"\b(?:move|shift)\b|మూవ్|జరుపు|मूव|ले जाओ", "move_file find_file move_event"),
     (r"\brename\b|పేరు మార్చు|రీనేమ్|नाम बदल|रीनेम", "rename_file find_file"),
-    (r"\b(?:delete|remove|erase|trash)\b|డిలీట్|తీసేయ్|తీసెయ్|రిమూవ్|डिलीट|हटा|मिटा", "delete_file clear_typed_text remove_todo delete_note cancel_reminder delete_contact forget"),
+    (r"\b(?:delete|remove|erase|trash)\b|డిలీట్|తీసేయ్|తీసెయ్|రిమూవ్|डिलीट|हटा|मिटा", "delete_file clear_typed_text remove_todo delete_note cancel_reminder delete_contact forget delete_whatsapp_message"),
+    (r"\b(?:unsend|delete (?:the |that |my )?(?:last )?(?:message|msg|text)|delete (?:it|that) for everyone)\b|మెసేజ్ డిలీట్|मैसेज डिलीट", "delete_whatsapp_message"),
     (r"\b(?:new|make|create)\b.*\bfolder\b|ఫోల్డర్.*(?:క్రియేట్|చెయ్|చేయ|తయారు)|(?:కొత్త|న్యూ).*ఫోల్డర్|(?:नया|नई|न्यू).*फ[ो़]+ल्डर", "new_folder"),
     (r"\b(?:copy|cut|paste|clipboard|duplicate)\b|కాపీ|కట్ చే|పేస్ట్|क्लिपबोर्ड|कॉपी|कट कर|पेस्ट", "press_shortcut copy_file cut_or_copy_file paste_file read_clipboard copy_to_clipboard copy_ai_answer"),
     (r"\brecycle\b|\bbin\b|రీసైకిల్|रीसायकल", "recycle_bin empty_recycle_bin"),
@@ -92,7 +93,7 @@ _H: list[tuple[str, str]] = [
     (r"\bbriefing\b|good morning|my day\b|బ్రీఫింగ్|ब्रीफिंग", "morning_briefing"),
     # ---- messages, mail, calls
     (r"\b(?:e-?mails?|g?mail|inbox)\b|మెయిల్|జీమెయిల్|ఇన్‌?బాక్స్|मेल|ईमेल|इनबॉक्स", "write_email list_emails read_email send_email open_email reply_email send_written_email"),
-    (r"\bwhats ?app\b|\bchats?\b|వాట్సాప్|వాట్సప్|చాట్|व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|चैट", "send_whatsapp_to send_whatsapp read_whatsapp open_whatsapp_chat send_whatsapp_file"),
+    (r"\bwhats ?app\b|\bchats?\b|వాట్సాప్|వాట్సప్|చాట్|व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|चैट", "send_whatsapp_to send_whatsapp read_whatsapp open_whatsapp_chat send_whatsapp_file delete_whatsapp_message"),
     (r"\b(?:send|message|text|tell(?! me\b)|reply|forward)\b|పంపు|పంపండి|పంపించ|మెసేజ్|మెస్సేజ్|సెండ్|చెప్పు|भेज|मैसेज|मेसेज|बता", "send_whatsapp_to send_whatsapp send_now send_whatsapp_file send_sms send_to_my_phone read_whatsapp"),
     (r"\b(?:my|the) (?:phone|mobile)\b|telegram|నా ఫోన్|నా మొబైల్|టెలిగ్రామ్|मेरे (?:फोन|फ़ोन|मोबाइल)|टेलीग्राम", "send_to_my_phone send_file_to_my_phone"),
     (r"\b(?:call|phone|ring|dial)\b|కాల్|ఫోన్ చెయ్|ఫోన్ చేయ|कॉल|फ[ो़]+न कर", "place_call find_contact send_sms get_call_result"),
@@ -103,12 +104,25 @@ _H: list[tuple[str, str]] = [
     (r"\bcontacts?\b|\b(?:number|nambar)\b|కాంటాక్ట్|నంబర్|నెంబర్|कॉन्टैक्ट|नंबर|नम्बर", "find_contact save_contact delete_contact"),
     (r"\b(?:when i say|nickname|means|i mean)\b|అంటే|मतलब", "save_nickname remember"),
     # ---- itself
-    (r"\b(?:remember|memory|know about me|forget)\b|గుర్తు పెట్టుకో|మర్చిపో|याद रख|भूल", "remember recall forget forget_everything"),
+    (r"\b(?:remember|memory|know about me|forget)\b|గుర్తు పెట్టుకో|మర్చిపో|याद रख|भूल", "remember recall forget forget_everything memory_choice export_memory"),
     (r"\b(?:routines?|every (?:day|night|morning|evening|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|automatically|at \d+.*(?:call|ask))\b|రొటీన్|ప్రతి రోజ|రోజూ|रूटीन|रोज़?\b|हर रोज", "create_routine list_routines delete_routine suggest_routines run_routine"),
     (r"what did you do|did you (?:send|do|call|open)|activity|ఏం చేశావ్|ఏం చేశావు|పంపావా|क्या किया|भेजा क्या", "recent_activity"),
     (r"\b(?:went wrong|report|log|failed)\b|లాగ్|లాగ్స్|लॉग", "what_went_wrong open_jarvis_log recent_activity"),
     (r"\b(?:check|test) yourself\b|are you (?:working|ok|there)|why can'?t you|నువ్వు బాగానే|तुम ठीक", "self_check"),
     (r"stop listening|don'?t listen|be quiet for|వినకు|मत सुनो", "stop_listening"),
+    (r"\bupdates?\b|\bupgrade\b|\bnew version\b|అప్‌?డేట్|अपडेट", "check_for_updates update_jarvis"),
+    (r"\bwork ?flows?\b|\b(?:start|set up|open|run) my\b|వర్క్\s?ఫ్లో|वर्कफ़्लो|वर्कफ्लो", "run_workflow create_workflow list_workflows delete_workflow"),
+    (r"\b(?:your|jarvis'?s?) (?:window|app|dashboard|panel)\b|\bjarvis (?:window|app|dashboard)\b", "open_jarvis_window"),
+    (r"\b(?:invoices?|bills?|receipts?|excel report|spreadsheet|report of)\b|ఇన్వాయిస్|బిల్స్|रसीद|इनवॉइस|रिपोर्ट|రిపోర్ట్",
+     "make_report write_email"),
+    (r"\b(?:sheet|spreadsheet|excel|csv|xlsx|column|add up|total (?:of|sales|amount)|by month|per month|each customer)\b|"
+     r"షీట్|ఎక్సెల్|मासिक|शीट|एक्सेल", "summarize_sheet make_report"),
+    (r"\b(?:word file|docx|word document|cover letter|save (?:it|that) as)\b", "save_document"),
+    (r"\b(?:resume|cv|cover letter|skills? (?:for|missing)|missing (?:for|skills?)|match (?:this|the) job)\b|రెజ్యూమ్|रिज्यूमे",
+     "match_resume_to_job read_page search_jobs rank_jobs save_document"),
+    (r"\b(?:jobs?|openings|vacanc\w+)\b.*\b(?:suit|best|match|rank|which)\b|\b(?:best|suitable) jobs?\b", "rank_jobs search_jobs"),
+    (r"\b(?:ai|gemini|groq|grok|ollama)\b.*\b(?:usage|used|use|left|limit|quota|requests?)\b|\bhow much ai\b|\bai usage\b|"
+     r"\b(?:requests?|quota) (?:left|remaining)\b|ఏఐ ఎంత|एआई कितना", "ai_usage_today"),
     (r"\b(?:quit|exit|close|shut down) (?:yourself|jarvis)\b", "quit_jarvis"),
 ]
 HINTS: list[tuple[re.Pattern, tuple[str, ...]]] = [(re.compile(p, re.I), tuple(t.split())) for p, t in _H]

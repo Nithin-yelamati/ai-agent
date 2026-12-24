@@ -211,8 +211,10 @@ class GeminiLLM:
             temperature=self.temperature,
             thinking_config=types.ThinkingConfig(thinking_level=self.thinking) if self.thinking else None,
         )
-        if out_for_now():
-            raise OutForToday()  # nothing to gain from asking: every model said no for today
+        from app.agents import ai_usage
+
+        if out_for_now() or ai_usage.capped("gemini"):
+            raise OutForToday()  # nothing to gain from asking: every model said no for today (or the owner's cap)
         self._use_key()
         contents = self._contents(messages)
         plan = self._plan()

@@ -6,12 +6,15 @@ commands stopped). Groq and others have free tiers too, each with its own limits
     llm = with_backup(GeminiLLM.from_settings(settings))
 
 Gemini answers as before; only when it can't (today's limit used up, rate limited, Google down) does the same
-request go to the providers whose keys are in .env, one model after another. A model that fails rests for a minute.
-Models on the laptop are never used here: too slow and too small to choose among Jarvis's tools (simple commands
-have their own brain, app/desktop/offline_brain.py). With no key set, Gemini's own error is raised as before.
+request go to the providers set in .env, one model after another. A model that fails rests for a minute.
+Models on the laptop are used here only when the owner names them (LOCAL_LLM_MODELS): most are too slow and too
+small to choose among Jarvis's tools (simple commands have their own brain, app/desktop/offline_brain.py). With
+nothing set, Gemini's own error is raised as before.
 
-Settings (.env): GROQ_API_KEY, optional CEREBRAS_API_KEY, MISTRAL_API_KEY, OPENROUTER_API_KEY; <NAME>_MODELS changes
-a provider's models (comma-separated, tried in order); BACKUP_LLM=off switches it all off.
+Settings (.env): GROQ_API_KEY, optional CEREBRAS_API_KEY, MISTRAL_API_KEY, OPENROUTER_API_KEY; XAI_API_KEY (Grok) is
+paid, so it also needs BACKUP_PAID=on; <NAME>_MODELS changes a provider's models (comma-separated, tried in order);
+LOCAL_LLM_MODELS (and LOCAL_LLM_URL) adds models running on the laptop itself (Ollama), last; BACKUP_LLM=off switches
+it all off. A provider is never used without its own setting in .env: that is the owner's choice of who sees a request.
 """
 
 from __future__ import annotations
@@ -37,7 +40,13 @@ PROVIDERS = {
     "cerebras": ("https://api.cerebras.ai/v1", "gpt-oss-120b,llama3.1-8b"),
     "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
     "openrouter": ("https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free"),
+    "xai": ("https://api.x.ai/v1", "grok-4-fast-non-reasoning,grok-3-mini"),  # paid: no free tier
 }
+PAID = frozenset({"xai"})  # used only with BACKUP_PAID=on: a key added for something else never costs money here
+# On the laptop itself (Ollama or any OpenAI-style server), only when the owner names the models in LOCAL_LLM_MODELS:
+# nothing leaves the laptop, but it is slow on most laptops, so it comes last. LOCAL_LLM_URL if it isn't Ollama's
+# usual port. (Not OLLAMA_MODELS: Ollama itself uses that name for the folder its models are kept in.)
+LOCAL_URL = "http://localhost:11434/v1"
 # Tokens a model takes in a minute on the free tier, question and answer together (None: not known). Corrected from
 # what the provider itself says ("Limit 8000, Requested 8312", x-ratelimit-limit-tokens).
 LIMITS = {"openai/gpt-oss-120b": 8000, "openai/gpt-oss-20b": 8000, "qwen/qwen3.8-27b": 6000}
@@ -67,11 +76,15 @@ class Provider:
 
 def providers_from_env() -> list[Provider]:
     out = []
+    paid = os.environ.get("BACKUP_PAID", "").strip().lower() in ("on", "1", "true", "yes")
     for name, (url, models) in PROVIDERS.items():
         key = os.environ.get(f"{name.upper()}_API_KEY", "").strip()
-        if key:
+        if key and (name not in PAID or paid):
             chosen = os.environ.get(f"{name.upper()}_MODELS", "").strip() or models
             out.append(Provider(name, url, key, [m.strip() for m in chosen.split(",") if m.strip()]))
+    if models := os.environ.get("LOCAL_LLM_MODELS", "").strip():
+        url = os.environ.get("LOCAL_LLM_URL", "").strip().rstrip("/") or LOCAL_URL
+        out.append(Provider("local", url, "local", [m.strip() for m in models.split(",") if m.strip()]))
     return out
 
 
@@ -136,8 +149,13 @@ class BackupLLM:
                 "name": t["name"], "description": t.get("description", ""),
                 "parameters": t.get("parameters") or {"type": "object", "properties": {}}}} for t in tools]
         errors = []
+        from app.agents import ai_usage
+
         for p in self.providers[:1] if only_first else self.providers:
             if self._rests(p, ""):
+                continue
+            if ai_usage.capped(p.name):  # the owner's own cap for today
+                errors.append(f"{p.name}: today's cap reached")
                 continue
             await self._drop_retired(p)
             for model in list(p.models)[:1] if only_first else list(p.models):

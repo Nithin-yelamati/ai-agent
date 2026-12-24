@@ -670,7 +670,8 @@ FAST_TOOLS = frozenset({
     "open_browser_profile", "list_browser_profiles", "battery_status", "disk_space",
     "send_file_to_my_phone", "self_check", "video_control", "browser_control",
     "press_dialog_button", "read_aloud", "play_shown_video", "open_jarvis_log", "stop_listening",
-    "quit_jarvis", "what_went_wrong", "check_laptop", "fix_laptop", "scan_for_viruses", "open_settings",
+    "quit_jarvis", "what_went_wrong", "ai_usage_today", "check_laptop", "fix_laptop", "scan_for_viruses",
+    "open_settings",
     "tab_control", "close_tab", "switch_tab_to", "window_control", "open_folder",
     # WhatsApp directly (18 Dec: through the daily agent each message cost two more AI calls, ~3 s)
     "send_whatsapp_to", "send_whatsapp", "send_whatsapp_file", "read_whatsapp", "open_whatsapp_chat",
@@ -740,6 +741,9 @@ class CoordinatorBrain:
         self._pending: dict[str, tuple[dict, float]] = {}  # call_id -> (confirmation, created)
         self.routines = routines or InMemoryRoutineStore()
         self.scheduler = Scheduler(self.routines, user_id, self.run_routine, clock=clock)
+        from app.brain.workflows import WorkflowStore
+
+        self.workflows = WorkflowStore()
         self._routine_coordinator: Coordinator | None = None
 
     @classmethod
@@ -825,8 +829,11 @@ class CoordinatorBrain:
     def coordinator(self) -> Coordinator:
         """Full coordinator, for the laptop only."""
         if self._coordinator is None:
+            from app.brain.workflows import workflow_tools
+
             tools = memory_tools(self.memory, self.user_id) + routine_tools(
                 self.routines, self.user_id, run_now=self.scheduler.run_one, clock=self.clock)
+            tools += workflow_tools(self.workflows, self.workflow_step, self.step_needs_yes)
             if self.deep is not None:
                 tools += self.deep.tools()
             tools += fast_tools(self._all_agents())  # laptop only: the phone coordinator never gets these
@@ -840,6 +847,76 @@ class CoordinatorBrain:
             self._routine_coordinator = self._build(self._all_agents(), memory_tools(self.memory, self.user_id))
         return self._routine_coordinator
 
+    # ---- workflows (app/brain/workflows.py) ---------------------------------------
+
+    def step_needs_yes(self, step: str) -> str | None:
+        """The tool this step would be, if it asks first (then it can't be in a workflow)."""
+        from app.desktop.offline_brain import find_tool
+        from app.desktop.offline_commands import understand
+
+        name = understand(step)["tool"]
+        _, tool = find_tool(self, name) if name != "none" else (None, None)
+        if tool is not None and tool.confirm:
+            return name
+        if re.search(r"\b(?:send|delete|remove|close|shut ?down|restart|reboot|sleep|submit|pay|buy|order|"
+                     r"empty the recycle bin|forget)\b", step, re.I):
+            return "a step that asks first"
+        return None
+
+    async def workflow_step(self, step: str) -> tuple[bool, str]:
+        """One step, the fastest way that works: the laptop's rules, else its tool directly, else the AI."""
+        from app.agents.base import SAID, ToolCall
+        from app.agents.instant import instant_reply
+        from app.desktop.offline import handle
+        from app.desktop.offline_brain import find_tool
+        from app.desktop.offline_commands import understand
+
+        token = SAID.set(step)
+        try:
+            fast = await handle(step, fast_only=True)
+            if fast is not None:
+                failed = re.match(r"(?:that didn'?t work|sorry|i can'?t|i couldn'?t|there'?s no)", fast, re.I)
+                return not failed, fast
+            call = understand(step)
+            runner, tool = find_tool(self, call["tool"]) if call["tool"] != "none" else (None, None)
+            if tool is not None and not tool.confirm:
+                tc = ToolCall(id="workflow", name=call["tool"], args=dict(call["args"]))
+                result = await runner._execute(tc)
+                if isinstance(result, dict) and result.get("error"):
+                    return False, str(result["error"])
+                return True, instant_reply([(tc, result)], "en-IN") or "Done."
+            result = await self.routine_coordinator.chat([LLMMessage(
+                role="user", content=f"Do this one step of {self.owner}'s workflow now, and nothing else: {step}")])
+            if _confirmations(result):
+                return False, "that step needs your yes, so do it yourself and then say continue"
+            if failure(result.for_llm(), "en-IN") or not result.ok:
+                return False, result.error or result.summary or "it didn't work"
+            return True, result.summary or "Done."
+        finally:
+            SAID.reset(token)
+
+    async def workflow_named(self, text: str) -> str | None:
+        """'start my development environment' -> run it, if there is a workflow by that name; else None."""
+        from app.brain.workflows import run, said_to_run
+
+        said = said_to_run(text)
+        if said is None:
+            return None
+        name, resume = said
+        if resume:
+            stopped = [f for f in await self.workflows.list() if f.done]
+            flow = (await self.workflows.find(name)) if name else (max(stopped, key=lambda f: f.last_run)
+                                                                    if stopped else None)
+            if flow is None:
+                return "No workflow is waiting to be continued."
+        else:
+            flow = await self.workflows.find(name)
+            if flow is None:
+                return None  # "open my downloads": not a workflow, so the usual way
+        log.info("workflow %r%s", flow.name, " (continued)" if resume else "")
+        out = await run(self.workflows, flow, self.workflow_step, resume=resume and bool(flow.done))
+        return out["say"]
+
     # ---- routines ---------------------------------------------------------------
 
     def start_routines(self) -> None:
@@ -852,9 +929,23 @@ class CoordinatorBrain:
     async def run_routine(self, routine: Routine) -> str:
         """Do a routine's steps. They were approved when the routine was saved, so confirmations
         that come up while running are answered yes automatically."""
-        from app.agents.base import SAID
+        from app.agents.base import SAID, STEPS
+        from app.brain.routines import step_text
 
         SAID.set("")  # nobody is speaking now: its steps were agreed to when it was made
+        steps: list = []
+        token = STEPS.set(steps)
+        try:
+            return await self._run_routine(routine)
+        finally:
+            STEPS.reset(token)
+            worked = [step_text(n, a) for n, a, r in steps if not (isinstance(r, dict) and r.get("error"))
+                      and n not in ("confirm_action", "find_tool")]
+            routine.done_steps = [*dict.fromkeys([*routine.done_steps, *worked])]
+            routine.failed_steps = [f"{step_text(n, a)}: {str(r['error'])[:80]}" for n, a, r in steps
+                                    if isinstance(r, dict) and r.get("error")]
+
+    async def _run_routine(self, routine: Routine) -> str:
         coordinator = self.routine_coordinator
         context = {"now": self.clock().strftime("%A %d %B %Y, %I:%M %p"), "channel": "scheduled routine"}
         messages = [LLMMessage(role="user", content=routine_instruction(routine, self.owner)

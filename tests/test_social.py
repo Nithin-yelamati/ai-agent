@@ -481,3 +481,20 @@ def test_read_the_comments_is_not_the_fast_show_comments():
     from app.desktop import offline
 
     assert run(offline.handle("read the comments below")) is None  # read out (read_aloud), not just opened
+
+
+def test_a_named_button_is_pressed_without_the_mouse_even_when_its_words_show(page, monkeypatch):
+    """Master prompt phase 5: the accessibility name first (no screen position), the screen's words only when
+    Windows names none or several."""
+    window = page([el("sub", "Button", "Subscribe", y=50), el("a", "Button", "Settings", y=60),
+                   el("b", "Button", "Settings", y=70)])
+    clicks = []
+    monkeypatch.setattr(screen, "is_windows", lambda: True)
+    monkeypatch.setattr(screen, "_click", lambda x, y: clicks.append((x, y)))
+    monkeypatch.setattr(screen, "_window", lambda: "Song - YouTube")
+    shown = screen.parse_words("0\t90\t40\t90\t20\tSubscribe\n1\t90\t60\t60\t20\tSettings\n2\t90\t70\t60\t20\tSettings")
+    monkeypatch.setattr(screen, "_words", lambda: asyncio.sleep(0, shown))
+    assert run(screen.click_on_screen("Subscribe"))["button"] == "Subscribe"
+    assert window.pressed == ["Subscribe"] and clicks == []  # pressed by name: no mouse
+    out = run(screen.click_on_screen("Settings"))  # two named Settings buttons: the screen's words decide (and ask)
+    assert "Which one" in out["error"] and window.pressed == ["Subscribe"]

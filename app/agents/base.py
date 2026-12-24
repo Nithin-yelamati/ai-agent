@@ -149,6 +149,9 @@ class UsageTracker:
         self.output_tokens[agent] = self.output_tokens.get(agent, 0) + response.output_tokens
         log.info("llm call agent=%s model=%s in=%d out=%d", agent, response.model,
                  response.input_tokens, response.output_tokens)
+        from app.agents import ai_usage
+
+        ai_usage.record(response.model, response.input_tokens, response.output_tokens)  # per day, kept in a file
 
     def summary(self) -> dict[str, dict[str, int]]:
         return {
@@ -325,6 +328,8 @@ class ToolLoopAgent:
             from app.agents import recent
 
             recent.note(call.name, call.args or {}, result)  # so "the same to Daddy" means something
+            if (steps := STEPS.get()) is not None:  # a routine keeps what it has done (routines.py checkpoints)
+                steps.append((call.name, dict(call.args or {}), result))
         return result
 
     async def _execute_one(self, call: ToolCall) -> dict:
@@ -342,7 +347,11 @@ class ToolLoopAgent:
             return {"error": unasked}
         from app.agents import limits
 
+        if (twice := limits.duplicate(call.name, args)) is not None:  # exactly this was just sent
+            log.warning("%s: %s refused, the same message was just sent", self.name, call.name)
+            return twice
         if (capped := limits.check(call.name)) is not None:  # too many sends this hour: stop a runaway
+            limits.forget_last(call.name)
             log.warning("%s: %s refused, hourly send limit reached", self.name, call.name)
             return capped
         started = time.monotonic()
@@ -353,6 +362,9 @@ class ToolLoopAgent:
             out = tool.handler(**args)
             if inspect.isawaitable(out):
                 out = await asyncio.wait_for(out, timeout=tool.timeout)
+        except asyncio.CancelledError:  # interrupted: the question still stands, so its "yes" may send it after all
+            limits.forget_last(call.name)
+            raise
         except TimeoutError:
             outcome["error"] = f"{call.name} timed out"
             limits.refund(call.name)
@@ -378,6 +390,9 @@ class ToolLoopAgent:
             del self._pending[cid]
 
 
+# The tools a routine ran, in order, with their results: what is done if it has to be tried again (run_routine).
+STEPS: contextvars.ContextVar[list | None] = contextvars.ContextVar("routine_steps", default=None)
+
 # What the owner said for the request being handled (the coordinator sets it). Some tools only make sense when
 # the words ask for them: a mis-heard "Hajar20." was once saved with remember (18 Dec log).
 SAID: contextvars.ContextVar[str] = contextvars.ContextVar("owner_said", default="")
@@ -387,6 +402,7 @@ MUST_SAY = {
     "play_youtube": r"play|song|music|video|youtube|watch|listen|put on|movie|trailer|sing|bhajan|ప్లే|పాట|వీడియో|యూట్యూబ్|పెట్టు|పెట్టండి|వినిపించ|చూడ|"  # noqa: E501
                     r"चला|गाना|गाने|गीत|वीडियो|यूट्यूब|बजा|लगा|सुना|paata|pata|gaana|gana|baja|chala|laga|pettu",
     "remember": r"remember|save|note|keep in mind|don'?t forget|గుర్తు|సేవ్|నోట్|याद|सेव|नोट|yaad|gurthu",
+    "delete_whatsapp_message": r"delete|remove|unsend|erase|take (?:it )?back|డిలీట్|తీసేయ్|తీసెయ్|తొలగించ|हटा|डिलीट|मिटा",
 }
 
 

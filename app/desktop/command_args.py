@@ -469,7 +469,7 @@ _LITTLE = re.compile(_W % r"a little|a bit|little|bit|slightly|thoda|thodi|konch
 _MUCH = re.compile(_W % r"much|a lot|way|chala|bahut|bohot|baaga|చాలా|బాగా|बहुत", _I)
 _UP = re.compile(_W % r"up|increase|raise|louder|higher|brighter|more|badhao|badha|badhana|badhaiye|penchu|penchandi|pencheyi|ekkuva|zyada|jyada|tez|tej"
                  + r"|పెంచ|ఎక్కువ|बढा|तेज|ज्यादा|ऊपर", _I)
-_DOWN = re.compile(_W % r"down|decrease|reduce|lower|quieter|softer|dim|dimmer|darker|less|kam|ghatao|ghata|th?agginchu|th?agginchandi|th?aggincheyi|takkuva|dheere|dheema"
+_DOWN = re.compile(_W % r"down|decrease|reduce|lower|quieter|softer|dim|dimmer|darker|less|kam|ghatao|ghata|th?agginchu|th?agginchandi|th?aggincheyi|th?aggiy+i|th?aggiyandi|takkuva|dheere|dheema"
                    + r"|తగ్గి|తక్కువ|कम|घटा|धीमा|धीमी|धीरे|नीचे", _I)
 _TOO = re.compile(r"\b(?:too|very|so)\s+(?:loud|bright)\b|(?:చాలా\s+)?గట్టిగా ఉంది|\bbahut (?:tez|tej|loud)(?: hai)?\b|बहुत तेज(?: है)?", _I)
 

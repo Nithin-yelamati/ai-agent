@@ -1,4 +1,6 @@
-"""A keyboard shortcut that does what "hey Jarvis" does (Jai Surya): Ctrl+Alt+J by default, from any app.
+"""Keyboard shortcuts from any app (Jai Surya): Ctrl+Alt+J does what "hey Jarvis" does; Ctrl+Alt+S stops everything
+(the tray's "Stop everything now": speaking, running work, questions waiting for a yes). STOP_KEY changes or
+switches off the second.
 
 For a room too loud for the wake word, or a video saying "Jarvis". TALK_KEY in .env changes it ("ctrl+shift+space",
 "f8", ...); TALK_KEY=off switches it off. Windows' RegisterHotKey: works whatever window is in front, and nothing
@@ -46,16 +48,23 @@ def parse(spec: str) -> tuple[int, int] | None:
     return mask | MOD_NOREPEAT, vk
 
 
-def setting() -> str | None:
-    spec = os.environ.get("TALK_KEY", DEFAULT).strip()
+STOP_DEFAULT = "ctrl+alt+s"  # "Stop everything now" from any window (STOP_KEY in .env; off = none)
+
+
+def setting(name: str = "TALK_KEY", default: str = DEFAULT) -> str | None:
+    spec = os.environ.get(name, default).strip()
     return None if spec.lower() in ("off", "0", "false", "no", "") else spec
+
+
+def stop_setting() -> str | None:
+    return setting("STOP_KEY", STOP_DEFAULT)
 
 
 class TalkKey:
     """Calls `pressed` (from its own thread) each time the shortcut is pressed, until stop()."""
 
-    def __init__(self, spec: str, pressed: Callable[[], None]) -> None:
-        self.spec, self.pressed = spec, pressed
+    def __init__(self, spec: str, pressed: Callable[[], None], hotkey_id: int = 1) -> None:
+        self.spec, self.pressed, self.hotkey_id = spec, pressed, hotkey_id
         self._thread: threading.Thread | None = None
         self._thread_id = 0
         self.registered = threading.Event()
@@ -78,11 +87,12 @@ class TalkKey:
 
         user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
         self._thread_id = kernel32.GetCurrentThreadId()
-        if not user32.RegisterHotKey(None, 1, modifiers, vk):
-            log.warning("talk key %s is taken by another program; set TALK_KEY in .env", self.spec)
+        if not user32.RegisterHotKey(None, self.hotkey_id, modifiers, vk):
+            log.warning("shortcut %s is taken by another program; choose another in .env (TALK_KEY / STOP_KEY)",
+                        self.spec)
             self.failed.set()
             return
-        log.info("talk key: %s", self.spec)
+        log.info("shortcut: %s", self.spec)
         self.registered.set()
         msg = wintypes.MSG()
         try:
@@ -93,7 +103,7 @@ class TalkKey:
                     except Exception:
                         log.exception("talk key action failed")
         finally:
-            user32.UnregisterHotKey(None, 1)
+            user32.UnregisterHotKey(None, self.hotkey_id)
 
     def stop(self) -> None:
         if self._thread is not None and self._thread_id:

@@ -6,10 +6,15 @@ owner's own phone (send_to_my_phone...) are not capped. ToolLoopAgent._execute_o
 a capped tool runs and refund() when it failed, so only real sends count.
 
 Kept in memory: a restart starts the hour again, which is fine for its purpose (stopping a runaway loop).
+
+The same message twice: exactly the same words to the same person within DUPLICATE_WITHIN seconds is not sent again
+the first time (duplicate()): after "I can't see the message in the chat", a second "send" would have sent it twice.
+Jarvis says so; if the owner asks again, it goes.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections import deque
@@ -24,8 +29,12 @@ KINDS = {
 }
 LIMITS = {"messages": 20, "calls": 6}
 WINDOW = 3600.0
+DUPLICATE_WITHIN = 120.0
 
 _sent: dict[str, deque[float]] = {}
+_same: dict[str, float] = {}  # this message to this person -> when it was sent
+_refused: dict[str, float] = {}  # -> when sending it twice was refused (asked again: it goes)
+_last_key: dict[str, str] = {}  # tool -> the message it sent last (taken back when the send failed)
 _lock = threading.Lock()
 
 
@@ -68,8 +77,46 @@ def refund(tool: str) -> None:
     with _lock:
         if _sent.get(kind):
             _sent[kind].pop()
+        _same.pop(_last_key.pop(tool, ""), None)
+
+
+def _key(tool: str, args: dict) -> str | None:
+    if KINDS.get(tool) != "messages":
+        return None
+    said = sorted((k, " ".join(str(v).lower().split())) for k, v in (args or {}).items() if v not in (None, "", []))
+    return tool + json.dumps(said, ensure_ascii=False)
+
+
+def duplicate(tool: str, args: dict) -> dict | None:
+    """None, and this message is remembered; or an error: exactly this was just sent (the first time it's asked)."""
+    key = _key(tool, args)
+    if key is None:
+        return None
+    now = time.monotonic()
+    with _lock:
+        for book in (_same, _refused):
+            for old in [k for k, at in book.items() if now - at >= DUPLICATE_WITHIN]:
+                del book[old]
+        if key in _same and key not in _refused:
+            _refused[key] = now
+            seconds = max(1, round(now - _same[key]))
+            return {"error": f"I already sent exactly this {seconds} seconds ago, so I didn't send it twice. If it "
+                             "should go again, the owner can say 'send it again'.", "duplicate": True}
+        _refused.pop(key, None)
+        _same[key] = now
+        _last_key[tool] = key
+    return None
+
+
+def forget_last(tool: str) -> None:
+    """The send was stopped before it went (the hourly limit): it isn't 'just sent'."""
+    with _lock:
+        _same.pop(_last_key.pop(tool, ""), None)
 
 
 def reset() -> None:
     with _lock:
         _sent.clear()
+        _same.clear()
+        _refused.clear()
+        _last_key.clear()

@@ -106,9 +106,11 @@ def is_duplicate(fact: str, known: list[str]) -> bool:
 async def learn_from_conversation(turns: list[Turn], memory: Memory, llm: LLM, *, owner: str,
                                   user_id: str = DEFAULT_USER) -> list[str]:
     """Save what's worth remembering from one finished conversation; returns the new facts."""
+    from app.brain import memory_settings
+
     said = " ".join(t.text for t in turns if t.role == "user")
-    if len(said.split()) < MIN_OWNER_WORDS or not (clear := statements(turns)):
-        return []
+    if not memory_settings.is_on() or len(said.split()) < MIN_OWNER_WORDS or not (clear := statements(turns)):
+        return []  # memory switched off by the owner: nothing is learned either
     existing = await memory.store.list_facts(user_id)
     known = "\n".join(f"- [{f.id}] {f.text}" for f in existing[-60:]) or "(nothing yet)"
     response = await llm.generate(

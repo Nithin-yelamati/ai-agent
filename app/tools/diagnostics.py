@@ -1,8 +1,10 @@
 # ruff: noqa: E501  (PowerShell scripts and tables)
 """Is something wrong with this laptop? (Jai Surya)
 
-    "check my laptop"            every check below, about 6 seconds, the problems said first with what to do
-    "check the audio"            one part: security, apps, audio, files, devices, command prompt, updates, internet
+    "check my laptop"            every check below, about 6 seconds, the problems said first with what to do, and a
+                                 health score out of 100 (each problem -8, each note -3)
+    "check the audio"            one part: security, apps, audio, files, devices, command prompt, updates, internet,
+                                 speed (apps starting with Windows)
     "scan for viruses"           a Windows Defender quick scan in the background; the result is said when it's done
     "open bluetooth settings"    any page of Windows Settings, Device Manager, Windows Security...
 
@@ -34,6 +36,9 @@ CRASHES = 3  # an app that crashed this often in a week is a problem
 OLD_SCAN_DAYS, OLD_SIGNATURES_DAYS = 14, 3
 LOW_SPACE, LOW_SPACE_GB = 0.10, 10
 LONG_UPTIME_DAYS = 14
+STARTUP_MANY = 8  # apps starting with Windows: from this many the start is slow (as skills/windows-laptop-health)
+# One number for the whole laptop, from what was found (only after "check my laptop", every part checked)
+SCORE_PROBLEM, SCORE_NOTE = 8, 3  # about what skills/windows-laptop-health gives one finding
 
 
 @dataclass
@@ -304,6 +309,25 @@ async def updates() -> Part:
     return part
 
 
+_SPEED = """@{ startup = @(Get-CimInstance Win32_StartupCommand | % Name | Select-Object -Unique) } | ConvertTo-Json -Compress"""
+
+
+async def speed() -> Part:
+    """What makes the start slow: many apps starting with Windows. Read only. (A full memory is the apps part's.)"""
+    part = Part("speed", details=await _ask(_SPEED))
+    started = [s for s in _list(part.details.get("startup")) if s]
+    if len(started) >= STARTUP_MANY:
+        part.problems.append(P("startup", n=len(started)))
+    return part
+
+
+def score(parts: list[Part]) -> int:
+    """100 = nothing found; each problem costs SCORE_PROBLEM, each note SCORE_NOTE (never below 0)."""
+    problems = sum(len(p.problems) for p in parts)
+    notes = sum(len(p.notes) for p in parts)
+    return max(0, 100 - SCORE_PROBLEM * problems - SCORE_NOTE * notes)
+
+
 async def internet() -> Part:
     from app.tools import health
 
@@ -314,7 +338,7 @@ async def internet() -> Part:
 
 
 PARTS = {"security": security, "apps": apps, "audio": audio, "files": files_and_drives, "devices": devices,
-         "command prompt": command_prompt, "updates": updates, "internet": internet}
+         "command prompt": command_prompt, "updates": updates, "internet": internet, "speed": speed}
 SAY_AT_MOST = 4
 
 
@@ -340,6 +364,8 @@ def _say(parts: list[Part], failed: list[str], everything: bool) -> str:
         out += " " + t("also", what="; ".join(said(n) for n in notes[:2]))
     if failed:
         out += " " + t("unchecked", what=doctor.JOIN[doctor.index()].join(doctor.part_name(f) for f in failed))
+    if everything and not failed:
+        out += " " + t("score", score=score(parts))
     question = doctor.ask([*problems, *notes])
     return f"{out} {question}".strip()
 
@@ -364,6 +390,7 @@ async def check_laptop(what: str = "all") -> dict:
     return {"summary": _say(parts, failed, name == "all"), "problems": [p for x in parts for p in x.problems],
             "notes": [n for x in parts for n in x.notes], "fine": [x.name for x in parts if not x.problems],
             "ok": not any(x.problems for x in parts),
+            **({"score": score(parts)} if name == "all" and not failed else {}),
             "fixes_available": [doctor.FIXES[key].do[0].format(**words) for key, words in doctor.WAITING["fixes"]]}
 
 
@@ -489,7 +516,9 @@ def get_tools() -> list[Tool]:
     return [
         Tool("check_laptop",
              "Diagnose this laptop and say what's wrong and what to do: 'check my laptop', 'run diagnostics', 'any viruses?', "
-             "'is my audio / microphone working', 'any problem with my apps / files / folders / drives / command prompt'. "
+             "'is my audio / microphone working', 'any problem with my apps / files / folders / drives / command prompt', "
+             "'why do I wait so long when Windows starts' (speed: apps starting with Windows). 'all' ends with a health "
+             "score. "
              "Read-only: say its summary as it is; it ends with the fixes it offers. For Jarvis's own health use "
              "self_check.",
              params(what={"type": "string", "enum": ["all", *PARTS], "description": "one part, or all (default)"}),

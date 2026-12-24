@@ -10,10 +10,12 @@ from __future__ import annotations
 
 from app.agents import activity
 from app.agents.base import LLM, Tool, ToolLoopAgent, UsageTracker
+from app.desktop import updates
 from app.tools import (
     ai_sites,
     apps,
     browser,
+    career,
     diagnostics,
     dialogs,
     documents,
@@ -24,10 +26,12 @@ from app.tools import (
     jarvis_self,
     jobs,
     keyboard,
+    office,
     read_files,
     screen,
     social,
     system,
+    whatsapp_delete,
     when_done,
     windows,
 )
@@ -176,7 +180,8 @@ def laptop_tools() -> list[Tool]:
             + downloads.get_tools() + documents.get_tools() + social.get_tools() + jobs.get_tools()
             + when_done.get_tools() + activity.get_tools() + health.get_tools() + diagnostics.get_tools()
             + windows.get_tools()
-            + dialogs.get_tools() + jarvis_self.get_tools() + read_files.get_tools())
+            + dialogs.get_tools() + jarvis_self.get_tools() + read_files.get_tools() + office.get_tools()
+            + career.get_tools() + whatsapp_delete.get_tools() + updates.get_tools())
 
 
 class LaptopAgent(ToolLoopAgent):

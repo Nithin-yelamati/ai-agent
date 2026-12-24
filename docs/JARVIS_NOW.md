@@ -79,6 +79,26 @@ Things marked **asks first** never happen without your "yes".
 - Remembers contacts and facts you tell it; a fact said again with a new value replaces the old one. "What do you remember?",
   "forget everything about me" (**asks first**), "remember that boss means the Ravi Kumar chat"
 
+### New on 24 December (master prompt, see docs/AUDIT.md)
+- Office: "collect today's invoices into an Excel report": number, date and total of each, added up, read on the laptop
+- Career: "does my resume match this job?": the skills it has and misses, and a match percent
+- System Doctor: the apps that start with Windows, and a health score out of 100 after "check my laptop"
+- "How much AI did you use today?": requests per provider, and what's left of Gemini's daily limit
+- Memory: "stop remembering things", "forget facts after 90 days", "export your memory"
+- Routines: a step that failed is tried once more after 5 minutes, without doing the rest again
+- The same message to the same person within 2 minutes isn't sent twice by mistake
+- **Stop everything now** in the tray menu
+- More plain commands without the AI: the volume "in the video", English said in Telugu letters, Telugu "play from
+  the beginning"
+- **Its own window**: tray icon > Open Jarvis (or "open your window"): home, chat, activity, memory and permissions,
+  performance
+- "Don't open Notepad" (and "చేయకు", "मत करो") is never done by the laptop's rules; "don't shut down" cancels it
+- Workflows by name ("start my development environment"); sheet totals; Word files; job ranking; WhatsApp delete;
+  Ctrl+Alt+S stops everything; AI caps and cost; weather and news kept briefly; updates; the window's Laptop health
+  and Settings screens
+- Installing: `install_jarvis.bat` (Python, its own environment, the keys, start with Windows); keys kept in Windows
+  Credential Manager; `docs/USER_GUIDE.md`
+
 ### Built, but not working until it is set up
 
 | Feature | What is missing |
