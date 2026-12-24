@@ -22,3 +22,8 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+# Wake-word clips packs and datasets (our voices: never commit)
+wake_*.zip
+wake_dataset.zip
+wake_voices/
