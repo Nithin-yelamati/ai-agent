@@ -1414,6 +1414,12 @@ class OfflineFallbackBrain:
         request = whatsapp_local.Request("send", name, what.get("text", ""), sure=True)
         return self.whatsapp().ask(ctx.call_id, request, ctx.language)
 
+    def stop_everything(self, call_id: str) -> None:
+        """The tray's emergency stop (LocalAssistant.emergency_stop): as "cancel everything", without a word."""
+        from types import SimpleNamespace
+
+        self._cancel_all(SimpleNamespace(call_id=call_id), 0)
+
     def _cancel_all(self, ctx: CallContext, i: int) -> str:
         """No question of ours waits any more, and nothing of ours keeps running."""
         from app.tools import browser, doctor

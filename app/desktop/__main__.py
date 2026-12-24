@@ -546,6 +546,11 @@ def _apply_pause(controls, status=None, idle: bool = True) -> bool:
 
 
 async def _handle_frame(frame: bytes, assistant: LocalAssistant, args: argparse.Namespace, controls, detector):
+    stop = getattr(controls, "stop_now", None)
+    if stop is not None and stop.is_set():  # the tray's emergency stop: checked with every bit of sound (~80 ms)
+        stop.clear()
+        await assistant.emergency_stop()
+        return
     idle = assistant.state is State.IDLE
     paused = _apply_pause(controls, getattr(assistant, "_on_status", None), idle)
     if idle and (paused or (controls is not None and controls.muted.is_set())):

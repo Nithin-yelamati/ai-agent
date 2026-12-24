@@ -863,6 +863,19 @@ class LocalAssistant:
                 log.info("timing voice=%.2fs", time.monotonic() - asked_at)
             self.output.play(pcm)  # queued; we fetch the next sentence while this one plays
 
+    async def emergency_stop(self) -> None:
+        """The tray's "Stop everything now": silent at once, nothing of ours keeps running or waits for a yes."""
+        log.warning("emergency stop from the tray")
+        await self._interrupt()
+        stop = getattr(self.brain, "stop_everything", None)
+        if callable(stop):
+            try:
+                stop(self.ctx.call_id)
+            except Exception:
+                log.exception("stopping the brain's work failed")
+        self._status("info", "Stopped everything.")
+        await self._go_idle(beep=False)
+
     async def _interrupt(self) -> None:
         task, self._responding = self._responding, None
         self.output.stop()

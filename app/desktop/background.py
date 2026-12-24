@@ -113,6 +113,7 @@ class Controls:
         self.muted = threading.Event()
         self.quit_requested = threading.Event()
         self.repair_sound = threading.Event()  # the tray's "Repair sound" (app/desktop/sound_repair.py)
+        self.stop_now = threading.Event()  # the tray's "Stop everything now": speaking, running jobs, questions
         self.on_quit: Callable[[], None] | None = None  # set by the runner: cancels the loop
 
     def toggle_mute(self) -> bool:
@@ -182,6 +183,7 @@ class Tray:
 
         menu = pystray.Menu(
             pystray.MenuItem(lambda _i: STATE_TEXT.get(self.state, "Jarvis"), None, enabled=False),
+            pystray.MenuItem("Stop everything now", lambda icon, item: self.controls.stop_now.set()),
             pystray.MenuItem(mute_text, on_mute),
             pystray.MenuItem("Repair sound", lambda icon, item: self.controls.repair_sound.set()),
             pystray.MenuItem("Open log", lambda icon, item: _open_file(self.log_file)),

@@ -330,7 +330,8 @@ def memory_tools(memory: Memory, user_id: str = DEFAULT_USER) -> list[Tool]:
              "already in Context.known_contacts.",
              params(["name"], name={"type": "string"}), find_contact),
         Tool("delete_contact", "Delete one of the owner's contacts, only when the owner clearly asks.",
-             params(["name"], name={"type": "string"}), delete_contact),
+             params(["name"], name={"type": "string"}), delete_contact,
+             confirm="Delete the contact {name}?"),
         Tool("remember", "Save a lasting fact or preference the owner tells you, e.g. 'my wifi password "
              "is on the fridge', 'I prefer Telugu', 'my sister's birthday is 3 May'. Also to change one: "
              "say the new fact in the same words and it replaces the old one.",
