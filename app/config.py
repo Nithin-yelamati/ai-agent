@@ -154,3 +154,9 @@ class Settings:
 @lru_cache
 def get_settings() -> Settings:
     return Settings.from_env()
+
+
+def server_mode() -> bool:
+    """JARVIS_ROLE=server: this copy runs on an always-on machine for the phone side only (Telegram,
+    calls, reminders, routines), with no laptop to control. Set by `python -m app.server`."""
+    return os.environ.get("JARVIS_ROLE", "").strip().lower() == "server"
