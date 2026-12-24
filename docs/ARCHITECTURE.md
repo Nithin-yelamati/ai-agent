@@ -154,13 +154,21 @@ laptop and phone (`BRAIN_IMPL`), so all three behave the same.
 
 ## Voice modes
 
-| | realtime | simple |
-|---|---|---|
-| How | Twilio Media Stream → Deepgram STT → Brain → ElevenLabs TTS | Twilio `<Gather>` + `<Say>` per turn |
-| Needs | Twilio + Deepgram + ElevenLabs keys | Twilio only |
-| Latency | low, streaming | ~3–4 s per turn on real Telugu calls (Dec 2026) |
-| Interrupting | yes (barge-in) | no |
-| Languages | en-IN, hi-IN | en-IN, hi-IN, te-IN |
+| | live | realtime | simple |
+|---|---|---|---|
+| How | Twilio Media Stream ⇄ Gemini Live (speech in, speech out, one model) | Twilio Media Stream → Deepgram STT → Brain → ElevenLabs TTS | Twilio `<Gather>` + `<Say>` per turn |
+| Used for | calls Jarvis makes **for** you, with `CALL_ENGINE=live` | all calls when keys are set | everything else |
+| Needs | Twilio + `GEMINI_API_KEY` | Twilio + Deepgram + ElevenLabs keys | Twilio only |
+| Latency | lowest: no separate STT/TTS hops (to measure on real calls) | low, streaming | ~3–4 s per turn on real Telugu calls (Dec 2026) |
+| Interrupting | yes (Gemini's own voice detection) | yes (barge-in) | no |
+| Languages | en-IN, hi-IN, te-IN | en-IN, hi-IN, te-IN | en-IN, hi-IN, te-IN |
+
+**Live mode** (`app/voice/live.py`): μ-law 8 kHz from Twilio is turned into 16 kHz PCM for Gemini Live, and its
+24 kHz answer back into μ-law (`app/voice/phone_audio.py`, plain Python). Both sides' transcriptions are saved
+as turns, so the summary, retry and report to the owner work as before. The model hangs up with an `end_call`
+tool after its goodbye, and a call is capped at 5 minutes. If Gemini Live can't start, the call record switches to
+simple and the TwiML's `<Redirect>` carries the call on, so the person never gets dead air. The owner's own
+calls (PIN, tools) never use live mode.
 
 Calls fall back to simple mode automatically when realtime keys are missing or the
 language has no streaming STT configured (`stt_code=None` in `app/voice/languages.py`).
@@ -179,7 +187,7 @@ no dead air while Gemini thinks.
 - [x] Answer calls when busy: forward to owner, else take a message + SMS (`app/voice/messages.py`)
 - [ ] Test the laptop loop with a real mic; tune `WAKE_THRESHOLD` / follow-up time
 - [x] Tested on real calls (Telugu, to others and to the owner): conversation, messages, report to Telegram
-- [ ] Cut call latency (simple mode ~3–4 s per reply): Gemini Live API or faster turn-taking
+- [x] Cut call latency: Gemini Live for task calls (`CALL_ENGINE=live`); measure on a real Telugu call next
 - [x] Realtime Telugu: Deepgram Nova-3 `te` (calls + laptop), ElevenLabs `eleven_v3` for the Telugu voice
       (`ELEVENLABS_TELUGU_MODEL`); Hindi moved to Nova-3 too (key terms for names)
 - [x] Laptop app starts the routines check at startup (stops it on exit)
@@ -191,4 +199,5 @@ no dead air while Gemini thinks.
 - [x] Reminder calls to the owner (`notify.ps1`) and scheduled calls to others (one-off routines)
 - [x] Busy / no answer: the call is tried once more after `CALL_RETRY_MINUTES` (5), and the owner is told
 - [ ] Deploy (Cloud Run fits with Firebase), move `StreamTokens` to Firestore if >1 instance
-      (so Telegram and calls keep working with the laptop off)
+      (so Telegram and calls keep working with the laptop off); a single always-on VM is the
+      server-mode PR (`python -m app.server`)
