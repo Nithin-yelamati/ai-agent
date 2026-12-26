@@ -920,7 +920,7 @@ class LocalAssistant:
             return
         self._announcements.append((text.strip(), language))
         if self.state is State.IDLE or (self.state is State.LISTENING and not self._words):
-            asyncio.ensure_future(self._speak_announcements())
+            self._spawn(self._speak_announcements())
 
     def _recent_words(self) -> set[str]:
         """Words we said in the last ECHO_MEMORY_SECONDS: they may still come back through the mic."""
