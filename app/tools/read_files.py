@@ -9,11 +9,14 @@ private() says which files are never read for that (passwords, ID cards, bank pa
 
 from __future__ import annotations
 
+import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
+
+log = logging.getLogger(__name__)
 
 MAX_BYTES = 60 * 1024 ** 2  # of the file, and of what is unpacked from it
 MOST_CHARS = 300_000  # ~75,000 tokens: about 120 full pages in one question
@@ -217,7 +220,7 @@ def _fill(candidates: list[tuple[float, Path]]) -> None:
         here = {str(p) for _, p in candidates}
         _store().save({k: list(v) for k, v in list(_kept.items()) if k in here})
     except Exception:
-        pass
+        log.debug("background file-preview indexing failed", exc_info=True)
     finally:
         _filling["on"] = False
 
