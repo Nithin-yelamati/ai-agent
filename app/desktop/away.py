@@ -14,6 +14,9 @@ from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
+# Phone messages being sent; holding them here stops asyncio from dropping them early.
+_PENDING: set[asyncio.Task] = set()
+
 AWAY_AFTER = 300.0  # seconds without keyboard or mouse: the owner has probably stepped away
 
 
@@ -64,7 +67,9 @@ def also_to_phone(announce: Callable, away: Callable[[], bool] = owner_away, sen
     def wrapped(text: str, language: str | None = None):
         out = announce(text, language)
         if text.strip() and away():
-            asyncio.ensure_future(_send(f"Jarvis: {text.strip()}", send))
+            task = asyncio.ensure_future(_send(f"Jarvis: {text.strip()}", send))
+            _PENDING.add(task)
+            task.add_done_callback(_PENDING.discard)
         return out
 
     return wrapped
