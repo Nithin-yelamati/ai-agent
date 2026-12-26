@@ -37,7 +37,10 @@ phone call in English, Telugu or Hindi. Folder: `skills/notify-when-done/`.
       folder), ask "run the tests and ping me when done", check the agent uses the script by itself.
       Done 23 Dec in Claude Code: it found the skill by itself; the test caught a bug (.venv/Scripts/python
       not found on Python 3.10), fixed
-- [ ] Jai Surya: a 20-second demo GIF or video and 2 screenshots (terminal + Telegram message) for the listing
+- [x] Jai Surya: a 20-second demo GIF or video and 2 screenshots (terminal + Telegram message) for the listing.
+      Done 26 Dec: `skills/screenshots/notify-when-done-demo.gif` (16 s) and `notify-when-done-terminal.png`, drawn
+      from a real run (`skills/demo/make_notify_gif.py`; the Telegram message arrived), plus the real Telegram
+      screenshot from 23 Dec. The 30-second videos in `VIDEO_SCRIPTS.md` still need a screen recording
 - [ ] Nithin: create the Agensi account and list it **free** (title, short description, tags:
       notifications, telegram, long-running jobs, Telugu), upload `notify-when-done.zip`
 - [ ] Nithin: share the listing link in the main README and on LinkedIn
@@ -65,7 +68,9 @@ the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/t
       report only, no fixes (the fixes in `doctor.py` need Jarvis's confirmation flow)
 - [x] Jai Surya: `SKILL.md` (Windows only; read-only: it reports, the agent asks before deleting anything)
 - [x] Jai Surya: tests with the PowerShell output faked
-- [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list
+- [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list. 26 Dec: first laptop done (score
+      61/100, busy processor and 15 startup apps found, 33 s, nothing changed); the zip passes `make_zips.py`.
+      The second laptop is still to do
 
 ## Skill 4: organize-downloads (Jai Surya)
 

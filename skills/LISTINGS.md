@@ -70,7 +70,10 @@ folder.
 
 **Requirements (short):** Python 3.9+. A free Telegram bot. Optional: a Twilio account for phone calls.
 
-**Screenshots:** `skills/screenshots/notify-when-done-telegram.png` (a real message from a real run).
+**Screenshots:** `skills/screenshots/notify-when-done-terminal.png` (the run in a terminal) and
+`skills/screenshots/notify-when-done-telegram.png` (a real message from a real run).
+
+**Demo GIF:** `skills/screenshots/notify-when-done-demo.gif` (16 s, from a real run; Agensi also takes a video link).
 
 ---
 

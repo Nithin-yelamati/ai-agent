@@ -295,7 +295,10 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 - [ ] Skill 2: real test call, then list free
 
 **Jai Surya**
-- [ ] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots
+- [x] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots
+      (23 Dec: tested in Claude Code; 26 Dec: GIF and terminal screenshot from a real run, `skills/screenshots/`)
+- [ ] windows-laptop-health: real run on a second laptop (26 Dec: done on the first, read-only, score and causes
+      right), then hand the zip to Nithin
 - [x] Skill 3, windows-laptop-health: report from `diagnostics.py` / `doctor.py`, SKILL.md, tests
 - [x] Skill 4, organize-downloads: dry run + undo, using the safe moves in `files.py`, SKILL.md, tests
 
