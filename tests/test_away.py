@@ -37,6 +37,27 @@ def test_phone_trouble_never_breaks_the_announcement():
     assert spoken == ["Done."]
 
 
+def test_phone_message_is_held_until_it_is_sent():
+    release = asyncio.Event()
+    sent = []
+
+    async def slow_send(text):
+        await release.wait()
+        sent.append(text)
+        return {"sent_to_phone": True}
+
+    async def go():
+        away.also_to_phone(lambda t, lang=None: None, away=lambda: True, send=slow_send)("Done.", None)
+        await asyncio.sleep(0)
+        assert len(away._PENDING) == 1  # referenced, so asyncio can't drop it mid-send
+        release.set()
+        await asyncio.sleep(0.01)
+        assert not away._PENDING  # and released once finished
+
+    asyncio.run(go())
+    assert sent == ["Jarvis: Done."]
+
+
 def test_owner_away_when_locked_or_idle(monkeypatch):
     monkeypatch.setattr("app.tools._shell.session_locked", lambda: False)
     monkeypatch.setattr(away, "idle_seconds", lambda: 30.0)
