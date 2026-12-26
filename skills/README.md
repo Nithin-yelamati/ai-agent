@@ -88,7 +88,8 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 
 - [ ] Nithin: two-way phone-call skill ("call Hemanth and ask if he's free, tell me the answer"). Needs a
       web server and tunnel on the buyer's machine, so only if the first skills get downloads.
-- [ ] Both, with Hemanth: decide on paid listings (crypto payouts, tax, how we split it).
+- [ ] Nithin and Jai Surya (who now has Hemanth's part): decide on paid listings (crypto payouts, tax, how we
+      split it; the split still includes Hemanth).
 
 ## How to make a skill (checklist for every new one)
 

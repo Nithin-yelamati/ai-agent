@@ -14,7 +14,7 @@ Built by Nithin, Hemanth and Jai Surya.
           │
   ┌───────▼──────┐     ┌──────────────────────────────┐
   │ Agent Brain  │◄───►│ Tools: laptop & app control, │
-  │ (Hemanth)    │     │ calendar, messages, ...      │
+  │ (Jai Surya)  │     │ calendar, messages, ...      │
   └───────┬──────┘     │ (Jai Surya)                  │
           │            └──────────────┬───────────────┘
           └──── Firebase (Firestore + Auth) ──┘
@@ -74,7 +74,7 @@ and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the
 - [x] Works for anything the laptop assistant does, including "call Hemanth and tell him I'm busy"
 - [ ] Works with the laptop off (needs a small always-on server; see "Known limits")
 
-**Brain & memory** (Brain – Hemanth)
+**Brain & memory** (Brain – Jai Surya; Hemanth's until 19 Dec)
 - [x] Remembers preferences and people ("call Amma" knows the number)
 - [x] Multi-step tasks ("save Ravi's number and text him I'm late"; steps in order, one confirmation)
 - [x] Mixed Telugu/Hindi + English ("Ammaki phone chey", "Mummy ko call karo"; misheard names like "Hemant")
@@ -99,7 +99,7 @@ a GAIA file, it goes in `third_party/gaia/` with their `LICENSE` and a "modified
 We keep everything Jarvis already does (wake word, laptop control, calls, Telugu + English,
 calls you "sir", interrupting, Firebase). These are the additions:
 
-**Brain upgrades** (Brain – Hemanth)
+**Brain upgrades** (Brain – Jai Surya; Hemanth's until 19 Dec)
 - [x] 1. Keeps talking while it works: a *talker* agent answers at once ("Yes sir") and hands the
       job to a *doer* agent that runs in the background (`asyncio` task, no Redis)
 - [x] 2. Add work mid-task: "also open Spotify" goes into an inbox (`asyncio.Queue`) that the doer
@@ -360,7 +360,7 @@ app/
   voice/            Nithin: Twilio calls, realtime + simple voice, outbound calls
   desktop/          Nithin: laptop assistant (mic, speakers, wake word)
   agents/           multi-agent brain: shared framework + one file per agent (docs/AGENTS.md)
-  brain/            Hemanth: LLM + memory (stub.py is a placeholder)
+  brain/            Jai Surya (Hemanth's until 19 Dec): LLM + memory, workflows
   tools/            Jai Surya: laptop tools + reminders, notes, briefing, Google, WhatsApp (docs/TOOLS.md)
 frontend/           Jai Surya: app UI
 tests/
