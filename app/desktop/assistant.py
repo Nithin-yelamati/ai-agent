@@ -896,7 +896,7 @@ class LocalAssistant:
         self._set_state(State.IDLE)
         self._conversation_ended()
         if self._announcements and not self._closed:
-            asyncio.ensure_future(self._speak_announcements())
+            self._spawn(self._speak_announcements())
 
     def _conversation_ended(self) -> None:
         turns, self._conversation_from = self.history[self._conversation_from:], len(self.history)
