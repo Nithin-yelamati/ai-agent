@@ -568,6 +568,20 @@ def test_announcement_when_idle_is_spoken_then_it_listens_for_a_follow_up():
     asyncio.run(scenario())
 
 
+def test_announcement_task_is_tracked_and_closed_with_the_assistant():
+    async def scenario():
+        a, stt, tts, out, *_ = make(beeps=False)
+        before = len(a._background)
+        a.announce("Your download finished.")
+        assert len(a._background) == before + 1  # referenced while it speaks
+        await asyncio.sleep(0.02)
+        await a.wait_idle()
+        assert tts.spoken == ["Your download finished."]
+        await a.close()
+
+    asyncio.run(scenario())
+
+
 def test_announcement_while_answering_comes_right_after_the_reply():
     async def scenario():
         a, stt, tts, out, *_ = make(beeps=False)
