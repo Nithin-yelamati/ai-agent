@@ -1339,7 +1339,7 @@ class OfflineFallbackBrain:
             if not waited and not (_ONLY_OKAY.match(user_text.strip()) or _ONLY_NO.match(user_text.strip())):
                 # for "do it again": this request if it did something, else nothing (never an older one)
                 here = workplace.parse(user_text, chat=self.place.chat, typed=self.place.typed)
-                did = recent.count() > before or self._knows(user_text) or here is not None and here.kind == "type"
+                did = recent.count() > before or self._knows(user_text) or (here is not None and here.kind == "type")
                 self._last_command = (user_text, recent.clock()) if did else None
             await self.place.settle(user_text)
 
