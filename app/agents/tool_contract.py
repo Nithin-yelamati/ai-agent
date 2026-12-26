@@ -81,10 +81,9 @@ def _check_signature(where: str, handler, props: dict, required: list) -> list[s
     params = {n: p for n, p in sig.parameters.items()
               if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)}
     takes_kwargs = any(p.kind is p.VAR_KEYWORD for p in sig.parameters.values())
-    problems = []
-    for name in props:
-        if name not in params and not takes_kwargs:
-            problems.append(f"{where}: handler has no argument {name!r}")
+    problems = [] if takes_kwargs else [
+        f"{where}: handler has no argument {name!r}" for name in props if name not in params
+    ]
     for name, p in params.items():
         if p.default is p.empty and name not in required:
             if name in props:
