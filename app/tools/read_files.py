@@ -274,7 +274,7 @@ def look_inside(asked: str, roots: list[Path], seconds: float = LOOK_SECONDS, fi
         text = _first_words(path, changed)
         low = f"{path.stem} {text}".lower()
         counts = [len(re.findall(rf"\b{re.escape(w)}", low)) for w in words]
-        if all(counts) or len(words) > 3 and sum(map(bool, counts)) >= 0.75 * len(words):
+        if all(counts) or (len(words) > 3 and sum(map(bool, counts)) >= 0.75 * len(words)):
             at = text.lower().find(next(w for w, n in zip(words, counts, strict=True) if n))
             score = sum(min(n, 10) for n in counts) + 50 * (len(words) > 2 and phrase in low)
             score += 8 * sum(w in path.stem.lower() for w in words) + 10 * (path.suffix.lower() in PAPERS)
