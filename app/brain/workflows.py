@@ -134,7 +134,11 @@ async def run(store: WorkflowStore, flow: Workflow, do_step: Step, resume: bool 
     flow.done, flow.last_run, flow.last_result = [], time.time(), "done"
     await store.save(flow)
     n = len(flow.steps) - start
-    return {"workflow": flow.name, "done_steps": n, "say": f"Done: {flow.name}, {n} step{'s' * (n != 1)}."}
+    # what each step found or did, so "the weather" is told (24 Dec: only "Done: morning, 2 steps" came back, and
+    # the reply was "checking the weather now")
+    told = " ".join(r.strip() for r in said if r and r.strip() not in ("", "Done."))
+    return {"workflow": flow.name, "done_steps": n, "steps_said": said,
+            "say": f"{told} Done: {flow.name}, {n} step{'s' * (n != 1)}.".strip()}
 
 
 def workflow_tools(store: WorkflowStore, do_step: Step, needs_yes: Callable[[str], str | None]) -> list[Tool]:

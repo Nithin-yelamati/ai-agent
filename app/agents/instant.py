@@ -119,7 +119,8 @@ INSTANT_REPLIES: dict[str, Reply] = {
                                    if r.get("laptop_up") else
                                    "Turned it up." if r.get("changed_by", 0) > 0 else "Turned it down.")
     if "changed_by" in r else None,
-    "toggle_mute": lambda a, r: "Done." if r.get("toggled_mute") else None,
+    "toggle_mute": lambda a, r: (("Muted." if r["muted"] else f"Sound is on, volume {r.get('volume')}.")
+                                 if "muted" in r else "Done.") if r.get("toggled_mute") else None,
     "set_brightness": lambda a, r: f"Brightness set to {r['brightness']}." if "brightness" in r else None,
     "set_reminder": lambda a, r: f"Reminder set for {r['when']}: {a.get('text', '').strip()}."
     if r.get("when") and a.get("text", "").strip() else None,
@@ -156,6 +157,9 @@ INSTANT_REPLIES: dict[str, Reply] = {
     "stop_listening": lambda a, r: (f"Okay, I won't listen for {r['not_listening_for_minutes']} minutes. "
                                     "Unmute me from the tray icon to start sooner.")
     if r.get("not_listening_for_minutes") else None,
+    "run_workflow": lambda a, r: r.get("say") if not r.get("error") else None,  # what the steps found, as said
+    "restart_jarvis": lambda a, r: ("Restarting myself. I'll be back in about 20 seconds."
+                                    if r.get("restarting") else None),
     "quit_jarvis": lambda a, r: "Goodbye, sir." if r.get("quitting") else None,
     "play_shown_video": lambda a, r: f"Playing {r['playing']}." if r.get("playing") else None,
     "press_dialog_button": lambda a, r: f"Pressed {r['pressed']}." if r.get("pressed") else None,

@@ -64,6 +64,36 @@ async def quit_jarvis() -> dict:
     return {"quitting": True}
 
 
+RESTART_HOOK: dict = {"start": None}  # Jarvis mode sets it: starts a new copy that waits for this one to close
+
+
+def start_again() -> None:
+    """A new Jarvis, started on its own, that waits until this one has closed (app/desktop/__main__.py)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    again = [a for a in sys.argv[1:] if a != "--after-restart"]
+    subprocess.Popen([sys.executable, "-m", "app.desktop", *again, "--after-restart"],
+                     cwd=str(Path(__file__).resolve().parents[2]), creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+async def restart_jarvis() -> dict:
+    """24 Dec: "Restart Jarvis" while "Restart the laptop?" waited was taken for half-heard words, the laptop
+    question came again, and the next "yes" restarted the laptop. Now Jarvis restarts itself."""
+    quit_now, start = QUIT_HOOK["quit"], RESTART_HOOK["start"]
+    if quit_now is None or start is None:
+        return {"error": "Here I can't restart myself: close me from the tray icon and start me again."}
+    try:
+        await asyncio.to_thread(start)
+    except OSError as exc:
+        return {"error": f"I couldn't start a new copy of myself ({exc})."}
+    asyncio.get_running_loop().call_later(3, quit_now)  # after saying so
+    return {"restarting": True}
+
+
 def get_tools() -> list[Tool]:
     from app.agents import ai_usage
     from app.desktop import panel
@@ -93,6 +123,8 @@ def get_tools() -> list[Tool]:
              "Stop listening for the wake word for some minutes: 'mute yourself', 'stop listening', 'don't listen "
              "for 20 minutes', 'be quiet for a while'. Not the speakers' mute (that's toggle_mute).",
              params(minutes={"type": "integer", "description": "1-120, default 10"}), stop_listening),
+        Tool("restart_jarvis", "Restart Jarvis itself, not the laptop ('restart Jarvis', 'restart yourself', "
+             "'reload yourself'). Back in about 20 seconds.", params(), restart_jarvis),
         Tool("quit_jarvis", "Close Jarvis completely ('quit Jarvis', 'close yourself'). It can only be started again "
              "from the Start menu or by restarting the laptop.", params(), quit_jarvis,
              confirm="Quit Jarvis? You'll have to start me again from the Start menu."),

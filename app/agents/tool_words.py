@@ -124,6 +124,7 @@ _H: list[tuple[str, str]] = [
     (r"\b(?:ai|gemini|groq|grok|ollama)\b.*\b(?:usage|used|use|left|limit|quota|requests?)\b|\bhow much ai\b|\bai usage\b|"
      r"\b(?:requests?|quota) (?:left|remaining)\b|ఏఐ ఎంత|एआई कितना", "ai_usage_today"),
     (r"\b(?:quit|exit|close|shut down) (?:yourself|jarvis)\b", "quit_jarvis"),
+    (r"\b(?:restart|reload|reboot|refresh) (?:yourself|jarvis)\b", "restart_jarvis"),
 ]
 HINTS: list[tuple[re.Pattern, tuple[str, ...]]] = [(re.compile(p, re.I), tuple(t.split())) for p, t in _H]
 

@@ -74,6 +74,29 @@ def browser_key(name: str | None) -> str | None:
 
 NOT_OPENED = "none"  # no browser could be started at all
 
+# Windows' default browser, from its ProgId (HKCU ... UrlAssociations\https\UserChoice): "MSEdgeHTM" -> edge
+_PROG_IDS = (("brave", "brave"), ("chrome", "chrome"), ("msedge", "edge"), ("firefox", "firefox"))
+
+
+def default_browser() -> str | None:
+    """The browser Windows opens links in: brave, chrome, edge or firefox; None if another or unknown.
+    24 Dec (Jai Surya): everything opens there unless the owner names a browser."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https"
+    # Newer Windows 11 keeps the choice in UserChoiceLatest and leaves the old UserChoice as it was (24 Dec: Chrome
+    # chosen in Settings, UserChoice still said Edge)
+    for place in (base + r"\UserChoiceLatest\ProgId", base + r"\UserChoiceLatest", base + r"\UserChoice"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, place) as key:
+                prog_id = str(winreg.QueryValueEx(key, "ProgId")[0]).lower()
+        except OSError:
+            continue
+        return next((name for part, name in _PROG_IDS if part in prog_id), None)
+    return None
+
 
 def _open(url: str) -> bool:
     """The default browser; False if none could be started."""
@@ -92,9 +115,10 @@ def launch_arguments(url: str, profile_folder: str | None) -> str:
     return " ".join([*parts, url] if url else parts)
 
 
-def _open_in(url: str, browser: str | None = None, profile_folder: str | None = None) -> str:
+def _open_in(url: str, browser: str | None = None, profile_folder: str | None = None, remembered: bool = True) -> str:
     """Open url in the named browser if it's installed (in the profile chosen for it, if any), else
-    the default one. Returns which was used."""
+    the default one. remembered=False: no profile asked for, so a browser that is open uses the window it has.
+    Returns which was used."""
     key = browser_key(browser)
     if key:
         from app.tools.apps import find_app
@@ -102,7 +126,7 @@ def _open_in(url: str, browser: str | None = None, profile_folder: str | None = 
         try:
             target = find_app(key)
             if target:
-                folder = profile_folder or profiles.remembered(key)
+                folder = profile_folder or (profiles.remembered(key) if remembered else None)
                 os.startfile(target, arguments=launch_arguments(url, folder))  # exe or Start Menu shortcut
                 return key
         except Exception:
@@ -133,16 +157,68 @@ def _type_into_tab(url: str, browser: str) -> bool:
 
 
 async def _go(url: str, browser: str | None = None, new_tab: bool = False) -> str:
-    """Open url in the browser the owner named, else the one in front, else the one used last.
-    When that browser is the window in front, use the tab that's open ("open Brave", then "open
-    YouTube" stays in that tab); otherwise it opens a new tab. Returns the browser used."""
+    """Open url in the browser the owner named, else in Windows' default browser (24 Dec: another browser only
+    when the owner names it). Only if the default can't be read: the one in front, else the one used last.
+    When that browser is the window in front, use the tab that's open ("open YouTube", then "open Gmail" stays
+    in that tab); otherwise it opens a new tab. Returns the browser used."""
     from app.tools._shell import is_windows
 
-    front = await asyncio.to_thread(_foreground_browser) if is_windows() else None
-    chosen = browser_key(browser) or front or _last_browser["name"]
+    windows_ = is_windows()
+    front = await asyncio.to_thread(_foreground_browser) if windows_ else None
+    named = browser_key(browser)
+    running = await asyncio.to_thread(open_browsers) if windows_ else []
+    if front and front not in running:
+        running.insert(0, front)
+    if named:
+        chosen = named
+    elif running:  # a browser is open: the work goes on in it (24 Dec), the default one if several are
+        default = await asyncio.to_thread(default_browser) if windows_ else None
+        chosen = default if default in running else running[0]
+    else:
+        chosen = (await asyncio.to_thread(default_browser) if windows_ else None) or _last_browser["name"]
     if chosen and chosen == front and not new_tab and await asyncio.to_thread(_type_into_tab, url, chosen):
         return chosen
-    return await asyncio.to_thread(_open_in, url, chosen or browser)
+    if chosen and chosen not in running and len(await asyncio.to_thread(_profiles_to_ask, chosen)) > 1:
+        return ASK_PROFILE + chosen  # starting it: which profile? (the owner answers; open_browser_profile opens it)
+    return await asyncio.to_thread(_open_in, url, chosen or browser, None, chosen not in running)
+
+
+ASK_PROFILE = "ask-profile:"  # _go: no window of this browser is open and it has several profiles
+
+
+def _profiles_to_ask(browser: str) -> list[str]:
+    """The profile names to offer when this browser has to be started; [] if it has none to choose from."""
+    if browser not in profiles.USER_DATA:
+        return []
+    return _profile_names(profiles.profiles(browser))
+
+
+def open_browsers() -> list[str]:
+    """The browsers with a window open, the most recently used first; never Jarvis's own window (Windows only)."""
+    from app.tools._shell import _window_exe
+    from app.tools.windows import _others
+
+    found: list[str] = []
+    for hwnd, title in _others(0):
+        name = _BROWSER_PROCESSES.get(_window_exe(hwnd).lower().removesuffix(".exe"))
+        if name and title.strip() != JARVIS_WINDOW_TITLE and name not in found:
+            found.append(name)
+    return found
+
+
+def _which_profile(key: str, out: dict) -> dict:
+    """Nothing done yet: ask which profile to start the browser in, naming them (24 Dec, Jai Surya)."""
+    from urllib.parse import urlparse
+
+    names = _profile_names(profiles.profiles(key))
+    listed = ", ".join(names[:-1]) + f" or {names[-1]}" if len(names) > 1 else "".join(names)
+    wanted = out.get("opened") or out.get("opened_results_for") or out.get("searched") or ""
+    host = urlparse(wanted).netloc.removeprefix("www.") if str(wanted).startswith("http") else wanted
+    asked = f"Which {key.title()} profile should I open{f' {host} in' if host else ''}: {listed}?"
+    return {"error": f"No {key.title()} window is open and it has several profiles, so nothing was opened yet. "
+                     f"Ask the owner exactly: {asked!r} Then call open_browser_profile with their answer, "
+                     f"browser={key!r} and site={wanted!r}.",
+            "ask_owner": asked, "browser": key, "profiles": names, "wanted": wanted}
 
 
 def _remember_browser(used: str) -> None:
@@ -153,6 +229,8 @@ def _remember_browser(used: str) -> None:
 def _result(out: dict, browser: str | None, used: str) -> dict:
     if used == NOT_OPENED:  # never say "opened" when nothing opened
         return {"error": "I couldn't start a web browser on this laptop."}
+    if used.startswith(ASK_PROFILE):
+        return _which_profile(used.removeprefix(ASK_PROFILE), out)
     _remember_browser(used)
     if browser and used == "default":
         out["note"] = f"{browser} isn't installed or wasn't found, so it opened in the default browser."
@@ -206,8 +284,8 @@ async def private_window(browser: str | None = None) -> dict:
     """A new private (incognito) window of the browser named, else of the one in use."""
     from app.tools import apps
 
-    name = BROWSERS.get((browser or "").strip().lower()) or await asyncio.to_thread(_foreground_browser) \
-        or _last_browser["name"] or "chrome"
+    name = BROWSERS.get((browser or "").strip().lower()) or await asyncio.to_thread(default_browser) \
+        or await asyncio.to_thread(_foreground_browser) or _last_browser["name"] or "chrome"
     target = await asyncio.to_thread(apps.find_app, name)
     if target is None or name not in PRIVATE:
         return {"error": f"I couldn't find {name.title()} on this laptop."}
@@ -265,8 +343,23 @@ def _profile_names(found: list[dict]) -> list[str]:
     return [profiles.describe(p, same_name=names.count(p["name"].lower()) > 1) for p in found]
 
 
-async def list_browser_profiles(browser: str = "chrome") -> dict:
-    key = browser_key(browser) or "chrome"
+async def _profile_browser(browser: str) -> str:
+    """The browser named, else the one open, else Windows' default one, else Chrome."""
+    from app.tools._shell import is_windows
+
+    if key := browser_key(browser):
+        return key
+    running = await asyncio.to_thread(open_browsers) if is_windows() else []
+    default = await asyncio.to_thread(default_browser) if is_windows() else None
+    return (default if default in running else running[0]) if running else default or "chrome"
+
+
+_PROFILE_BROWSER = {"type": "string",
+                    "description": "chrome, brave or edge; leave out for the one open / the default one"}
+
+
+async def list_browser_profiles(browser: str = "") -> dict:
+    key = await _profile_browser(browser)
     if key not in profiles.USER_DATA:
         return {"error": f"I can only switch profiles in Chrome, Brave and Edge, not {browser}."}
     found = profiles.profiles(key)
@@ -279,9 +372,9 @@ async def list_browser_profiles(browser: str = "chrome") -> dict:
     return out
 
 
-async def open_browser_profile(profile: str, browser: str = "chrome", site: str = "") -> dict:
+async def open_browser_profile(profile: str, browser: str = "", site: str = "") -> dict:
     """Open the browser in one of its profiles ("Chrome, Work profile") and remember that choice."""
-    key = browser_key(browser) or "chrome"
+    key = await _profile_browser(browser)
     if key not in profiles.USER_DATA:
         return {"error": f"I can only switch profiles in Chrome, Brave and Edge, not {browser}."}
     found = profiles.profiles(key)
@@ -424,12 +517,19 @@ def tab_keys(number: int) -> list[tuple[int, ...]]:
     return [(VK_CONTROL, ord("8"))] + [(VK_CONTROL, VK_TAB)] * (number - 8)
 
 
+JARVIS_WINDOW_TITLE = "Jarvis"  # app/desktop/panel_page.html: Jarvis's own window, an Edge/Chrome app window
+
+
 def _foreground_browser() -> str | None:
-    """The browser in front, if the window in front is one (Windows only)."""
-    from app.tools._shell import foreground_exe
+    """The browser in front, if the window in front is one (Windows only). Jarvis's own window runs in Edge, but
+    it is no browser: 24 Dec, "open Gmail" with it in front typed the address into it and nothing opened."""
+    from app.tools._shell import foreground_exe, foreground_title
 
     exe = foreground_exe().lower().removesuffix(".exe")
-    return _BROWSER_PROCESSES.get(exe)
+    browser = _BROWSER_PROCESSES.get(exe)
+    if browser and foreground_title().strip() == JARVIS_WINDOW_TITLE:
+        return None
+    return browser
 
 
 async def _bring_browser_to_front(browser: str | None) -> str | None:
@@ -441,7 +541,9 @@ async def _bring_browser_to_front(browser: str | None) -> str | None:
         in_front = await asyncio.to_thread(_foreground_browser)
         if in_front:
             return in_front
-    for name in dict.fromkeys(n for n in (named, _last_browser["name"], "brave", "chrome", "edge", "firefox") if n):
+    default = None if named else await asyncio.to_thread(default_browser)
+    for name in dict.fromkeys(n for n in (named, default, _last_browser["name"], "brave", "chrome", "edge", "firefox")
+                              if n):
         out = await switch_to_app(name)
         if "switched_to" in out:
             await asyncio.sleep(0.35)  # let the window come to the front before the keys
@@ -750,11 +852,11 @@ def get_tools() -> list[Tool]:
              "Surya profile'), optionally at a site. It is remembered: later pages in that browser open in the "
              "same profile. If several profiles match, ask the owner which one.",
              params(["profile"], profile={"type": "string", "description": "the profile name as the owner said it"},
-                    browser={"type": "string", "description": "chrome (default), brave or edge"},
+                    browser=_PROFILE_BROWSER,
                     site={"type": "string", "description": "optional site to open, e.g. 'gmail'"}),
              open_browser_profile),
         Tool("list_browser_profiles", "List the profiles of Chrome, Brave or Edge, and the one in use.",
-             params([], browser={"type": "string", "description": "chrome (default), brave or edge"}),
+             params([], browser=_PROFILE_BROWSER),
              list_browser_profiles),
         Tool("youtube_choices",
              "List the top YouTube results' titles without playing anything. Use it when the owner names "

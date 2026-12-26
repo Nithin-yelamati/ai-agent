@@ -435,7 +435,14 @@ async def _quieter(m: re.Match) -> str:
 
 
 async def _mute(m: re.Match) -> str:
-    return _done(await system.toggle_mute(), "Done.")
+    r = await system.toggle_mute(not _UNMUTE_SAID.search(m.group(0)))
+    return _done(r, _muted_words(r))
+
+
+def _muted_words(r: dict) -> str:
+    if "muted" not in r:
+        return "Done."
+    return "Muted." if r["muted"] else f"Sound is on, volume {r['volume']}."
 
 
 async def _brightness(m: re.Match) -> str:
