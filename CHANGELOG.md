@@ -1,5 +1,20 @@
 # Changelog
 
+## 26 December 2026: reliability pass
+
+**Fixed**
+- Announcements, and the copies sent to your phone when you're away, could be dropped mid-way: asyncio only keeps
+  weak references to tasks. They are now held until they finish (`coordinator`, `assistant`, `away`).
+- Seven places that swallowed errors silently now leave a line in the debug log (`--verbose`): the call server's
+  shutdown, the reminder scheduler, the file-preview cache, the wake-word model lookup and the recent-target tracker.
+- Exported memory files are read with closed file handles in the tests.
+
+**Kept from coming back**
+- New tests for each fixed task; ruff rule RUF006 fails CI on a fire-and-forget task.
+
+**Reviews**
+- Pariksha's AI review runs on every pull request.
+
 ## 24 December 2026: the master prompt (PR #86 and the next PR)
 
 **Measured**
