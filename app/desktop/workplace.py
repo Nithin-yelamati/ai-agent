@@ -143,7 +143,7 @@ def parse(text: str, *, chat: str = "", typed: bool = False) -> Here | None:
         return Here("unsend")
     if typed and chat and _matches(_SEND_TYPED, t):
         return Here("send_typed")
-    if chat and (_matches(_NOTHING_TO_SAY, t) or _matches(_SEND_TYPED, t) and t.lower() != "send"):
+    if chat and (_matches(_NOTHING_TO_SAY, t) or (_matches(_SEND_TYPED, t) and t.lower() != "send")):
         return Here("what_to_say")
     whole = _POLITE.sub("", _lead_off(text).rstrip(". ।")).strip()  # their own "?" and "now" stay in the words
     if (m := _matches(_TYPE, whole) or _matches(_TYPE, t)) and not _FOR_THE_AI.search(m["text"]) \
@@ -238,7 +238,7 @@ class Workplace:
         except Exception:
             log.debug("couldn't see the window in front", exc_info=True)
             return None
-        if front is None or front.program == "explorer.exe" and front.title in ("", "Program Manager"):
+        if front is None or (front.program == "explorer.exe" and front.title in ("", "Program Manager")):
             return None  # the empty desktop or the taskbar: no place of work
         return front
 
@@ -246,7 +246,7 @@ class Workplace:
         """Before a request: know where the owner is, and be there if the request acts on the window."""
         front = self._at_start = await asyncio.to_thread(self._look)
         kept = self.window
-        if kept is None or front is not None and front.hwnd == kept.hwnd:
+        if kept is None or (front is not None and front.hwnd == kept.hwnd):
             self.window = front
             return
         if front is not None and (self._may_change or await asyncio.to_thread(_last_input) != self._input_at
