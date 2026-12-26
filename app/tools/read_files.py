@@ -263,7 +263,7 @@ def look_inside(asked: str, roots: list[Path], seconds: float = LOOK_SECONDS, fi
         try:
             _kept.update({k: (float(v[0]), str(v[1])) for k, v in _store().load().items()})
         except Exception:
-            pass
+            log.debug("file-preview cache was unreadable; starting fresh", exc_info=True)
     candidates, end = _candidates(roots), time.monotonic() + seconds
     found, left = [], []
     phrase = " ".join(re.findall(r"\w+", asked.lower()))
