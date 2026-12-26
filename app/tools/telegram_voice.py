@@ -337,7 +337,7 @@ async def answer_text_message(message: dict, handle_text: HandleText, *, client=
     text = owner_text(message, owner)
     if not text or not tok:
         return None
-    if text.startswith("/start") or text.startswith("/help"):
+    if text.startswith(("/start", "/help")):
         reply = HELLO
     else:
         language = detect_language(text, LANGUAGES)
