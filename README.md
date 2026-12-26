@@ -342,6 +342,8 @@ Shared helper for every track: `from app.db.firebase import get_firestore`.
 
 - Never push to `main`. Branch: `voice/...`, `brain/...`, `tools/...`, `app/...`
 - Open a PR, someone else reviews, CI (ruff + pytest) must be green.
+- [Pariksha](https://github.com/Nithin-yelamati/pariksha) gives every PR a first AI review (bug, security and
+  quality agents plus a verifier) as inline comments. Treat its comments as suggestions; a person still approves.
 - Tasks live in GitHub Issues with labels `voice`, `brain`, `tools`, `app`.
 
 ## Project layout
