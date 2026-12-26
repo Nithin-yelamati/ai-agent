@@ -68,7 +68,8 @@ the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/t
       report only, no fixes (the fixes in `doctor.py` need Jarvis's confirmation flow)
 - [x] Jai Surya: `SKILL.md` (Windows only; read-only: it reports, the agent asks before deleting anything)
 - [x] Jai Surya: tests with the PowerShell output faked
-- [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list. 26 Dec: first laptop done (score
+- [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list. Second laptop: Nithin runs
+      `python skills/windows-laptop-health/scripts/health.py` on his and shares the report. 26 Dec: first laptop done (score
       61/100, busy processor and 15 startup apps found, 33 s, nothing changed); the zip passes `make_zips.py`.
       The second laptop is still to do
 
@@ -88,8 +89,8 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 
 - [ ] Nithin: two-way phone-call skill ("call Hemanth and ask if he's free, tell me the answer"). Needs a
       web server and tunnel on the buyer's machine, so only if the first skills get downloads.
-- [ ] Nithin and Jai Surya (who now has Hemanth's part): decide on paid listings (crypto payouts, tax, how we
-      split it; the split still includes Hemanth).
+- [ ] Nithin: decide on paid listings (crypto payouts, tax) and split the money himself. Agensi pays the seller
+      only; it doesn't split it between us.
 
 ## How to make a skill (checklist for every new one)
 
