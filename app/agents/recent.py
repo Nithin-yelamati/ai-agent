@@ -127,7 +127,7 @@ def look() -> None:
                     put("person", what)
             _seen[kind] = what
     except Exception:
-        pass
+        log.debug("couldn't update what is on screen now", exc_info=True)
 
 
 def _short(value: Any) -> Any:
