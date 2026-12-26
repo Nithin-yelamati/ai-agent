@@ -13,11 +13,14 @@ Kept in memory only, for REMEMBER seconds, and never written to disk or the log.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections import deque
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 REMEMBER = 600.0  # seconds
 ACTIONS, ARG = 4, 120  # the last actions the AI is told about, and how much of each detail
@@ -108,7 +111,7 @@ def note(tool: str, args: dict, result: Any) -> None:
             put("search", args.get("query"))
         look()
     except Exception:
-        pass
+        log.debug("couldn't record what a tool just did", exc_info=True)
 
 
 def look() -> None:
@@ -124,7 +127,7 @@ def look() -> None:
                     put("person", what)
             _seen[kind] = what
     except Exception:
-        pass
+        log.debug("couldn't update what is on screen now", exc_info=True)
 
 
 def _short(value: Any) -> Any:

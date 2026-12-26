@@ -732,6 +732,7 @@ class CoordinatorBrain:
         # desktop app sets `announce` to speak their result when ready. None = always wait.
         self.announce: Callable[[str, str], object] | None = None
         self._background: set[asyncio.Task] = set()
+        self._announcing: set[asyncio.Task] = set()  # keep references so GC can't drop them
         self._inboxes: dict[str, Inbox] = {}  # call_id -> Inbox of its running background request
         self._jobs: dict[str, asyncio.Task] = {}  # call_id -> its running background request
         self._agents = agents
@@ -1066,7 +1067,9 @@ class CoordinatorBrain:
         try:
             out = self.announce(text, language) if self.announce else None
             if asyncio.iscoroutine(out):
-                asyncio.ensure_future(out)
+                announcing = asyncio.ensure_future(out)
+                self._announcing.add(announcing)
+                announcing.add_done_callback(self._announcing.discard)
         except Exception:
             log.exception("couldn't announce a background result")
 

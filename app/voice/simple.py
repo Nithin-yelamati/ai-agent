@@ -38,7 +38,7 @@ def speech_timeout() -> str:
     """CALL_SPEECH_TIMEOUT in .env: "auto" (default, fastest) or seconds of silence like 2, if
     people get cut off mid-sentence."""
     value = os.environ.get("CALL_SPEECH_TIMEOUT", "auto").strip().lower()
-    return value if value == "auto" or value.isdigit() and value != "0" else "auto"
+    return value if value == "auto" or (value.isdigit() and value != "0") else "auto"
 
 
 def filler_after() -> float | None:

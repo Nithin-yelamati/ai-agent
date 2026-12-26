@@ -59,7 +59,7 @@ def _known_or_plain_name(t: str) -> bool:
         return True
     m = re.fullmatch(r"(?:open(?: up)?|launch|start)\s+(?:the\s+)?([A-Za-z][\w.+-]*(?:\s+[\w.+-]+)?)(?:\s+app)?|([A-Za-z][\w.+-]*(?:\s+[\w.+-]+)?)\s+(?:app\s+)?"
                      r"(?:(?:open|launch|start)(?:\s+\S+){0,2}|kholo|khol do|teruvu|ఓపెన్ \S+|తెరువు|खोलो|खोल दो|ओपन \S+(?: दो)?)", t, _I)
-    return bool(m) and not _NOT_AN_APP.search(m[1] or m[2]) and (bool(m[1]) and not t.lower().startswith("start") or bool(m[2]))
+    return bool(m) and not _NOT_AN_APP.search(m[1] or m[2]) and ((bool(m[1]) and not t.lower().startswith("start")) or bool(m[2]))
 
 
 NEEDS = {
@@ -108,7 +108,7 @@ NEEDS = {
     "set_brightness": lambda t: re.search(r"bright|బ్రైట్|వెలుతురు|ब्राइट|रोशनी", t, _I),
     "find_contact": lambda t: re.search(r"number|nambar|contact|నంబర్|నెంబర్|नंबर|नम्बर|కాంటాక్ట్", t, _I) and not re.search(r"save|yaad|gurthu|note|remember|add|సేవ్|గుర్తు|सेव|याद|locker|bike|house|room|page", t, _I),
     "morning_briefing": lambda t: not re.search(r"everyone|\btype\b|\bsend\b", t, _I),
-    "lock_screen": lambda t: not re.search(r"locker|unlock|after|door|clock", t, _I) or re.search(r"\block\b.*(?:screen|laptop|computer)", t, _I) and not re.search(r"after|unlock", t, _I),
+    "lock_screen": lambda t: not re.search(r"locker|unlock|after|door|clock", t, _I) or (re.search(r"\block\b.*(?:screen|laptop|computer)", t, _I) and not re.search(r"after|unlock", t, _I)),
     "take_screenshot": lambda t: not re.search(r"blurry|folder|open|last|send|sent|paste|cop(?:y|ied)|delete|remove|that screen|\byou(?:'ve| have)\b", t, _I),
 }
 # When more than one is possible, the first of these is meant.

@@ -131,7 +131,7 @@ def message_seen(words: list[dict], text: str, box: tuple[int, int, int, int]) -
     hints = [m["y"] for m in screen.find_text(chat, "type a message") if m["y"] >= bottom - 0.3 * (bottom - top)]
     emptied = bool(hints)
     start = " ".join(re.findall(r"[A-Za-z0-9']+", text)[:4])
-    if len(start) < max(2, 0.5 * len(text.split()[0])) or not text.isascii() and not emptied:
+    if len(start) < max(2, 0.5 * len(text.split()[0])) or (not text.isascii() and not emptied):
         return emptied
     places = [m["y"] for m in screen.find_text(chat, start)]
     if emptied:  # the newest message stands right above the box (19 Dec: it was taken for an unsent one)

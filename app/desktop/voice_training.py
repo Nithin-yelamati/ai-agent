@@ -23,6 +23,7 @@ WAKE_VERIFIER_THRESHOLD.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
 import time
@@ -31,6 +32,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.tools._shell import data_dir
+
+log = logging.getLogger(__name__)
 
 RATE = 16000
 POSITIVE_SECONDS = 2.0
@@ -158,7 +161,7 @@ def base_model_path(name: str) -> str:
             if Path(path).stem.startswith(name):
                 return path
     except Exception:
-        pass
+        log.debug("couldn't look up the stock wake-word model path", exc_info=True)
     return name
 
 

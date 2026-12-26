@@ -702,6 +702,27 @@ def test_slow_request_says_on_it_then_announces_the_result():
     asyncio.run(scenario())
 
 
+def test_async_announcer_is_kept_alive_until_it_finishes():
+    async def scenario():
+        spoken, release = [], asyncio.Event()
+
+        async def speak(text, lang):  # e.g. the voice loop: speaking takes a while
+            await release.wait()
+            spoken.append(text)
+
+        b = brain(SlowLLM(0.1, say("Your report is ready.")), owner_address="sir")
+        b.quick_seconds = 0.02
+        b.announce = speak
+        [x async for x in b.respond(local(), [], "make my weekly report")]
+        await asyncio.sleep(0.2)
+        assert len(b._announcing) == 1 and spoken == []  # held, not left to the garbage collector
+        release.set()
+        await asyncio.sleep(0.01)
+        assert spoken == ["Your report is ready."] and not b._announcing
+
+    asyncio.run(scenario())
+
+
 def test_background_reply_in_telugu_and_phone_calls_never_background():
     async def scenario():
         b = brain(SlowLLM(0.1, say("మూడు రైళ్లు ఉన్నాయి."), say("ok")))  # not a bare "సరే": that is asked again

@@ -9,11 +9,14 @@ private() says which files are never read for that (passwords, ID cards, bank pa
 
 from __future__ import annotations
 
+import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
+
+log = logging.getLogger(__name__)
 
 MAX_BYTES = 60 * 1024 ** 2  # of the file, and of what is unpacked from it
 MOST_CHARS = 300_000  # ~75,000 tokens: about 120 full pages in one question
@@ -217,7 +220,7 @@ def _fill(candidates: list[tuple[float, Path]]) -> None:
         here = {str(p) for _, p in candidates}
         _store().save({k: list(v) for k, v in list(_kept.items()) if k in here})
     except Exception:
-        pass
+        log.debug("background file-preview indexing failed", exc_info=True)
     finally:
         _filling["on"] = False
 
@@ -260,7 +263,7 @@ def look_inside(asked: str, roots: list[Path], seconds: float = LOOK_SECONDS, fi
         try:
             _kept.update({k: (float(v[0]), str(v[1])) for k, v in _store().load().items()})
         except Exception:
-            pass
+            log.debug("file-preview cache was unreadable; starting fresh", exc_info=True)
     candidates, end = _candidates(roots), time.monotonic() + seconds
     found, left = [], []
     phrase = " ".join(re.findall(r"\w+", asked.lower()))
@@ -271,7 +274,7 @@ def look_inside(asked: str, roots: list[Path], seconds: float = LOOK_SECONDS, fi
         text = _first_words(path, changed)
         low = f"{path.stem} {text}".lower()
         counts = [len(re.findall(rf"\b{re.escape(w)}", low)) for w in words]
-        if all(counts) or len(words) > 3 and sum(map(bool, counts)) >= 0.75 * len(words):
+        if all(counts) or (len(words) > 3 and sum(map(bool, counts)) >= 0.75 * len(words)):
             at = text.lower().find(next(w for w, n in zip(words, counts, strict=True) if n))
             score = sum(min(n, 10) for n in counts) + 50 * (len(words) > 2 and phrase in low)
             score += 8 * sum(w in path.stem.lower() for w in words) + 10 * (path.suffix.lower() in PAPERS)

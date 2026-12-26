@@ -309,7 +309,7 @@ class LocalWhatsApp:
             from app.desktop.offline import spoken_fast, understands
 
             request, t = replace(waiting.request, unnamed=False), _LEAD.sub("", text.strip()).strip(" .!?,")
-            if _DROP_IT.match(text.strip()) or len(text.split()) <= 2 and clear_answer(text) is not None:
+            if _DROP_IT.match(text.strip()) or (len(text.split()) <= 2 and clear_answer(text) is not None):
                 return say("no", language, request) if request.kind != "open" else None
             name = re.sub(r"^(?:it'?s|the name is|name is|saved as|i said)\s+|\s+chat$", "", t.split(",")[0], flags=re.I).strip()  # noqa: E501
             if parse(text) or understands(t) or spoken_fast(text) or not 0 < len(name.split()) <= 4:

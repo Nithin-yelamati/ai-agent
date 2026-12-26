@@ -14,6 +14,8 @@ from app.config import Settings, get_settings
 from app.desktop.assistant import AssistantOptions, LocalAssistant, State
 from app.voice.languages import LANGUAGES, get_language
 
+log = logging.getLogger(__name__)
+
 # LOCAL_LANGUAGE=auto (the default): Deepgram "multi" hears all of these, even mixed in one sentence.
 AUTO_LANGUAGES = ["en-IN", "te-IN", "hi-IN"]
 
@@ -67,7 +69,7 @@ async def stop_routines(brain) -> None:
         try:
             await scheduler.stop()
         except Exception:
-            pass
+            log.debug("reminder scheduler failed to stop cleanly", exc_info=True)
 
 
 def contact_keyterm_source(brain):

@@ -202,7 +202,7 @@ class CallServer:
             try:
                 await asyncio.wait_for(self._server_task, 5)
             except Exception:
-                pass
+                log.debug("local call server did not stop within 5s", exc_info=True)
 
 
 _running: CallServer | None = None

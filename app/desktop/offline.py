@@ -870,7 +870,7 @@ def spoken_fast(text: str) -> str | None:
     said = " ".join(_SPOKEN_FILLER.sub("", text.strip()).split())
     if level := _SAID_LEVEL.search(said) or _SAID_EN_LEVEL.match(said):
         n = level["n"]
-        n = _SAID_NUMBERS.get(n, None) if not n.isdigit() else int(n)
+        n = _SAID_NUMBERS.get(n) if not n.isdigit() else int(n)
         if n is not None and 0 <= n <= 100:
             return f"{'video ' if target else ''}volume to {n}"
     english = next((english for pattern, english in SPOKEN_FAST if pattern.match(said)), None)
@@ -1339,7 +1339,7 @@ class OfflineFallbackBrain:
             if not waited and not (_ONLY_OKAY.match(user_text.strip()) or _ONLY_NO.match(user_text.strip())):
                 # for "do it again": this request if it did something, else nothing (never an older one)
                 here = workplace.parse(user_text, chat=self.place.chat, typed=self.place.typed)
-                did = recent.count() > before or self._knows(user_text) or here is not None and here.kind == "type"
+                did = recent.count() > before or self._knows(user_text) or (here is not None and here.kind == "type")
                 self._last_command = (user_text, recent.clock()) if did else None
             await self.place.settle(user_text)
 

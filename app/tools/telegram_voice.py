@@ -17,6 +17,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import ClassVar
 
 from app.tools import telegram
 from app.voice.languages import detect_language, looks_garbled
@@ -199,7 +200,9 @@ async def answer_voice_message(message: dict, handle_text: HandleText, *, settin
 class EdgeVoice:
     """Free backup voice (Microsoft's neural voices, the edge-tts package): male Telugu, English, Hindi."""
 
-    VOICES = {"te-IN": "te-IN-MohanNeural", "en-IN": "en-IN-PrabhatNeural", "hi-IN": "hi-IN-MadhurNeural"}
+    VOICES: ClassVar[dict[str, str]] = {
+        "te-IN": "te-IN-MohanNeural", "en-IN": "en-IN-PrabhatNeural", "hi-IN": "hi-IN-MadhurNeural",
+    }
 
     async def stream(self, text: str, language: str):
         import edge_tts
@@ -334,7 +337,7 @@ async def answer_text_message(message: dict, handle_text: HandleText, *, client=
     text = owner_text(message, owner)
     if not text or not tok:
         return None
-    if text.startswith("/start") or text.startswith("/help"):
+    if text.startswith(("/start", "/help")):
         reply = HELLO
     else:
         language = detect_language(text, LANGUAGES)

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -60,10 +61,10 @@ def test_export_to_a_readable_file(tools):
     run(t["save_contact"]("Amma", "+919876543210", relation="mother"))
     out = run(t["export_memory"]())
     assert out["facts"] == 1 and out["contacts"] == 1
-    text = open(out["saved_to"], encoding="utf-8").read()
+    text = Path(out["saved_to"]).read_text(encoding="utf-8")
     assert "my sister's birthday is 3 May" in text and "Amma: +919876543210 (mother)" in text
     assert out["saved_to"].startswith(str(data_dir()))  # stays on the laptop
-    js = json.loads(open(out["saved_to"].replace(".txt", ".json"), encoding="utf-8").read())
+    js = json.loads(Path(out["saved_to"].replace(".txt", ".json")).read_text(encoding="utf-8"))
     assert js["facts"][0]["text"] == "my sister's birthday is 3 May"
 
 
