@@ -274,6 +274,20 @@ async def _close_framed(name: str, title: str) -> dict:
     return {"error": f"{name} didn't close."}
 
 
+async def _close_site_tab(name: str) -> dict | None:
+    """'Close YouTube': its browser tab, never the whole browser (26 Dec: it asked "Close Chrome?"). None if
+    it isn't a website."""
+    from app.tools import browser, windows
+
+    if not browser.known_site(name):
+        return None
+    found = await windows.switch_tab_to(name)
+    if "switched_to" not in found or not await asyncio.to_thread(browser._foreground_browser):
+        return None  # no such tab: the usual way (an app by that name, or "isn't running")
+    closed = await windows.close_tab()
+    return {"closed": f"the {name} tab"} if not closed.get("error") else closed
+
+
 async def close_app(name: str) -> dict:
     if not is_windows():
         return NOT_WINDOWS
@@ -284,6 +298,8 @@ async def close_app(name: str) -> dict:
     image = known.process if known else f"{key.replace(' ', '')}.exe"
     if image.lower() in PROTECTED:
         return {"error": f"I won't close {name}: Windows or the assistant needs it."}
+    if known is None and (tab := await _close_site_tab(name)) is not None:
+        return tab
     if image.lower() in FRAMED:
         out = await _close_framed(name, FRAMED[image.lower()])
         if "closed" in out and _last_app["name"] == name:

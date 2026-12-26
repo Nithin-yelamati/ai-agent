@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 MENU_SETTLE = 0.7  # the right-click menu and the dialog need a moment to appear
 DIALOG_SETTLE = 0.8
 DONE_SETTLE = 1.0
+CHAT_SETTLE = 1.5  # a chat opened by its number: its messages need a moment to show
 MENU_REACH = 450  # pixels around the right-click where its menu can be
 _TIME_ONLY = re.compile(r"^[\d:.\s]*(?:am|pm)?[\s✓✔]*$", re.I)
 
@@ -107,6 +108,27 @@ async def _cancel() -> None:
     await asyncio.to_thread(whatsapp._press_escape)
 
 
+# (name) -> the number of Jarvis's one contact by exactly that name, or None. The coordinator sets it. 26 Dec: "the
+# Daddy chat" wasn't found, because in WhatsApp the chat has another name; sending to Daddy works by number.
+NUMBER_FOR: dict = {"find": None}
+
+
+async def _open_by_number(name: str) -> dict | None:
+    """The chat opened through Jarvis's contact's number (WhatsApp Desktop only); None if there's no such contact."""
+    from app.tools import whatsapp
+
+    find = NUMBER_FOR["find"]
+    phone = await find(name) if find else None
+    link = whatsapp.whatsapp_link(phone) if phone else None
+    if link is None:
+        return None
+    await asyncio.to_thread(whatsapp._open, link)
+    if not await whatsapp._wait_until_in_front(None):
+        return {"error": "WhatsApp didn't come to the front. Open it once, then ask again."}
+    await asyncio.sleep(CHAT_SETTLE)
+    return {"opened_chat": name, "by_number": True}
+
+
 async def delete_whatsapp_message(name: str, text: str = "", for_everyone: bool = True, browser: str = "") -> dict:
     from app.tools import screen, whatsapp
     from app.tools._shell import NOT_WINDOWS, is_windows
@@ -114,6 +136,8 @@ async def delete_whatsapp_message(name: str, text: str = "", for_everyone: bool 
     if not is_windows():
         return NOT_WINDOWS
     opened = await whatsapp.whatsapp_chat(name, "", browser, exact=True)
+    if "error" in opened and not browser and (by_number := await _open_by_number(name)) is not None:
+        opened = by_number  # saved in WhatsApp under another name: Jarvis's contact's number opens it
     if "error" in opened:
         return opened
     chat = opened.get("opened_chat", name)

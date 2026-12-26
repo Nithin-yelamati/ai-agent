@@ -6,6 +6,7 @@ Opens pages in the default browser, or in a browser the owner names ("open YouTu
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -178,7 +179,8 @@ async def _go(url: str, browser: str | None = None, new_tab: bool = False) -> st
         chosen = (await asyncio.to_thread(default_browser) if windows_ else None) or _last_browser["name"]
     if chosen and chosen == front and not new_tab and await asyncio.to_thread(_type_into_tab, url, chosen):
         return chosen
-    if chosen and chosen not in running and len(await asyncio.to_thread(_profiles_to_ask, chosen)) > 1:
+    if (chosen and chosen not in running and len(await asyncio.to_thread(_profiles_to_ask, chosen)) > 1
+            and not (NO_QUESTIONS.get() and await asyncio.to_thread(profiles.remembered, chosen))):
         return ASK_PROFILE + chosen  # starting it: which profile? (the owner answers; open_browser_profile opens it)
     return await asyncio.to_thread(_open_in, url, chosen or browser, None, chosen not in running)
 
@@ -210,8 +212,12 @@ def _which_profile(key: str, out: dict) -> dict:
     """Nothing done yet: ask which profile to start the browser in, naming them (24 Dec, Jai Surya)."""
     from urllib.parse import urlparse
 
-    names = _profile_names(profiles.profiles(key))
-    listed = ", ".join(names[:-1]) + f" or {names[-1]}" if len(names) > 1 else "".join(names)
+    found = profiles.profiles(key)
+    names = _profile_names(found)
+    offered = [profiles.describe(p) for p in profiles.to_offer(found)]
+    listed = ", ".join(offered[:-1]) + f" or {offered[-1]}" if len(offered) > 1 else "".join(offered)
+    if len(offered) < len({n.lower() for n in names}):
+        listed += ", or another one"
     wanted = out.get("opened") or out.get("opened_results_for") or out.get("searched") or ""
     host = urlparse(wanted).netloc.removeprefix("www.") if str(wanted).startswith("http") else wanted
     asked = f"Which {key.title()} profile should I open{f' {host} in' if host else ''}: {listed}?"
@@ -219,6 +225,11 @@ def _which_profile(key: str, out: dict) -> dict:
                      f"Ask the owner exactly: {asked!r} Then call open_browser_profile with their answer, "
                      f"browser={key!r} and site={wanted!r}.",
             "ask_owner": asked, "browser": key, "profiles": names, "wanted": wanted}
+
+
+# A workflow step can't wait for an answer: it opens the profile chosen last time instead of asking (26 Dec: "run
+# morning" stopped at "Which Chrome profile...?" and the answer then ran the morning briefing instead).
+NO_QUESTIONS: contextvars.ContextVar[bool] = contextvars.ContextVar("browser_no_questions", default=False)
 
 
 def _remember_browser(used: str) -> None:
@@ -299,8 +310,21 @@ async def web_search(query: str, browser: str | None = None) -> dict:
     return _result({"searched": query}, browser, used)
 
 
+def _said_web() -> bool:
+    """Did the owner ask for WhatsApp Web (or a browser), not the app?"""
+    from app.agents.base import SAID
+
+    said = SAID.get()
+    return not said or bool(re.search(r"\bweb\b|browser|chrome|brave|edge|firefox", said, re.I))  # no words: as asked
+
+
 async def open_website(site: str, browser: str | None = None, new_tab: bool = False) -> dict:
     url = site_url(site)
+    if url and "web.whatsapp.com" in url and not browser and not _said_web():
+        from app.tools import apps  # 26 Dec: "open WhatsApp" asked which Chrome profile, with the app installed
+
+        if "opened" in (out := await apps.open_app("WhatsApp")) or "switched_to" in out:
+            return out
     if url is None:
         return {"error": f"{site!r} isn't a web address; use web_search for words."}
     used = await _go(url, browser, new_tab=bool(new_tab))
