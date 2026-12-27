@@ -121,3 +121,44 @@ def test_export_has_good_clips_from_everyone_and_a_manifest(tmp_path):
     assert manifest["speakers"] == {"hemanth": {"positive": 1, "negative": 1},
                                     "nithin": {"positive": 2, "negative": 1}}
     assert manifest["skipped_bad_clips"] == 1
+
+
+def fake_scores(table):
+    """A scorer that looks clips up by name: {name: score}, 0 for anything else."""
+    return lambda path: table.get(path.name, 0.0)
+
+
+def test_evaluate_counts_heard_missed_and_false_wakes(tmp_path):
+    record(tmp_path, "nithin", positives=4, negatives=2)
+    record(tmp_path, "hemanth", positives=4, negatives=2)
+    scores = {f"p{i:02d}.wav": 0.9 for i in range(4)} | {"n01.wav": 0.7}
+    results = {r.name: r for r in kit.evaluate(fake_scores(scores), 0.5, tmp_path)}
+    nithin = results["nithin"]
+    assert (nithin.heard, nithin.positives, nithin.false_wakes, nithin.negatives) == (4, 4, 1, 2)
+    assert nithin.woke_on == ["n01.wav"] and nithin.missed == []
+
+
+def test_evaluate_text_points_at_who_needs_more_clips(tmp_path):
+    record(tmp_path, "jai_surya", positives=4, negatives=2)
+    text = kit.evaluate_text(kit.evaluate(fake_scores({"p00.wav": 0.9}), 0.5, tmp_path))
+    assert "jai_surya: heard 1/4 'Hey Jarvis' (25%)" in text
+    assert "missed: p01.wav, p02.wav, p03.wav" in text
+    assert "Hard to hear: jai_surya" in text and "trained on" in text
+
+
+def test_evaluate_all_good(tmp_path):
+    record(tmp_path, "nithin", positives=3, negatives=2)
+    text = kit.evaluate_text(kit.evaluate(fake_scores({f"p{i:02d}.wav": 0.8 for i in range(3)}), 0.5, tmp_path))
+    assert "Looks good" in text
+
+
+def test_evaluate_skips_bad_clips(tmp_path):
+    record(tmp_path, "nithin", positives=3, negatives=1)
+    write_wav(tmp_path / "nithin" / "positive" / "silent.wav", bytes(2 * 2 * RATE))
+    seen = []
+    kit.evaluate(lambda p: seen.append(p.name) or 0.9, 0.5, tmp_path)
+    assert "silent.wav" not in seen and len(seen) == 4
+
+
+def test_evaluate_with_no_clips(tmp_path):
+    assert kit.evaluate_text(kit.evaluate(fake_scores({}), 0.5, tmp_path)) == "No clips to test: record first."
