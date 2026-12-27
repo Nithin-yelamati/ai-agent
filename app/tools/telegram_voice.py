@@ -337,8 +337,11 @@ async def answer_text_message(message: dict, handle_text: HandleText, *, client=
     text = owner_text(message, owner)
     if not text or not tok:
         return None
-    if text.startswith(("/start", "/help")):
-        reply = HELLO
+    from app.tools import telegram_commands
+
+    quick = await telegram_commands.run(text)  # /status, /reminders, /help: no AI call needed
+    if quick is not None:
+        reply = quick
     else:
         language = detect_language(text, LANGUAGES)
         log.info("telegram text: %r (%s)", text, language)

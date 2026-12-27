@@ -1,0 +1,19 @@
+# systemd unit for Jarvis server mode (docs/SERVER_MODE.md). install.sh fills in USER and DIR.
+[Unit]
+Description=Jarvis phone side (Telegram, calls, reminders)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__DIR__
+Environment=JARVIS_ROLE=server
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__DIR__/.venv/bin/python -m app.server
+Restart=always
+RestartSec=10
+# Keep the free 1 GB machine healthy
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target

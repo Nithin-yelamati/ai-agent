@@ -68,3 +68,10 @@ def say_redirect_twiml(text: str, *, voice: str, language: str, url: str) -> str
     """Say something short now ("సరే..."), then fetch the next TwiML from `url`."""
     return (f"{_HEADER}<Response>{_say(text, voice, language)}"
             f"<Redirect{_attrs({'method': 'POST'})}>{escape(url)}</Redirect></Response>")
+
+
+def say_lines_twiml(lines: list[str], *, voice: str, language: str, pause: int = 1) -> str:
+    """Several sentences with a short pause between, then hang up (the reminder call)."""
+    gap = f'<Pause length="{pause}"/>'
+    said = gap.join(_say(line, voice, language) for line in lines if line.strip())
+    return f"{_HEADER}<Response>{said}<Hangup/></Response>"
