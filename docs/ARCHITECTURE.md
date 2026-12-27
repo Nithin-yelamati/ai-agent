@@ -170,6 +170,11 @@ tool after its goodbye, and a call is capped at 5 minutes. If Gemini Live can't 
 simple and the TwiML's `<Redirect>` carries the call on, so the person never gets dead air. The owner's own
 calls (PIN, tools) never use live mode.
 
+**Delay meter** (`app/voice/latency.py`): every assistant turn on a live or realtime call records how long the caller
+waited (`Turn.delay`, from the end of their words to Jarvis's first sound). The Telegram call report ends with a line
+such as `⏱ Replies took about 1.2 s (slowest 2.0 s, live)`, and `python -m app.voice.latency` lists the last 20 calls
+(Firestore) with one line per mode, so live and realtime can be compared on real calls.
+
 Calls fall back to simple mode automatically when realtime keys are missing or the
 language has no streaming STT configured (`stt_code=None` in `app/voice/languages.py`).
 They also fall back when ElevenLabs refuses (no credits / 401), so the caller never hears silence
