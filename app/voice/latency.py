@@ -22,8 +22,8 @@ from app.contracts import Turn
 class ReplyClock:
     """heard() when the caller finishes, first_sound() when Jarvis's first audio goes out."""
 
-    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
-        self._now = now
+    def __init__(self, now: Callable[[], float] | None = None) -> None:
+        self._now = now or (lambda: time.monotonic())
         self._heard_at: float | None = None
 
     def heard(self) -> None:
