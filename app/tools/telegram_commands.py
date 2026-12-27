@@ -2,6 +2,7 @@
 
     /status      which copy is answering (laptop or server), what's on, the next reminder
     /reminders   the upcoming reminders and alarms
+    /version     which commit this copy runs (after an update)
     /help        what Jarvis can do, and these commands
 
 They answer instantly and cost no AI calls, which matters on the server: "is it still alive?" should
@@ -13,8 +14,10 @@ from __future__ import annotations
 
 import platform
 import socket
+import subprocess
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 Command = Callable[[], Awaitable[str]]
 STARTED = time.monotonic()
@@ -118,6 +121,22 @@ async def status() -> str:
     return status_text(collect_status(), nxt)
 
 
+def code_version(folder: Path | None = None) -> str:
+    """Which commit this copy runs, e.g. "a1b2c3d (27 Dec): Server: ..."; useful right after an update."""
+    folder = folder or Path(__file__).resolve().parents[2]
+    try:
+        out = subprocess.run(["git", "log", "-1", "--format=%h (%cd): %s", "--date=format:%d %b"],
+                             cwd=folder, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown (git not found)"
+    line = out.stdout.strip()
+    return line[:120] if out.returncode == 0 and line else "unknown (not a git folder)"
+
+
+async def version() -> str:
+    return f"Jarvis code: {code_version()}"
+
+
 async def help_text() -> str:
     from app.tools.telegram_voice import HELLO
 
@@ -128,5 +147,6 @@ async def help_text() -> str:
 
 register("status", "is Jarvis running, where, and what's on", status)
 register("reminders", "upcoming reminders and alarms", reminders_text)
+register("version", "which version of the code is running", version)
 register("help", "what I can do", help_text)
 register("start", "what I can do", help_text)
