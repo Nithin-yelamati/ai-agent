@@ -67,6 +67,22 @@ python -m app.desktop.voice_training check     # everyone "ready"
 python -m app.desktop.voice_training train
 ```
 
+Then check it before restarting:
+
+```
+python -m app.desktop.voice_training evaluate
+```
+
+```
+nithin: heard 12/12 'Hey Jarvis' (100%), woke by mistake on 0/8 other clips
+hemanth: heard 8/12 'Hey Jarvis' (67%), woke by mistake on 0/8 other clips
+   missed: 20261224-101500-04.wav, ...
+Hard to hear: hemanth. Record more clips for them and train again, or lower WAKE_VERIFIER_THRESHOLD a little.
+```
+
+It runs every good clip through the same model and verifier Jarvis listens with. They are the clips it was
+trained on, so real life will be a little worse; a low score here means "record more".
+
 Then restart Jarvis (tray → Quit, then `install_jarvis.bat`). It picks up the verifier by itself.
 
 - Someone isn't heard? They record more clips, then train again. Or lower `WAKE_VERIFIER_THRESHOLD` in `.env`.
@@ -101,6 +117,6 @@ still useful at level 2 for **testing** a new model on our real voices and accen
 ## Files
 
 - `app/desktop/voice_training.py`: record, train, status (the verifier).
-- `app/desktop/wake_kit.py`: check, pack, import, export.
+- `app/desktop/wake_kit.py`: check, pack, import, export, evaluate.
 - Clips: `<data dir>/wake_voices/<speaker>/{positive,negative}/*.wav` (16 kHz mono 16-bit).
   These are recordings of our voices: keep them out of Git and out of public places.
