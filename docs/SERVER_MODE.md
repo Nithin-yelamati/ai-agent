@@ -64,6 +64,18 @@ app on a machine in the cloud.
 
 ## Day to day
 
+From your phone, send the bot **/status**: it answers instantly (no AI call), e.g.
+
+```
+✅ Jarvis is running on the server (jarvis-vm, Linux 6.8), up 3 h 5 min.
+Calls: on. Memory: Firestore (shared).
+Reminders checked 12 s ago.
+Next: drink water (in 10 minutes)
+```
+
+No answer means the server is down: check `journalctl -u jarvis`. **/reminders** lists what's set.
+
+
 ```bash
 journalctl -u jarvis -f          # live log (a "still running" line every 15 minutes)
 sudo systemctl restart jarvis    # after changing .env
