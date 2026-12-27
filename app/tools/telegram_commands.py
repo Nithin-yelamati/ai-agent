@@ -119,7 +119,9 @@ async def status() -> str:
 
 
 async def help_text() -> str:
-    lines = ["I'm Jarvis. Type or send a voice note: questions, reminders, emails, calls...", ""]
+    from app.tools.telegram_voice import HELLO
+
+    lines = [HELLO, ""]
     lines += [f"/{name}: {text}" for name, (text, _) in sorted(COMMANDS.items())]
     return "\n".join(lines)
 

@@ -265,8 +265,9 @@ def test_typed_message_gets_a_text_answer_owner_only():
 
 def test_start_command_says_hello_without_the_brain():
     asked = []
-    assert asyncio.run(tv.answer_text_message({"chat": {"id": 111}, "text": "/start"}, replies(asked),
-                                              client=FakeHTTP())) == tv.HELLO
+    reply = asyncio.run(tv.answer_text_message({"chat": {"id": 111}, "text": "/start"}, replies(asked),
+                                               client=FakeHTTP()))
+    assert reply.startswith(tv.HELLO) and "/status" in reply and "/reminders" in reply
     assert asked == []
 
 
