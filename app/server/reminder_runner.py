@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 
 from app.tools import reminders
@@ -21,6 +22,7 @@ log = logging.getLogger("jarvis.server.reminders")
 
 CHECK_EVERY = 15  # seconds
 LATE_AFTER = timedelta(minutes=30)
+last_check: float | None = None  # time.monotonic() of the last good check, for /status
 
 
 def next_due(item: dict) -> datetime:
@@ -105,8 +107,10 @@ async def check_once(now: datetime | None = None) -> int:
 async def run_forever(stop: asyncio.Event) -> None:
     log.info("reminder runner started (every %ss)", CHECK_EVERY)
     while not stop.is_set():
+        global last_check
         try:
             await check_once()
+            last_check = time.monotonic()
         except Exception:
             log.exception("reminder check failed")
         try:
