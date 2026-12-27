@@ -40,9 +40,13 @@ def read_profiles(local_state: dict) -> list[dict]:
     for folder, info in cache.items():
         if not isinstance(info, dict):
             continue
+        try:
+            used = float(info.get("active_time") or 0)
+        except (TypeError, ValueError):
+            used = 0.0
         out.append({"folder": folder, "name": (info.get("name") or folder).strip(),
                     "account": (info.get("gaia_name") or "").strip(),
-                    "email": (info.get("user_name") or "").strip().lower()})
+                    "email": (info.get("user_name") or "").strip().lower(), "used": used})
     return sorted(out, key=lambda p: (p["folder"] != "Default", _folder_number(p["folder"])))
 
 
@@ -79,6 +83,10 @@ def match(found: list[dict], said: str) -> list[dict]:
     exact = [p for p in found if _words(p["name"]) == asked]
     if exact:
         return exact
+    joined = "".join(asked)  # "Jai Surya" for the profile called "jaisurya" (26 Dec)
+    together = [p for p in found if "".join(_words(p["name"])) == joined]
+    if together:
+        return together
     hits = []
     for p in found:
         words = _words(f"{p['name']} {p['account']} {p['email']}")
@@ -86,7 +94,7 @@ def match(found: list[dict], said: str) -> list[dict]:
             hits.append(p)
     if hits or len(asked) < 2:
         return hits
-    joined = "".join(asked)  # a spoken email: "surya kunchala zero five" -> suryakunchala05...
+    # a spoken email: "surya kunchala zero five" -> suryakunchala05...
     return [p for p in found if p["email"] and "".join(_words(p["email"].split("@")[0])).startswith(joined)]
 
 
@@ -95,6 +103,19 @@ def describe(p: dict, same_name: bool = False) -> str:
     if same_name and p["account"] and p["account"].lower() != p["name"].lower():
         return f"{p['name']} ({p['account']})"
     return p["name"]
+
+
+OFFER = 4  # profiles named in the question: the most recently used (26 Dec: all 11 were read out)
+
+
+def to_offer(found: list[dict]) -> list[dict]:
+    """The profiles to name when asking: the most recently used first, one of each name, at most OFFER."""
+    seen, out = set(), []
+    for p in sorted(found, key=lambda p: -p.get("used", 0)):
+        if (said := describe(p).lower()) not in seen:
+            seen.add(said)
+            out.append(p)
+    return out[:OFFER]
 
 
 def remembered(browser: str) -> str | None:

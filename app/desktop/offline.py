@@ -941,6 +941,8 @@ async def _handle(text: str, fast_only: bool = False) -> str | None:
     return None
 
 
+_POINTS_BACK = re.compile(r"\b(?:both|all of them|them|these|those|everything)\b|రెండూ|దోనों|दोनों", re.I)
+
 class OnlineCheck:
     """Can we reach the AI service? Cached briefly so it costs nothing per turn."""
 
@@ -1297,6 +1299,8 @@ class OfflineFallbackBrain:
             return text, None  # an answer, a name...: theirs to say as they like
         opens = re.match(r"\W*(?:(?:ok|okay|now|please|jarvis)\W+)*open\b", text, re.I)
         if not misheard.known_slip(text) and not opens and self._makes_sense(text):
+            return text, None
+        if _POINTS_BACK.search(text):  # "now close both": about what was just done, never a misheard app (26 Dec)
             return text, None
         try:
             chats = [*dict.fromkeys([*whatsapp.known_chats(), *whatsapp.NAMES.values()])]

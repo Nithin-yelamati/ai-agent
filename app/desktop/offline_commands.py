@@ -190,12 +190,17 @@ _NOT_THAT = re.compile(
 _NO_SHUTDOWN = re.compile(r"\b(?:don'?t|do not|dont)\s+(?:shut\s?down|restart|reboot)\b", _I)  # = cancel the shutdown
 
 
+_A_PROFILE = re.compile(r"\bprofiles?\b|ప్రొఫైల్|प्रोफ़ाइल|प्रोफाइल", _I)  # 26 Dec: the profile was ignored
+
+
 def understand(text: str) -> dict:
     """The one command meant, or {"tool": "none", "reason": ...}."""
     if _NO_SHUTDOWN.search(text or "") and not re.search(r"\b(?:if|when|until|before|after)\b", text, _I):
         return {"tool": "cancel_shutdown", "args": {}}  # never the shutdown itself
     if _NOT_THAT.search(text or ""):
         return command_checks.none("it says not to")
+    if _A_PROFILE.search(text or ""):  # "open Gmail in Surya profile": which profile is the AI's (open_browser_profile)
+        return command_checks.none("a browser profile is named")
     if inside := _in_a_site(text):
         return inside
     found = meanings(text)

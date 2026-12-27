@@ -20,7 +20,7 @@ def test_read_profiles_in_order():
     found = profiles.read_profiles(STATE)
     assert [p["folder"] for p in found] == [
         "Default", "Profile 3", "Profile 6", "Profile 12", "Profile 16", "Profile 17"]
-    assert found[1] == {"folder": "Profile 3", "name": "Work", "account": "", "email": ""}
+    assert found[1] == {"folder": "Profile 3", "name": "Work", "account": "", "email": "", "used": 0.0}
     assert profiles.read_profiles({}) == []
 
 

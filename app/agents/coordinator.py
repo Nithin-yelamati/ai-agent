@@ -765,6 +765,9 @@ class CoordinatorBrain:
         self.owner = owner_name
         self.memory = memory or Memory(InMemoryStore())
         self.user_id = user_id
+        from app.tools import whatsapp_delete
+
+        whatsapp_delete.NUMBER_FOR["find"] = self._one_number
         self.usage = usage or UsageTracker()
         self.clock = clock
         # Laptop: requests not done within quick_seconds finish in the background (GAIA plan #1); the
@@ -910,8 +913,9 @@ class CoordinatorBrain:
         from app.desktop.offline import handle
         from app.desktop.offline_brain import find_tool
         from app.desktop.offline_commands import understand
+        from app.tools.browser import NO_QUESTIONS
 
-        token = SAID.set(step)
+        token, quiet = SAID.set(step), NO_QUESTIONS.set(True)
         try:
             fast = await handle(step, fast_only=True)
             if fast is not None:
@@ -934,6 +938,7 @@ class CoordinatorBrain:
             return True, result.summary or "Done."
         finally:
             SAID.reset(token)
+            NO_QUESTIONS.reset(quiet)
 
     async def workflow_named(self, text: str) -> str | None:
         """'start my development environment' -> run it, if there is a workflow by that name; else None."""
@@ -1304,6 +1309,15 @@ class CoordinatorBrain:
         result = coordinator._ask_first([LLMMessage(role="user", content=request)], [call], [call], 1)
         self._update_pending(call_id, result, request)
         return result.summary if result.needs_confirmation else None
+
+    async def _one_number(self, name: str) -> str | None:
+        """The number of the one contact called exactly `name` (or with it as an alias); None otherwise."""
+        try:
+            found = await self.memory.find_contacts(self.user_id, name)
+        except Exception:
+            return None
+        exact = [c for c in found if any(n.strip().lower() == name.strip().lower() for n in c.names())]
+        return exact[0].phone if len(exact) == 1 and exact[0].phone else None
 
     def drop_pending(self, call_id: str) -> None:
         """Forget the question waiting for a yes: a new command came instead (24 Dec: "Restart Jarvis")."""
