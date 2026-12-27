@@ -52,3 +52,4 @@ sudo systemctl --no-pager --lines=15 status jarvis || true
 echo
 echo "Done. Logs: journalctl -u jarvis -f    Restart: sudo systemctl restart jarvis"
 echo "On the LAPTOP, add TELEGRAM_BOT=off to .env so only the server reads the bot."
+echo "Then send /status to the bot from your phone: it should say it runs on the server."
