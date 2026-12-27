@@ -76,10 +76,13 @@ Next: drink water (in 10 minutes)
 No answer means the server is down: check `journalctl -u jarvis`. **/reminders** lists what's set.
 
 
+The bot also messages you when the server starts (🟢), stops cleanly (🔴), or **came back after a
+crash or reboot** (⚠️), so an outage never goes unnoticed. `SERVER_NOTIFY=off` in `.env` turns that off.
+
 ```bash
-journalctl -u jarvis -f          # live log (a "still running" line every 15 minutes)
-sudo systemctl restart jarvis    # after changing .env
-git pull && sudo systemctl restart jarvis   # update
+journalctl -u jarvis -f            # live log (a "still running" line every 15 minutes)
+sudo systemctl restart jarvis      # after changing .env
+bash deploy/server/update.sh       # update to the latest main, restart, check (then /version)
 ```
 
 ## How it works
