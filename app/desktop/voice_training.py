@@ -220,8 +220,10 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - interacti
     im = sub.add_parser("import", help="add a friend's clips zip to this laptop")
     im.add_argument("zip", type=Path)
     sub.add_parser("export", help="one dataset zip for training a full model on Colab (docs/WAKE_WORD.md)")
+    sub.add_parser("evaluate", help="after training: whose 'Hey Jarvis' it misses, what wakes it by mistake")
     args = p.parse_args(argv)
 
+    from app.config import get_settings
     from app.desktop import wake_kit
 
     if args.command == "check":
@@ -234,6 +236,13 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - interacti
         added = wake_kit.import_zip(args.zip)
         skipped = added.pop("_skipped")
         print(f"Added: {added or 'nothing new'}; skipped {skipped}. Next: check, then train.")
+        return
+    if args.command == "evaluate":
+        settings = get_settings()
+        verifier = resolve_verifier(settings.wake_verifier)
+        print(f"Testing with the {'verifier' if verifier else 'stock model only (no verifier trained yet)'}...")
+        score = wake_kit.openwakeword_scorer(settings.wake_word, verifier, settings.wake_verifier_threshold)
+        print(wake_kit.evaluate_text(wake_kit.evaluate(score, settings.wake_threshold)))
         return
     if args.command == "export":
         print(f"Dataset: {wake_kit.export_dataset()} (upload it to the Colab notebook, docs/WAKE_WORD.md)")
