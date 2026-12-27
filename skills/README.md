@@ -70,7 +70,8 @@ the agent can act on. Reuses the checks in `app/tools/diagnostics.py` and `app/t
 - [x] Jai Surya: tests with the PowerShell output faked
 - [ ] Jai Surya: real run on two laptops, then hand the zip to Nithin to list. 26 Dec: first laptop done (score
       61/100, busy processor and 15 startup apps found, 33 s, nothing changed); the zip passes `make_zips.py`.
-      The second laptop is still to do
+      Second laptop: Nithin runs `python skills/windows-laptop-health/scripts/health.py` on his and shares the
+      report
 
 ## Skill 4: organize-downloads (Jai Surya)
 
@@ -88,7 +89,6 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 
 - [ ] Nithin: two-way phone-call skill ("call Hemanth and ask if he's free, tell me the answer"). Needs a
       web server and tunnel on the buyer's machine, so only if the first skills get downloads.
-- [ ] Both, with Hemanth: decide on paid listings (crypto payouts, tax, how we split it).
 
 ## How to make a skill (checklist for every new one)
 
