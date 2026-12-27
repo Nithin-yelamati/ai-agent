@@ -23,6 +23,7 @@ class Turn:
     text: str
     ts: float = field(default_factory=time.time)
     interrupted: bool = False  # True if the user cut the assistant off mid-sentence
+    delay: float | None = None  # assistant turns: seconds from the caller's last words to Jarvis's first sound
 
 
 @dataclass

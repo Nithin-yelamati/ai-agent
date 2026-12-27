@@ -35,6 +35,10 @@ class Settings:
 
     # Voice
     voice_mode: str = "realtime"  # realtime | simple
+    # CALL_ENGINE=live: calls Jarvis makes for you ("call Hemanth and ask...") talk through Gemini Live,
+    # speech in and speech out in one model (app/voice/live.py): much less delay than STT -> brain -> TTS.
+    call_engine: str = ""
+    gemini_live_model: str = "gemini-3.8-live"
     default_language: str = "en-IN"
     call_language: str = "te-IN"  # phone calls (to others and reminder calls) are always in this language
     owner_name: str = "Nithin"
@@ -89,6 +93,11 @@ class Settings:
     home_city: str = ""  # default city for weather and the morning briefing
 
     @property
+    def live_calls(self) -> bool:
+        """CALL_ENGINE=live and a Gemini key: outbound task calls use Gemini Live."""
+        return self.call_engine == "live" and bool(self.gemini_api_key)
+
+    @property
     def realtime_available(self) -> bool:
         return bool(self.deepgram_api_key and self.elevenlabs_api_key and self.elevenlabs_voice_id)
 
@@ -112,6 +121,8 @@ class Settings:
             twilio_phone_number=e("TWILIO_PHONE_NUMBER", ""),
             validate_twilio_signature=_bool("VALIDATE_TWILIO_SIGNATURE", True),
             voice_mode=e("VOICE_MODE", cls.voice_mode),
+            call_engine=e("CALL_ENGINE", "").strip().lower(),
+            gemini_live_model=e("GEMINI_LIVE_MODEL", cls.gemini_live_model),
             default_language=e("DEFAULT_LANGUAGE", cls.default_language),
             call_language=e("CALL_LANGUAGE", cls.call_language),
             owner_name=e("OWNER_NAME", cls.owner_name),

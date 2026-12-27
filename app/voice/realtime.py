@@ -17,6 +17,7 @@ from app.contracts import HANGUP, Brain, BrainOutput, CallContext, Turn
 from app.db.call_store import CallStore
 from app.voice.calls import CallFinalizer, context_from_record
 from app.voice.languages import Language, get_language
+from app.voice.latency import ReplyClock
 from app.voice.messages import PIN_PLACEHOLDER
 from app.voice.security import StreamTokens
 from app.voice.stt import STTEvent, STTProvider, STTSession, Transcript, UtteranceEnd
@@ -57,6 +58,8 @@ class RealtimeSession:
         self._stt: STTSession | None = None
         self._speaking: asyncio.Task | None = None
         self._user_buffer: list[str] = []
+        self._clock = ReplyClock()  # how long the caller waits for each reply (app/voice/latency.py)
+        self._reply_delay: float | None = None
         self._pending_marks: set[str] = set()
         self._mark_seq = 0
         self._hangup_requested = False
@@ -124,6 +127,7 @@ class RealtimeSession:
         secret = self.ctx.purpose == "verify"  # never store the PIN in the transcript
         await self._record(Turn(role="user", text=PIN_PLACEHOLDER if secret else text))
         await self._cancel_speaking()
+        self._clock.heard()
         self._start_reply(self.brain.respond(self.ctx, earlier, text))
 
     # ---- keypad (DTMF) -----------------------------------------------------
@@ -179,7 +183,8 @@ class RealtimeSession:
                     spoken.append(rest)
             except asyncio.CancelledError:
                 if spoken:
-                    await self._record(Turn(role="assistant", text=" ".join(spoken), interrupted=True))
+                    await self._record(Turn(role="assistant", text=" ".join(spoken), interrupted=True,
+                                            delay=self._take_delay()))
                 raise
             except Exception:
                 log.exception("reply failed")
@@ -189,14 +194,21 @@ class RealtimeSession:
         finally:
             await _aclose(chunks)
         if spoken:
-            await self._record(Turn(role="assistant", text=" ".join(spoken)))
+            await self._record(Turn(role="assistant", text=" ".join(spoken), delay=self._take_delay()))
         if hangup:
             self._hangup_requested = True
             await self._maybe_hangup()
 
+    def _take_delay(self) -> float | None:
+        delay, self._reply_delay = self._reply_delay, None
+        return delay
+
     async def _say(self, text: str) -> None:
         assert self.lang is not None
         async for audio in self.tts.stream(text, self.lang.code):
+            delay = self._clock.first_sound()
+            if delay is not None:
+                self._reply_delay = delay
             await self._send({
                 "event": "media",
                 "streamSid": self.stream_sid,

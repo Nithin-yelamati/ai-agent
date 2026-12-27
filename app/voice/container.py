@@ -12,6 +12,7 @@ from app.contracts import Brain
 from app.db.call_store import CallRecord, CallStore, FirestoreCallStore, MemoryCallStore
 from app.voice.calls import CallFinalizer, OutboundRequest, OutboundService, resolve_mode
 from app.voice.languages import get_language
+from app.voice.live import GeminiLiveConnector, LiveConnector, LiveSession
 from app.voice.messages import Availability, MessageTaker, PinGate, RoutingBrain, same_number, valid_pin
 from app.voice.realtime import RealtimeSession, SendJson
 from app.voice.security import StreamTokens
@@ -37,10 +38,17 @@ class VoiceContainer:
     simple: SimpleFlow
     outbound: OutboundService
     availability: Availability
+    live: LiveConnector | None = None  # CALL_ENGINE=live (app/voice/live.py)
 
     async def answer(self, call_id: str) -> str:
         """TwiML for a call that just connected (inbound or outbound)."""
         rec = await self.store.get_call(call_id)
+        if rec is not None and rec.mode == "live" and self.live is not None:
+            # If Gemini Live can't start, the session switches the call to simple and Twilio follows
+            # the <Redirect> back here.
+            token = self.tokens.issue(call_id)
+            fallback = f"{self.settings.public_base_url.rstrip('/')}/voice/answer?cid={call_id}"
+            return stream_twiml(self.settings.stream_ws_url, {"token": token}, fallback_url=fallback)
         if rec is not None and rec.mode == "realtime" and self.stt and self.tts:
             token = self.tokens.issue(call_id)
             return stream_twiml(self.settings.stream_ws_url, {"token": token})
@@ -93,12 +101,57 @@ class VoiceContainer:
         )
         return await self.answer(call_id)
 
-    def new_realtime_session(self, send: SendJson) -> RealtimeSession:
+    def new_realtime_session(self, send: SendJson, tokens=None) -> RealtimeSession:
         assert self.stt is not None and self.tts is not None, "realtime providers not configured"
         return RealtimeSession(
             brain=self.brain, stt=self.stt, tts=self.tts, store=self.store,
-            telephony=self.telephony, tokens=self.tokens, finalizer=self.finalizer, send=send,
+            telephony=self.telephony, tokens=tokens or self.tokens, finalizer=self.finalizer, send=send,
         )
+
+    def new_stream_session(self, send: SendJson) -> StreamSession:
+        """For the media-stream WebSocket: Gemini Live or the normal realtime path, per call."""
+        return StreamSession(self, send)
+
+
+class _OneToken:
+    """The stream token, already checked by StreamSession: hands its call id to the real session once."""
+
+    def __init__(self, call_id: str) -> None:
+        self.call_id: str | None = call_id
+
+    def consume(self, token) -> str | None:
+        call_id, self.call_id = self.call_id, None
+        return call_id
+
+
+class StreamSession:
+    """Waits for Twilio's "start" message, reads which mode the call is in, then hands every message to a
+    LiveSession (mode live) or a RealtimeSession (mode realtime)."""
+
+    def __init__(self, container: VoiceContainer, send: SendJson) -> None:
+        self.c, self.send = container, send
+        self.inner: LiveSession | RealtimeSession | None = None
+
+    async def handle(self, msg: dict) -> None:
+        if self.inner is None:
+            if msg.get("event") != "start":
+                return  # "connected" comes first; nothing to do yet
+            call_id = self.c.tokens.consume(msg["start"].get("customParameters", {}).get("token"))
+            if call_id is None:
+                raise PermissionError("invalid or expired stream token")
+            rec = await self.c.store.get_call(call_id)
+            if rec is not None and rec.mode == "live" and self.c.live is not None:
+                self.inner = LiveSession(
+                    connector=self.c.live, store=self.c.store, telephony=self.c.telephony,
+                    tokens=_OneToken(call_id), finalizer=self.c.finalizer, send=self.send,
+                    owner=self.c.settings.owner_name)
+            else:
+                self.inner = self.c.new_realtime_session(self.send, tokens=_OneToken(call_id))
+        await self.inner.handle(msg)
+
+    async def close(self) -> None:
+        if self.inner is not None:
+            await self.inner.close()
 
 
 def build_container(
@@ -151,6 +204,8 @@ def build_container(
         simple=SimpleFlow(settings, store, brain),
         outbound=outbound,
         availability=Availability(store),
+        live=GeminiLiveConnector(settings.gemini_api_key, settings.gemini_live_model)
+        if getattr(settings, "live_calls", False) else None,
     )
 
 
