@@ -20,6 +20,7 @@ import time
 import wave
 import zipfile
 from array import array
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,3 +208,95 @@ def export_dataset(out: Path | None = None, root: Path | None = None) -> Path:
         out.unlink(missing_ok=True)
         raise SystemExit("No good clips to export yet: record and run check first.")
     return out
+
+
+# ---- evaluate: after training, who would Jarvis miss, and what would wake it by mistake? -----
+
+Scorer = Callable[[Path], float]  # a clip -> the highest wake score over it (0..1)
+FRAME = 1280  # openWakeWord reads 80 ms frames of 16 kHz audio
+
+
+@dataclass
+class SpeakerScore:
+    name: str
+    heard: int = 0
+    positives: int = 0
+    false_wakes: int = 0
+    negatives: int = 0
+    missed: list[str] = field(default_factory=list)
+    woke_on: list[str] = field(default_factory=list)
+
+    @property
+    def heard_share(self) -> float:
+        return self.heard / self.positives if self.positives else 0.0
+
+
+def evaluate(score: Scorer, threshold: float = 0.5, root: Path | None = None) -> list[SpeakerScore]:
+    """Run every good clip through the wake word (with the verifier, if trained) and count."""
+    root = root or voices_dir()
+    results = []
+    for rep in check(root):
+        bad = {c.path for c in rep.bad}
+        out = SpeakerScore(rep.name)
+        for kind in ("positive", "negative"):
+            for clip in sorted((root / rep.name / kind).glob("*.wav")):
+                if clip in bad:
+                    continue
+                woke = score(clip) >= threshold
+                if kind == "positive":
+                    out.positives += 1
+                    out.heard += woke
+                    if not woke:
+                        out.missed.append(clip.name)
+                else:
+                    out.negatives += 1
+                    out.false_wakes += woke
+                    if woke:
+                        out.woke_on.append(clip.name)
+        results.append(out)
+    return results
+
+
+def evaluate_text(results: list[SpeakerScore]) -> str:
+    if not results:
+        return "No clips to test: record first."
+    lines = []
+    for r in results:
+        lines.append(f"{r.name}: heard {r.heard}/{r.positives} 'Hey Jarvis' ({r.heard_share:.0%}), "
+                     f"woke by mistake on {r.false_wakes}/{r.negatives} other clips")
+        if r.missed:
+            lines.append(f"   missed: {', '.join(r.missed[:5])}{' ...' if len(r.missed) > 5 else ''}")
+        if r.woke_on:
+            lines.append(f"   woke on: {', '.join(r.woke_on[:5])}")
+    weak = [r.name for r in results if r.positives and r.heard_share < 0.75]
+    noisy = [r.name for r in results if r.false_wakes]
+    if weak:
+        lines.append(f"Hard to hear: {', '.join(weak)}. Record more clips for them and train again, "
+                     "or lower WAKE_VERIFIER_THRESHOLD a little.")
+    if noisy:
+        lines.append("It woke on other speech: raise WAKE_THRESHOLD a little, or record more 'other' clips.")
+    if not weak and not noisy:
+        lines.append("Looks good: everyone is heard and nothing else wakes it.")
+    lines.append("(These are the clips it was trained on, so real life will be a little worse.)")
+    return "\n".join(lines)
+
+
+def openwakeword_scorer(model: str, verifier: str | None, verifier_threshold: float) -> Scorer:
+    """The real thing: the same openWakeWord model (and verifier) Jarvis listens with."""
+    import numpy as np
+
+    from app.desktop.wakeword import OpenWakeWordDetector
+
+    oww = OpenWakeWordDetector(model, verifier=verifier, verifier_threshold=verifier_threshold)._model
+
+    def score(path: Path) -> float:
+        _, _, samples = read_clip(path)
+        audio = np.frombuffer(samples.tobytes(), dtype=np.int16)
+        oww.reset()
+        best = 0.0
+        for start in range(0, len(audio) - FRAME + 1, FRAME):
+            scores = oww.predict(audio[start:start + FRAME])
+            best = max(best, max(scores.values(), default=0.0))
+        return float(best)
+
+    return score
