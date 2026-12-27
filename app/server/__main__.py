@@ -41,6 +41,22 @@ def check(settings) -> list[str]:
     return lines
 
 
+async def _tell(text: str) -> None:
+    """A start/stop message to the owner's Telegram (app/server/lifecycle.py); never fatal."""
+    from app.server import lifecycle
+    from app.tools import telegram
+
+    log.info(text)
+    if not lifecycle.wanted() or not (telegram.token() and telegram.chat_id()):
+        return
+    try:
+        sent = await telegram.send_text(text)
+        if "error" in sent:
+            log.warning("start/stop message not sent: %s", sent["error"])
+    except Exception as exc:
+        log.warning("start/stop message not sent: %s", exc)
+
+
 async def _heartbeat(stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
@@ -54,7 +70,7 @@ async def main(stop: asyncio.Event | None = None) -> None:
     from app.brain import load_brain
     from app.config import get_settings
     from app.desktop import call_server
-    from app.server import reminder_runner
+    from app.server import lifecycle, reminder_runner
     from app.tools import telegram
 
     settings = get_settings()
@@ -83,6 +99,7 @@ async def main(stop: asyncio.Event | None = None) -> None:
 
         tasks.append(asyncio.create_task(serve(settings, brain_handle_text(brain))))
     log.info("Jarvis server is running. Stop it with Ctrl+C (or: sudo systemctl stop jarvis).")
+    await _tell(lifecycle.started())
 
     await stop.wait()
     log.info("stopping...")
@@ -97,6 +114,7 @@ async def main(stop: asyncio.Event | None = None) -> None:
             await scheduler.stop()
         except Exception:
             pass
+    await _tell(lifecycle.stopped())
     log.info("stopped")
 
 
