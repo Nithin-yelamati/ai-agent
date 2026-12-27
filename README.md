@@ -198,8 +198,11 @@ python -m app.desktop                       # 4. hands-free: say "hey jarvis", t
    - "call Hemanth at 6 pm and ask if he's free" (saved as a one-off routine; runs at 6)
    - "call me in 10 minutes to check the oven" (your phone rings)
 4. Call results come back to the same chat.
+5. Quick commands answer instantly, with no AI call: `/status` (is it running, where, what's on), `/reminders`,
+   `/version`, `/help`.
 
-Jarvis has to be running on the laptop for this (see "Known limits"). Only your own chat is answered.
+Jarvis has to be running on the laptop for this, or on an always-on machine in server mode
+([docs/SERVER_MODE.md](docs/SERVER_MODE.md)). Only your own chat is answered.
 
 ## Phone calls from the laptop (Twilio)
 
