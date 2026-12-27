@@ -56,3 +56,53 @@ def report_line(summary: dict | None, mode: str = "") -> str:
     if summary["replies"] == 1:
         return f"⏱ The reply took {summary['median']:.1f} s{extra}"
     return f"⏱ Replies took about {summary['median']:.1f} s (slowest {summary['slowest']:.1f} s{extra})"
+
+
+def by_mode(records: Iterable) -> dict[str, dict]:
+    """Median of the per-call medians for each call mode (live / realtime / simple)."""
+    groups: dict[str, list[float]] = {}
+    for rec in records:
+        waited = ((rec.result or {}).get("data") or {}).get("reply_delay")
+        if waited:
+            groups.setdefault(rec.mode, []).append(waited["median"])
+    return {mode: {"calls": len(v), "median": round(median(v), 2)} for mode, v in sorted(groups.items())}
+
+
+def table(records: Iterable) -> list[str]:
+    """One line per measured call, slowest first, then a line per mode."""
+    records = list(records)
+    rows = []
+    for rec in records:
+        waited = ((rec.result or {}).get("data") or {}).get("reply_delay")
+        if waited:
+            rows.append((waited["median"], f"{waited['median']:>5.1f} s  (slowest {waited['slowest']:.1f} s, "
+                                           f"{waited['replies']} replies)  {rec.mode:<8} {rec.to_number}  "
+                                           f"{str(rec.created_at)[:16]}"))
+    if not rows:
+        return ["No measured calls yet: make a call (the delay meter came in with the Gemini Live change)."]
+    lines = [row for _, row in sorted(rows, reverse=True)]
+    lines.append("")
+    for mode, stats in by_mode(records).items():
+        lines.append(f"{mode}: about {stats['median']:.1f} s per reply over {stats['calls']} call(s)")
+    return lines
+
+
+def main() -> None:  # pragma: no cover - needs Firestore
+    import asyncio
+
+    from app.config import get_settings
+
+    settings = get_settings()
+    if not settings.use_firestore:
+        print("Call history lives in Firestore (USE_FIRESTORE=true). Without it, each call's delay is only "
+              "in its Telegram report.")
+        return
+    from app.db.call_store import FirestoreCallStore
+    from app.db.firebase import get_firestore
+
+    store = FirestoreCallStore(get_firestore(settings))
+    print("\n".join(table(asyncio.run(store.list_calls("assistant", limit=20)))))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
