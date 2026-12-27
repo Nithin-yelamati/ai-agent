@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from app.config import Settings
 from app.contracts import Brain, CallContext, CallResult
 from app.db.call_store import CallRecord, CallStore
+from app.voice import latency
 from app.voice.languages import Language, get_language
 from app.voice.twilio_rest import Telephony
 from app.voice.twiml import say_hangup_twiml
@@ -176,6 +177,9 @@ class CallFinalizer:
             except Exception:
                 log.exception("summarize failed for %s", call_id)
                 result = CallResult(summary="Call ended but the summary failed.", outcome="failed")
+        waited = latency.summarize(turns)
+        if waited:
+            result.data = {**result.data, "reply_delay": waited}
         await self.store.save_result(call_id, result)
         await self.store.update_call(call_id, status=status)
         await self._report(rec, result)
@@ -185,7 +189,8 @@ class CallFinalizer:
         if rec.report_via == "telegram":  # free, and it reaches the phone wherever the owner is
             from app.tools import telegram
 
-            sent = await telegram.send_text(f"📞 {result.summary}")
+            line = latency.report_line(result.data.get("reply_delay"), rec.mode)
+            sent = await telegram.send_text(f"📞 {result.summary}" + (f"\n{line}" if line else ""))
             if "error" in sent:
                 log.warning("telegram report failed for %s: %s", rec.call_id, sent["error"])
             return
