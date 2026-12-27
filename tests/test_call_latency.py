@@ -123,3 +123,26 @@ def test_report_line_reaches_telegram(monkeypatch):
     asyncio.run(scenario())
     assert sent == ["📞 He is free at 6.\n⏱ The reply took 1.2 s, live"]
 
+
+
+def test_realtime_call_turns_carry_the_delay():
+    from app.voice.calls import OutboundRequest
+    from app.voice.stt import Transcript
+    from tests.test_calls import make, start_msg
+
+    c, tel, stt, tts = make()
+
+    async def scenario():
+        rec_ = await c.outbound.place_call(OutboundRequest(to="+919000000000", task="Did you eat?"))
+        token = (await c.answer(rec_.call_id)).split('value="')[1].split('"')[0]
+        s = c.new_realtime_session(lambda m: asyncio.sleep(0))
+        await s.handle(start_msg(token))
+        await s.wait_idle()
+        await stt.session.on_event(Transcript("Yes I ate", is_final=True, speech_final=True))
+        await s.wait_idle()
+        turns = await c.store.get_turns(rec_.call_id)
+        opening, answer, reply = turns[0], turns[1], turns[2]
+        assert opening.delay is None and answer.delay is None
+        assert reply.role == "assistant" and reply.delay is not None and 0 <= reply.delay < 1
+
+    asyncio.run(scenario())
