@@ -288,11 +288,13 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 
 **Nithin**
 - [x] notify-when-done: SKILL.md, script, tests, certificate fix (#75, #76)
-- [ ] notify-when-done: real test with Telegram, and a Telugu `--call` with Twilio
+- [ ] notify-when-done: real test with Telegram, and a Telugu `--call` with Twilio (Telegram part done by Jai on
+      23 and 26 Dec; the call needs `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`, empty on 26 Dec)
 - [ ] Create the Agensi account and list notify-when-done for free
 - [x] notify-when-done v2: guided setup, test command, plain-English errors, Telugu/Hindi call wording
 - [x] Skill 2, telugu-reminder-call: SKILL.md, script, tests
-- [ ] Skill 2: real test call, then list free
+- [ ] Skill 2: real test call, then list free (26 Dec: the `--dry-run` plan works and is the listing screenshot;
+      the call needs the Twilio keys)
 
 **Jai Surya**
 - [x] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots

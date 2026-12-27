@@ -127,7 +127,8 @@ number.
 **Requirements (short):** Python 3.9+. Your own Twilio account and number (each call costs a little Twilio credit).
 Optional: Telegram, through notify-when-done.
 
-**Screenshots:** still to take, after the real test call: the `--dry-run` plan, and the reminder list.
+**Screenshots:** `skills/screenshots/telugu-reminder-call-plan.png` (the `--dry-run` plan, from a real run; its
+"Twilio isn't set up yet" note is left out). Still to take after the real test call: the reminder list.
 
 ---
 
