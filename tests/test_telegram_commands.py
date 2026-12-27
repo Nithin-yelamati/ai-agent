@@ -82,3 +82,21 @@ def test_status_reads_real_settings(monkeypatch):
     monkeypatch.setenv("JARVIS_ROLE", "server")
     text = run(tc.run("/status"))
     assert text.startswith("✅ Jarvis is running on the server")
+
+
+def test_version_reads_the_last_commit(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / "a.txt").write_text("x")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Server: first")
+    assert tc.code_version(tmp_path).endswith(": Server: first")
+
+
+def test_version_outside_git(tmp_path):
+    assert tc.code_version(tmp_path) == "unknown (not a git folder)"
+    assert "/version" in run(tc.help_text())
