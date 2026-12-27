@@ -28,6 +28,7 @@ from app.contracts import CallContext, Turn
 from app.db.call_store import CallStore
 from app.voice.calls import CallFinalizer, context_from_record
 from app.voice.languages import Language, get_language
+from app.voice.latency import ReplyClock
 from app.voice.phone_audio import pcm24k_to_ulaw8k, ulaw8k_to_pcm16k
 from app.voice.security import StreamTokens
 from app.voice.twilio_rest import Telephony
@@ -199,6 +200,8 @@ class LiveSession:
         self._pump: asyncio.Task | None = None
         self._timers: list[asyncio.Task] = []
         self._text = {"user": [], "assistant": []}
+        self._clock = ReplyClock()
+        self._reply_delay: float | None = None
         self._pending_marks: set[str] = set()
         self._mark_seq = 0
         self._hangup_requested = False
@@ -280,10 +283,14 @@ class LiveSession:
 
     async def _on_event(self, event: LiveEvent) -> None:
         if isinstance(event, LiveAudio):
+            delay = self._clock.first_sound()
+            if delay is not None:
+                self._reply_delay = delay
             await self._play(pcm24k_to_ulaw8k(event.pcm24k))
         elif isinstance(event, LiveText):
             if event.role == "user":
                 await self._flush_role("assistant")  # they spoke: what Jarvis said before is a turn
+                self._clock.heard()
             self._text[event.role].append(event.text)
         elif isinstance(event, LiveInterrupted):
             self._pending_marks.clear()
@@ -320,7 +327,10 @@ class LiveSession:
         text = "".join(self._text[role]).strip()
         self._text[role] = []
         if text and self.ctx is not None:
-            turn = Turn(role=role, text=" ".join(text.split()))
+            delay = None
+            if role == "assistant":
+                delay, self._reply_delay = self._reply_delay, None
+            turn = Turn(role=role, text=" ".join(text.split()), delay=delay)
             self.history.append(turn)
             await self.store.add_turn(self.ctx.call_id, turn)
 
