@@ -357,10 +357,11 @@ def http(url: str, data: dict | None = None, headers: dict | None = None, json_b
 def gemini(prompt: str, request=http) -> str:
     """One Gemini answer as text, or "" on any problem (the call then ends politely)."""
     model = env("GEMINI_MODEL") or DEFAULT_MODEL
-    url = (f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent"
-           f"?key={urllib.parse.quote(env('GEMINI_API_KEY'))}")
-    out = request(url, json_body={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                                  "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}})
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent"
+    # The key goes in a header, not the URL: URLs end up in logs and error messages.
+    out = request(url, headers={"x-goog-api-key": env("GEMINI_API_KEY")},
+                  json_body={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                             "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}})
     try:
         return out["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, TypeError):

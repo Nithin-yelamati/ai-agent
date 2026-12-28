@@ -229,12 +229,13 @@ def test_gemini_reads_the_text(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     seen = {}
 
-    def request(url, json_body=None, **kw):
-        seen.update(url=url, body=json_body)
+    def request(url, json_body=None, headers=None, **kw):
+        seen.update(url=url, body=json_body, headers=headers)
         return {"candidates": [{"content": {"parts": [{"text": '{"say":"hi"}'}]}}]}
 
     assert caller.gemini("hello", request) == '{"say":"hi"}'
-    assert ":generateContent?key=k" in seen["url"] and seen["body"]["contents"][0]["parts"][0]["text"] == "hello"
+    assert seen["url"].endswith(":generateContent") and "key" not in seen["url"]  # never in the URL
+    assert seen["headers"] == {"x-goog-api-key": "k"} and seen["body"]["contents"][0]["parts"][0]["text"] == "hello"
     assert caller.gemini("x", lambda *a, **k: {"error": "boom"}) == ""
 
 
