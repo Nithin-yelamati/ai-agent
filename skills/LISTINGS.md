@@ -228,3 +228,62 @@ folders too.
 **Requirements (short):** Python 3.9+.
 
 **Screenshots:** `skills/screenshots/organize-downloads-preview.png`, `skills/screenshots/organize-downloads-apply-undo.png`
+
+---
+
+## 5. ai-phone-caller
+
+**Name** (60 max): AI Phone Caller in Telugu, Hindi or English
+
+**Summary** (300 max): Your agent makes a real phone call in Telugu, Hindi or English: an AI asks your questions,
+listens, asks again if it didn't hear, and sends you the answers. Fixed questions or a natural back-and-forth with
+Gemini. Uses your own Twilio account.
+
+**What it does**
+
+- Calls one person (up to 5, one after another) and asks your questions in Telugu, Hindi or English
+- Listens to each answer with Twilio speech recognition and asks once more if nobody spoke
+- Holds a natural conversation with --ai: answers "who is this?", asks follow-ups and ends once it has what you need
+- Sends you the answers in the terminal, as a saved file and on Telegram
+- Lets you rehearse the whole call in the terminal with --dry-run before anyone is called
+- Says it is an AI calling on your behalf, and never asks for OTPs, passwords or bank details
+
+**Who it's for:** People checking on parents or grandparents · Freelancers and small clinics confirming appointments
+· Families who speak Telugu or Hindi · Busy people who need a quick answer from someone
+
+**Categories:** Productivity · Automation · Personal
+
+**Description**
+
+Say "call Amma and ask if she took her evening tablets" and get the answer without making the call yourself. Your
+agent writes the question in Telugu (or Hindi or English), shows you the plan, and an AI phones her. It introduces
+itself as an AI assistant calling on your behalf, asks, listens, asks again if it didn't hear, thanks her and hangs
+up. You get her answer in the terminal, in a saved file and on Telegram.
+
+**Two ways to talk**
+- Fixed questions (no AI key needed): up to 6, asked one by one.
+- Natural conversation with --ai and a free Gemini key: it answers questions back, asks follow-ups and ends once it
+  has what you asked for, in at most 8 turns.
+
+**Built to be safe**
+- Plan first: the agent shows who, which number and the exact questions, and calls only after you say yes.
+- Every request from Twilio is checked against Twilio's signature and a secret key, so nobody else can drive the call.
+- At most 5 people per run: it is for people you know, not for campaigns.
+- Calls stop after 6 minutes at most, and Ctrl+C hangs up.
+- Your Twilio token is never printed.
+
+**Setup:** one command (`caller.py setup`) asks for your Twilio Account SID, auth token (hidden), Twilio number and
+the name the AI should say. Install cloudflared once (free) so Twilio can reach your computer during the call.
+
+**Network:** Twilio, a temporary Cloudflare tunnel during the call, Gemini only with --ai, and Telegram if set up.
+
+**Requirements:** Python 3.9 or newer, standard library only. cloudflared (free) or your own public address. Windows,
+macOS or Linux.
+
+**Requirements (short):** Python 3.9+. Your own Twilio account and number (each call costs a little Twilio credit).
+cloudflared. Optional: a free Gemini key.
+
+**Screenshots:** `skills/screenshots/ai-phone-caller-en-IN.png` (a `--dry-run` practice call, from a real run).
+
+**Before listing it paid:** make one real call to your own phone (`caller.py call --to +91<you> --question "Can you
+hear me?"`) and one with `--ai`.
