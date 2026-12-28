@@ -289,6 +289,8 @@ Parts of Jarvis packaged as agent skills (SKILL.md standard), in `skills/`:
   reads the reminder twice in Telugu, Hindi or English, now or at a set time, with a retry.
 - **ai-phone-caller**: "call Amma and ask if she took her tablets". An AI phones the person in Telugu,
   Hindi or English, asks your questions (or chats naturally with `--ai`), listens and sends you the answers.
+- **pariksha-pr-review**: "review my branch before I merge". The agent version of Pariksha: bug,
+  security and quality passes plus a strict verifier, a risk level, and inline comments on the GitHub PR.
 
 We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-to: [skills/README.md](skills/README.md).
 
@@ -303,6 +305,8 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
       the call needs the Twilio keys)
 - [x] Skill 5, ai-phone-caller: script (questions or `--ai` chat, signed Twilio webhooks, tunnel), SKILL.md, tests
 - [ ] Skill 5: one real call to your own phone (and one with `--ai`), then list it
+- [x] Skill 6, pariksha-pr-review: script (diff, risk signals, verify, report, posting), SKILL.md, tests
+- [ ] Skill 6: try it on a real PR here, then list it
 
 **Jai Surya**
 - [x] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots
