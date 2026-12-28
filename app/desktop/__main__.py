@@ -356,6 +356,15 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
                                options=options, on_status=on_status,
                                keyterm_source=contact_keyterm_source(brain) if voice_in else None)
     assistant.store = await _make_store(settings, assistant.ctx.call_id, lang.code)
+    from app.desktop import live_laptop
+
+    if voice_in and live_laptop.enabled() and settings.gemini_api_key:  # VOICE_ENGINE=live: natural conversation
+        import os as _os
+
+        connector = live_laptop.LaptopLiveConnector(settings.gemini_api_key, settings.gemini_live_model,
+                                                    voice=_os.environ.get("LIVE_VOICE", "").strip())
+        assistant.live = live_laptop.LaptopLive(assistant, connector, owner=settings.owner_name)
+        log.info("voice: Gemini Live for conversations (%s)", settings.gemini_live_model)
     from app.desktop import panel
 
     try:  # Jarvis's own window (tray: Open Jarvis); the voice works the same without it

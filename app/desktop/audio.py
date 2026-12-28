@@ -24,6 +24,8 @@ _levels: deque[tuple[float, int]] = deque(maxlen=125)
 LEVEL_WINDOW = 10.0
 
 
+CURRENT_MIC: dict = {"name": ""}  # the microphone open now (Live mode: a headset may talk over Jarvis)
+
 def mic_stats() -> dict | None:
     """How the microphone has sounded lately, or None if no microphone has been opened."""
     if not _levels:
@@ -118,7 +120,8 @@ def _open_stream(sd, device, callback):
             try:
                 stream = sd.RawInputStream(samplerate=MIC_SAMPLE_RATE, blocksize=FRAME_SAMPLES, channels=1,
                                            dtype="int16", device=twin, extra_settings=settings, callback=callback)
-                log.info("microphone: %s (WASAPI, %s mode)", sd.query_devices(twin)["name"], mode)
+                CURRENT_MIC["name"] = sd.query_devices(twin)["name"]
+                log.info("microphone: %s (WASAPI, %s mode)", CURRENT_MIC["name"], mode)
                 return stream
             except Exception:
                 log.warning("microphone: %s mode didn't open; using the plain one", mode, exc_info=True)
