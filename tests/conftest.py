@@ -42,6 +42,9 @@ def no_real_browser_in_front(monkeypatch):
     except ImportError:  # pragma: no cover
         return
     monkeypatch.setattr(browser, "_foreground_browser", lambda: None)
+    from app.tools import files
+
+    monkeypatch.setattr(files, "explorer_folder", lambda: None)  # never the File Explorer window on the screen
     monkeypatch.setattr(browser, "default_browser", lambda: None)  # never this laptop's real setting
     monkeypatch.setattr(browser, "open_browsers", lambda: [])  # nor its real windows
     monkeypatch.setattr(browser, "_profiles_to_ask", lambda name: [])  # nor its real profiles

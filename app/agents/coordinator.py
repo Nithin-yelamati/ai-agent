@@ -329,6 +329,17 @@ def only_these(calls: list, said: str) -> list:
     return picked
 
 
+_INDIC = re.compile(r"[\u0900-\u097F\u0C00-\u0C7F]")  # Devanagari, Telugu
+
+
+def wrong_script(reply: str, said: str, language: str) -> bool:
+    """An English conversation, said in English, answered mostly in Telugu or Hindi letters."""
+    if not language.startswith("en") or _INDIC.search(said or ""):
+        return False
+    letters = [c for c in reply or "" if c.isalpha()]
+    return bool(letters) and sum(1 for c in letters if _INDIC.match(c)) / len(letters) > 0.3
+
+
 def step_words(tool: str, result) -> str:
     """A workflow step's result in a few spoken words, when there is no fixed sentence for it."""
     if tool == "get_weather" and isinstance(result, dict) and result.get("place"):
@@ -644,6 +655,9 @@ def address_rule(owner: str, address: str) -> str:
     return (f'\n- Call {owner} "{address}" now and then (a greeting, a question, after something big), not in every '
             f"reply; never by their name. In Telugu write it సర్, in Hindi सर. Use {owner}'s name only when speaking "
             "to someone else.")
+
+
+STEP_LOOK = 0.25  # seconds between looks at a request that isn't done yet
 
 
 def working_line(language: str) -> str:
@@ -1071,6 +1085,7 @@ class CoordinatorBrain:
     # job finishes in the background. Normal answers take 1-6 s; 20 s of silence felt broken (Jai Surya),
     # so after 8 s the owner hears "On it" and the result is announced when it's done.
     quick_seconds = 8.0
+    early_step_seconds = 1.5  # a step said this soon once it's under way ("Finding lofi music on YouTube.")
 
     def _address(self) -> str:
         return f", {self.owner_address}" if self.owner_address else ""
@@ -1079,23 +1094,44 @@ class CoordinatorBrain:
         """Talker / doer: a quick answer is spoken as usual; a slow one gets "On it, sir" at once
         while the work goes on, and its result is announced when it's done. While it runs, what
         the owner says next goes into its Inbox."""
+        from app.agents.narrate import STEP_SAY, Narrator
+
         inbox = Inbox()
-        task = asyncio.create_task(self._owner_reply(ctx, history, user_text, inbox))
+        narrator = Narrator(ctx.language or "en-IN", self._say_step)
+        token = STEP_SAY.set(narrator)  # the task copies this: its steps are said (app/agents/narrate.py)
+        try:
+            task = asyncio.create_task(self._owner_reply(ctx, history, user_text, inbox))
+        finally:
+            STEP_SAY.reset(token)
         handed_off = False
         try:
-            done, _ = await asyncio.wait({task}, timeout=self.quick_seconds)
-            if task in done:
-                yield task.result()
-                return
+            started = time.monotonic()
+            while True:  # done, or 8 s gone, or a step under way for a while: then it's said (28 Dec: 8 s silences)
+                elapsed = time.monotonic() - started
+                done, _ = await asyncio.wait({task}, timeout=max(0.0, min(STEP_LOOK, self.quick_seconds - elapsed)))
+                if task in done:
+                    yield task.result()
+                    return
+                elapsed = time.monotonic() - started
+                if elapsed >= self.quick_seconds or (narrator.latest and elapsed >= self.early_step_seconds):
+                    break
             self._background.add(task)
             self._inboxes[ctx.call_id] = inbox
             self._jobs[ctx.call_id] = task
             task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
-            yield working_line(ctx.language)
+            yield narrator.go_live(working_line(ctx.language))  # "Finding lofi on YouTube." rather than "One moment."
         finally:
             if not handed_off and not task.done():
                 task.cancel()  # interrupted before we said "on it": drop it, like before
+
+    def _say_step(self, text: str, language: str) -> None:
+        """A step of a background request, said as it starts ("Sending the message to Nithin.")."""
+        out = self.announce(text, language) if self.announce else None
+        if asyncio.iscoroutine(out):
+            saying = asyncio.ensure_future(out)
+            self._announcing.add(saying)
+            saying.add_done_callback(self._announcing.discard)
 
     def _close_inbox(self, call_id: str, inbox: Inbox) -> None:
         inbox.closed = True
@@ -1281,13 +1317,29 @@ class CoordinatorBrain:
             if checked != reply:
                 log.warning("not said, nothing had run: %r", reply[:100])
                 return checked
-        if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
+        if _asked_now(result) and not re.search(r"[?？]", reply):  # "Close Spotify? Unsaved work may be lost." asks
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
             if _SAYS_SENT.search(reply):
                 reply = _confirmations(result)[-1]["question"]
             else:
                 reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
+        if wrong_script(reply, user_text, ctx.language or "en-IN"):
+            reply = await self._in_english(coordinator, reply)
         return reply
+
+    async def _in_english(self, coordinator, reply: str) -> str:
+        """26 Dec: asked in English, the reply came in Telugu ("మీరు ఏ ప్రొఫైల్ కావాలో చెప్పండి")."""
+        log.warning("reply in the wrong language, said again in English: %r", reply[:80])
+        try:
+            out = await coordinator.llm.generate(
+                system="Translate the assistant's reply into plain spoken English. Keep names and numbers. "
+                       "Reply with the translation only.", tools=[],
+                messages=[LLMMessage(role="user", content=reply)])
+            text = (out.text or "").strip()
+            return text if text and not wrong_script(text, "", "en-IN") else reply
+        except Exception:
+            log.debug("couldn't put the reply into English", exc_info=True)
+            return reply
 
     def _told_at_once(self, ctx: CallContext, pending: dict, applied: dict, inbox: Inbox | None) -> str | None:
         """The outcome of a yes in the tool's own words, no model in between; None if there's more to do or explain."""

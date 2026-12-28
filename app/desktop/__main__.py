@@ -280,6 +280,9 @@ async def run(args: argparse.Namespace, settings: Settings, controls=None, extra
         from app.desktop.offline import OfflineFallbackBrain
 
         brain = OfflineFallbackBrain(brain)
+    from app.desktop import phone_companion
+
+    phone_companion.register(getattr(controls, "stop_now", None))  # /laptop, /last, /today, /stop on the phone
     start_telegram_bot(settings, brain)
     if voice_out:
         from app.desktop.audio import NoSpeaker, open_speaker

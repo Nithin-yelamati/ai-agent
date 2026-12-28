@@ -349,6 +349,47 @@ def said_first(text: str) -> str | None:
     return doctor.text(key) if key else None
 
 
+async def _profile(m: re.Match) -> str:
+    """'open Surya profile', 'open Gmail in the Work profile': Chrome (or the browser named) in that profile, with no
+    AI (28 Dec: 17 such requests in a week each waited 2-3 s for it)."""
+    from app.tools import browser
+
+    out = await browser.open_browser_profile(m["profile"].strip(), m["browser"] or "", (m["site"] or "").strip())
+    if out.get("error") and "no " in out["error"].lower() and "profile like" in out["error"]:
+        return None  # "open my Facebook profile": a page on a site, not a browser profile; the AI's
+    if out.get("error"):
+        names = out.get("matches") or out.get("profiles")
+        return f"{out['error']}{' ' + ', '.join(names[:6]) + '.' if names else ''}"
+    where = f"{out['opened'].title()} in the {out['profile']} profile"
+    return f"Opening {m['site'].strip()} in {where}." if m["site"] else f"Opening {where}."
+
+
+async def _profiles(m: re.Match) -> str:
+    """'what profiles do I have': the browser's profiles, said."""
+    from app.tools import browser
+
+    out = await browser.list_browser_profiles(m["browser"] or "")
+    if out.get("error"):
+        return out["error"]
+    names = out["profiles"]
+    using = f" The one I use: {out['using']}." if out.get("using") else ""
+    return f"{out['browser'].title()} has {len(names)} profiles: {', '.join(names)}.{using}"
+
+
+async def _jarvis_window(m: re.Match) -> str:
+    from app.desktop import panel
+
+    out = await panel.open_jarvis_window()
+    return out.get("error") or "Opening my window."
+
+
+async def _jarvis_updates(m: re.Match) -> str:
+    from app.desktop import updates
+
+    out = await updates.check_for_updates()
+    return out.get("say") or out.get("error") or out.get("summary") or "I checked: Jarvis is up to date."
+
+
 async def _went_wrong(m: re.Match) -> str:
     """'what went wrong today': read from the log, no AI needed (and it works when the AI is the thing that went
     wrong). 'show me today's report' also opens the full report."""
@@ -677,6 +718,17 @@ COMMANDS: list[tuple[re.Pattern, Handler]] = [
         r"|(?P<action2>subscribe|follow) (?:to )?(?:this|the) (?:channel|page|account)"), _social),
     (_p(r"(?:show|see|open)(?: me)?(?: the| all)? comments(?: below| on (?:this|the) (?:video|post))?"),
      _comments),  # "read the comments" is read_aloud (through the AI): reading them out, not just opening them
+    # 28 Dec: these waited for the AI every time (profiles 17 times in a week)
+    (_p(r"(?:open|use|switch to|go to) (?:(?P<site>.+?) (?:in|on|with|using) )?(?:the |my )?"
+        r"(?!(?:my|the|your|his|her|their|our|this|that) profile)(?P<profile>[\w.@-]+(?: [\w.@-]+){0,2}?) "
+        r"(?:chrome |brave |edge )?profile(?: (?:in|on) (?P<browser>chrome|brave|edge))?"),
+     _profile),
+    (_p(r"(?:what|which|list|show(?: me)?|tell me)(?: are| all)*(?: the| my)? (?:(?P<browser>chrome|brave|edge) )?"
+        r"profiles(?: (?:do i have|are there|i have))?(?: in (?:chrome|brave|edge))?"), _profiles),
+    (_p(r"(?:open|show)(?: me)? (?:your|the jarvis|jarvis'?s?) (?:window|app|dashboard|panel|home)|"
+        r"open jarvis(?: window| app| dashboard)"), _jarvis_window),
+    (_p(r"(?:check|look) for (?:jarvis |your )?updates|(?:is there|are there) (?:an |any )?updates? for "
+        r"(?:you|jarvis)|are you up to date"), _jarvis_updates),
     (_p(r"switch to (?P<name>.+)|(?P<soft>go to|show(?: me)?) (?P<name2>\S+(?: \S+){0,2})"), _switch),
     (_p(r"(?:open|launch|start) (?:the )?(?P<browser>brave|chrome|google chrome|edge|firefox)(?: browser)?"
         r"(?:,? and| then)(?: then)? (?:open|go to) (?P<site>.+)"), _site_in_browser),
@@ -697,7 +749,8 @@ FAST: frozenset = frozenset({_time, _date, _volume, _volume_full, _louder, _quie
                              _seek, _replay,
                              _browser_key, _brightness, _brighter, _dimmer, _battery, _pause_listening,
                              _self_check, _went_wrong, _whatsapp, _submit,
-                             _check_laptop, _virus_scan, _settings,
+                             _check_laptop, _virus_scan, _settings, _profile, _profiles, _jarvis_window,
+                             _jarvis_updates,
                              _screenshots, _count_files, _play_nth, _play_short, _video_mute, _clear_typed})
 
 
@@ -707,8 +760,9 @@ _TE_DO = r"(?:చేయి|చేయండి|చెయ్యి|చెయ్య
 _HI_DO = r"(?:करो|कर दो|कीजिए|करिए)"
 _TE_THAT = r"(?:(?:అది|ఇది|ఆ|ఈ) )?(?:(?:వీడియో|పేజీ|పేజ్|యూట్యూబ్|వాట్సాప్)(?:ని|ను|లో)? )?"  # 'అది వీడియోని స్క్రోల్ అప్'
 SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
-    (r"(?:వాల్యూమ్|సౌండ్) (?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
-    (r"(?:వాల్యూమ్|సౌండ్) (?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")", "volume down"),
+    (r"(?:వాల్యూమ్|సౌండ్|వాయిస్) (?:కొంచెం )?(?:పెంచు|పెంచండి|ఎక్కువ " + _TE_DO + ")", "volume up"),
+    (r"(?:వాల్యూమ్|సౌండ్|వాయిస్) (?:కొంచెం )?(?:తగ్గించు|తగ్గించండి|తగ్గియండి|తగ్గించేయండి|తక్కువ " + _TE_DO + ")",
+     "volume down"),
     (r"(?:మ్యూట్|అన్‌?మ్యూట్) " + _TE_DO, "mute"),
     (r"(?:వాట్సాప్|వాట్సప్|వాట్సాప్‌|[Ww]hats[Aa]pp)(?:ని|ను)? (?:ఓపెన్ " + _TE_DO + "|తెరువు|తెరవండి)", "open whatsapp"),  # noqa: E501
     (r"(?:व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|[Ww]hats[Aa]pp) (?:खोलो|खोल दो|खोलिए|ओपन " + _HI_DO + ")", "open whatsapp"),
@@ -779,7 +833,7 @@ SPOKEN_FAST = [(re.compile(rf"^(?:{p})$"), english) for p, english in [
     *[(rf"(?:{hi})(?: बटन)? (?:दबाओ|दबा दो|(?:क्लिक) {_HI_DO})", f"click {en}") for hi, en in
       [("पोस्ट", "post"), ("कमेंट", "comment"), ("सेंड", "send"), ("रिप्लाई", "reply"), ("सबमिट", "submit")]],
 ]]
-_SPOKEN_FILLER = re.compile(r"^(?:(?:జార్విస్|जार्विस|jarvis)[,.!? ]*)?(?:ఇప్పుడు|अब|now)?\s*"
+_SPOKEN_FILLER = re.compile(r"^(?:(?:జార్విస్|जार्विस|jarvis)[,.!? ]*)?(?:ఇప్పుడు|నౌ|अब|now)?\s*"
                             r"|[,.!?। ]*(?:జార్విస్|जार्विस|jarvis)?[,.!?। ]*$",
                             re.I)
 DONE_IN = {"te-IN": "సరే, అయిపోయింది.", "hi-IN": "ठीक है, हो गया।"}
@@ -858,7 +912,7 @@ _NTH_SAID = {"ఫస్ట్": 1, "మొదటి": 1, "ఒకటో": 1, "స
              "पहला": 1, "पहली": 1, "फर्स्ट": 1, "फ़र्स्ट": 1, "दूसरा": 2, "दूसरी": 2, "सेकंड": 2, "तीसरा": 3, "तीसरी": 3,  # noqa: E501
              "थर्ड": 3, "चौथा": 4, "चौथी": 4, "पांचवा": 5, "पांचवीं": 5, "पाँचवाँ": 5}
 _NTH_VIDEO = re.compile(
-    r"^(?:ప్లే\S*\s+|प्ले\s+)?(?P<o>" + "|".join(sorted(_NTH_SAID, key=len, reverse=True)) + r")\s*"
+    r"^(?:ప్లే\S*\s+|प्ले\s+)?(?:ది\s+|द\s+)?(?P<o>" + "|".join(sorted(_NTH_SAID, key=len, reverse=True)) + r")\s*"
     r"(?:వీడియో|वीडियो)(?:ని|ను|ది)?(?:\s+(?:ప్లే\s*\S*|పెట్టు|పెట్టండి|ఓపెన్\s*\S*|చూపించు|चलाओ|चला दो|"
     r"प्ले\s*\S*(?: दो)?|लगाओ|खोलो))?$")
 _NTH_WORD = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth"}

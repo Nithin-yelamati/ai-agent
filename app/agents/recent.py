@@ -114,6 +114,30 @@ def note(tool: str, args: dict, result: Any) -> None:
         log.debug("couldn't record what a tool just did", exc_info=True)
 
 
+JUST_DONE = 120.0  # seconds: asking to do it again so soon is a slip (28 Dec)
+_OPENS = {"close_app": ("open_app", "switch_to_app")}  # what undoes a close: then closing again makes sense
+
+
+def _same(a: dict, b: dict) -> bool:
+    def plain(d: dict) -> dict:
+        return {k: str(v).strip().lower() for k, v in (d or {}).items() if v not in (None, "")}
+    return plain(a) == plain(b)
+
+
+def just_did(tool: str, args: dict, within: float = JUST_DONE) -> bool:
+    """Was exactly this done in the last `within` seconds, and not undone since ('open Spotify' after
+    'close Spotify')? 26 Dec: after Spotify was closed, the AI asked "Close Spotify?" twice more."""
+    now, name = clock(), str((args or {}).get("name") or "").strip().lower()
+    for at, did, did_args in reversed(_did):
+        if now - at > within:
+            return False
+        if did in _OPENS.get(tool, ()) and str(did_args.get("name") or "").strip().lower() == name:
+            return False
+        if did == tool and _same(did_args, args):
+            return True
+    return False
+
+
 def look() -> None:
     """What the tools themselves remember, if it changed since the last look (also for what was done without the AI)."""
     try:
