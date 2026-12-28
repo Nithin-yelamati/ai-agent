@@ -86,6 +86,18 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 - [ ] List it on Agensi (`organize-downloads.zip`)
 
 ## Skill 5: ai-phone-caller (Nithin) - built
+## Skill 6: pariksha-pr-review (Nithin) - built
+
+"Review my branch before I merge" / "review PR #42": the agent version of Pariksha. The buyer's own agent
+does the planner, bug, security and quality passes and the verifier; `scripts/pariksha.py` collects the
+diff and risk signals, checks findings point at changed lines, renders the Pariksha report and posts it
+(only when asked). No extra AI key. Folder: `skills/pariksha-pr-review/`.
+
+- [x] Nithin: `scripts/pariksha.py`, SKILL.md (Pariksha's review process), tests
+- [x] Nithin: logo, screenshot from a real run, listing text (`LISTINGS.md` #6)
+- [ ] Nithin: try it on a real PR in this repo with `post --yes`, then list it on Agensi
+
+## Later (after the free listings get users)
 
 "Call Amma and ask if she took her tablets": an AI phones the person in Telugu, Hindi or English, asks
 the questions (or holds a natural chat with `--ai` and Gemini), listens, and reports the answers.
