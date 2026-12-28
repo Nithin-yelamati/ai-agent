@@ -471,11 +471,17 @@ async def play_youtube(query: str = "", browser: str | None = None, result: int 
     except httpx.HTTPError:
         video = None
     _last_youtube.update(query=query, browser=browser, result=result)
+    from app.agents import recent
+
+    recent.drop("link")  # "send the link to Ravi" never means the video before this one
     if video is None:  # couldn't pick one: show the results instead
         used = await _go(YOUTUBE_RESULTS + quote_plus(query), browser)
         return _result({"opened_results_for": query}, browser, used)
-    used = await _go(f"https://www.youtube.com/watch?v={video}", browser)
+    link = f"https://www.youtube.com/watch?v={video}"
+    used = await _go(link, browser)
+    recent.put("link", {"url": link, "of": query})
     out = {"playing": query} if result == 1 else {"playing": query, "result": result}
+    out["link"] = link  # for "... and send the link to Ravi"
     return _result(out, browser, used)
 
 
@@ -765,6 +771,9 @@ async def play_shown_video(number: int = 1, shorts: bool = False) -> dict:
         return {"error": f"I can only see {len(videos)} videos on the screen.",
                 "shown": [v.name[:80] for v in videos]}
     pick = videos[number - 1]
+    from app.agents import recent
+
+    recent.drop("link")  # another video is on now, and its address isn't known
     result = await uia.press(pick)
     if result.did == "gone":  # YouTube redraws its list while a video plays: look again, once
         again = await uia.window_elements()

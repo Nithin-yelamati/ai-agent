@@ -22,7 +22,7 @@ _I = re.IGNORECASE
 
 @dataclass(frozen=True)
 class Follow:
-    kind: str  # again | say_again | same_to | it_to | to_them | undo | nth | close_it | search_there | cancel_all | nickname
+    kind: str  # again | say_again | same_to | it_to | link_to | to_them | undo | nth | close_it | search_there | cancel_all | nickname
     name: str = ""
     text: str = ""
     number: int = 0
@@ -56,6 +56,11 @@ _IT_TO = _all(
     rf"{_GIVE}\s+(?:it|that|this)(?:\s+(?:message|msg|one|thing))?\s+(?:to|with)\s+{_NAME}{_ON_WA}",
     rf"{_NAME}\s?(?:కి|కు)\s+కూడా\s+{_TE_GIVE}", rf"(?:దాన్ని|అది|దీన్ని|ఇది)\s+{_NAME}\s?(?:కి|కు)(?:\s+కూడా)?\s+{_TE_GIVE}",
     rf"{_NAME}\s+को\s+भी\s+{_HI_GIVE}", rf"(?:इसे|उसे|वो|यह|ये)\s+{_NAME}\s+को(?:\s+भी)?\s+{_HI_GIVE}")
+# "Send the link to Nithin in WhatsApp. It has Nithin home." (28 Dec: "the link" was sent as the message)
+_LINK_TO = _all(
+    rf"{_GIVE}\s+(?:the|that|this|its|a)?\s*(?:youtube\s+|video\s+|song\s+|video's\s+|song's\s+)?(?:link|url)(?:\s+(?:of|for)\s+(?:it|that|this|the\s+(?:video|song)))?\s+(?:to|with)\s+{_NAME}{_ON_WA}"
+    r"(?:[,. ]+(?:it\s+has|it's|it\s+is|its|he's|she's|that's|saved\s+as|as|named|called)\s+(?:saved\s+as\s+|named\s+|called\s+)?(?P<really>[^\s,.!?]+(?:\s+[^\s,.!?]+){0,2}))?",
+    rf"{_GIVE}\s+{_NAME}\s+the\s+(?:youtube\s+|video\s+|song\s+)?(?:link|url)(?P<really>){_ON_WA}")
 _TO_THEM = _all(
     r"(?:send|tell|message|text|write)\s+(?:to\s+)?(?:him|her|them)(?:\s+(?:a|the)\s+message)?(?:\s+(?:saying|that))?[,:]?\s+(?P<text>.+)",
     rf"(?:వాడికి|అతనికి|ఆమెకి|వాళ్ళకి)\s+(?P<text>.+?)\s+అని\s+{_TE_GIVE}", rf"(?:उसे|उसको|उन्हें)\s+(?P<text>.+?)\s+{_HI_GIVE}")
@@ -123,9 +128,10 @@ def parse(text: str) -> Follow | None:
         return Follow("nickname", m["nick"].strip(), m["chat"].strip())
     if _ELSEWHERE.search(t):
         return None
-    for kind, patterns in (("same_to", _SAME_TO), ("it_to", _IT_TO)):
+    for kind, patterns in (("same_to", _SAME_TO), ("it_to", _IT_TO), ("link_to", _LINK_TO)):
         if m := _match(patterns, t):
-            name = re.sub(r"^(?:my|the)\s+", "", m["name"].strip(), flags=_I)
+            said = (m["really"] if kind == "link_to" else "") or m["name"]  # "... It has Nithin home": the chat's own name
+            name = re.sub(r"^(?:my|the)\s+", "", said.strip(), flags=_I)
             return None if any(_NOT_A_NAME.match(w) for w in name.split()) else Follow(kind, name)
     if (m := _match(_TO_THEM, t)) and not _TO_BE_WRITTEN.match(m["text"]):
         return Follow("to_them", text=m["text"].strip(" \"'"))

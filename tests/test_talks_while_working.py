@@ -90,6 +90,7 @@ def _brain(reply_after: float, steps: list[tuple[float, str, dict]]):
 
     brain = CoordinatorBrain.__new__(CoordinatorBrain)
     brain._background, brain._inboxes, brain._jobs, brain._announcing = set(), {}, {}, set()
+    brain._narrators = {}
     brain.quick_seconds, brain.early_step_seconds = 0.8, 0.2
     spoken = []
     brain.announce = lambda text, language: spoken.append(text)
@@ -119,6 +120,27 @@ def test_a_quick_request_just_answers():
         return [x async for x in brain._reply_or_background(_ctx(), [], "play lofi")]
 
     assert asyncio.run(go()) == ["Playing lofi music."] and spoken == []
+
+
+def test_the_screen_and_what_are_you_doing_while_it_works_in_the_background(monkeypatch):
+    from app.agents import progress
+
+    seen = []
+    monkeypatch.setattr(progress, "LISTENERS", [lambda kind, text: seen.append((kind, text))])
+    brain, spoken = _brain(0.6, [(0.05, "play_youtube", {"query": "lofi music"})])
+    brain.start_routines, brain.clock, brain.owner_address = lambda: None, __import__("datetime").datetime.now, ""
+
+    async def go():
+        [x async for x in brain._reply_or_background(_ctx(), [], "play lofi")]
+        busy = list(seen)
+        answer = [x async for x in brain.respond(_ctx(), [], "What are you doing?")]
+        await asyncio.sleep(0.7)
+        return busy, answer
+
+    busy, answer = asyncio.run(go())
+    assert busy == [("step", "Finding lofi music on YouTube."), ("busy", "1")]
+    assert answer == ["Still on it. Finding lofi music on YouTube. 0 seconds so far."]
+    assert seen[-1] == ("busy", "0") and brain._narrators == {}  # done: the widget may go
 
 
 def test_a_slow_request_says_its_step_soon_not_after_8_seconds():

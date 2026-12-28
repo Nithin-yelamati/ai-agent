@@ -25,6 +25,7 @@ and `requirements-desktop.txt` (the laptop). The licences were read from each in
 | edge-tts | 7.4.2 | **LGPL-3.0** and MIT | the free voice |
 | miniaudio | 1.73 | MIT | playing the free voice |
 | piper-tts | 1.9.2 | **GPL-3.0-or-later** | Telugu and Hindi voice with no internet |
+| kokoro-onnx (optional) | 0.7.0 | MIT; the model Apache-2.0; needs phonemizer and espeak-ng (**GPL-3.0**) | a more natural English voice, off by default |
 | pycaw | 20251023 | not stated in its package data: **to check** | other apps' volume |
 | pypdf | 7.4.2 | BSD-3-Clause | reading PDFs |
 | psutil | 7.2.2 | BSD-3-Clause | Jarvis's own processor and memory use |

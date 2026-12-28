@@ -2,6 +2,7 @@
 No Windows, no network: the checks and the notifier are faked."""
 
 import asyncio
+import os
 import sys
 
 import pytest
@@ -303,7 +304,8 @@ def test_cancel_stops_the_program_the_shell_started_too(monkeypatch):
         pass
 
     monkeypatch.setattr(when_done, "notify_owner", notify)
-    marker = "127.0.0.42"  # an address only this test pings, to find its ping.exe
+    # an address only this test pings, to find its ping.exe (its own in each run: two may run side by side)
+    marker = f"127.0.{os.getpid() % 250 + 1}.42"
 
     def pings() -> int:
         out = subprocess.run(["powershell", "-NoProfile", "-Command",

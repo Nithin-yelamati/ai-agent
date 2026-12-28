@@ -82,7 +82,7 @@ def unseal(text: str) -> str:
 
 # Jarvis's own files in the data folder. (Not google_client_secret.json: Google's library reads it as it is.)
 OWN_FILES = ("memory.json", "routines.json", "notes.json", "reminders.json", "profile.json", "applied_jobs.json",
-             "telegram.json", "browser_profiles.json", "google_token.json")
+             "telegram.json", "browser_profiles.json", "google_token.json", "heard_words.json")
 ACTIVITY_LOG = "activity.jsonl"
 
 

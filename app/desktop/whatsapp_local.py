@@ -84,7 +84,7 @@ _NOT_A_NAME = re.compile(r"^(?:(?:message|reply|text|a|the|this|that|it|my|new|l
                          r"them|gpt|chatgpt|gemini|claude|copilot|jarvis|"
                          r"whats\s?app|ai|window|box|ఈ|ఆ|కొత్త|यह|नई)\b\s*)+$", re.I)
 
-_POINTS = re.compile(r"^(?:(?:the|that|this)\s+)?(?:same|it|that|this|them|one|file|message|same\s+\w+|అదే|అది|ఇదే|దాన్ని|वही|यही|इसे|उसे|"  # noqa: E501
+_POINTS = re.compile(r"^(?:(?:the|that|this)\s+)?(?:same|it|that|this|them|one|file|message|(?:(?:youtube|video|song)\s+)?(?:link|url)|same\s+\w+|అదే|అది|ఇదే|దాన్ని|वही|यही|इसे|उसे|"  # noqa: E501
                      r"ये|यह|वो|(?:भी\s+)?(?:वही|यही)|(?:కూడా\s+)?(?:అదే|ఇదే)|కూడా|भी)$", re.I)
 _NOT_ONE_CHAT = re.compile(r"\b(?:and|then|chrome|brave|edge|browser|telegram|instagram|teams)\b", re.I)
 # The same person in any language: "డాడీ" and "पापा" find the contact saved as Daddy (or with relation father).
@@ -114,8 +114,8 @@ def parse(text: str) -> Request | None:
             if not (m := pattern.match(t)):
                 continue
             name = re.sub(r"^(?:my|the)\s+|(?:'s|’s)$", "", m["name"].strip(), flags=re.I).strip()
-            if not name or _NOT_A_NAME.match(name):
-                return None
+            if not name or _NOT_A_NAME.match(name) or re.match(r"(?:link|url)\b", name, re.I):
+                return None  # "send the link to Nithin. It has ...": "link to Nithin" is nobody (28 Dec)
             if kind == "open" and _NOT_ONE_CHAT.search(t):
                 return None  # more than one step, or another app: the AI's
             if kind == "open":
@@ -262,6 +262,8 @@ class LocalWhatsApp:
         from app.voice.stt import unsure
 
         self._waiting[call_id] = Waiting(request, self.clock())
+        if request.shown:  # "the YouTube link for lofi music": what it is, not words to read out
+            return say("ask_file", language, request)
         return say("unsure" if unsure() else "ask", language, request)
 
     def asked_by_the_ai(self, call_id: str, reply: str) -> bool:
@@ -371,7 +373,7 @@ class LocalWhatsApp:
 
             if parse(text) is None and only_noise(text) and not waiting.again:
                 self._waiting[call_id] = Waiting(request, self.clock(), again=True)  # asked once more, words unchanged
-                return say("again_file" if request.kind == "file" else "again", language, request)
+                return say("again_file" if request.kind == "file" or request.shown else "again", language, request)
             return None
         if not said:
             return say("no", language, request)

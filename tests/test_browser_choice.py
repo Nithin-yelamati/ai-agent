@@ -86,7 +86,7 @@ def test_play_a_later_search_result(monkeypatch, opened):
         return ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
 
     monkeypatch.setattr(browser, "video_ids", ids)
-    assert run(browser.play_youtube("naatu naatu", result=2)) == {"playing": "naatu naatu", "result": 2}
+    assert run(browser.play_youtube("naatu naatu", result=2)).items() >= {"playing": "naatu naatu", "result": 2}.items()
     assert opened["default"][-1] == "https://www.youtube.com/watch?v=bbbbbbbbbbb"
     assert run(browser.play_youtube("naatu naatu"))["playing"] == "naatu naatu"  # top result as before
     assert opened["default"][-1].endswith("aaaaaaaaaaa")
@@ -103,7 +103,7 @@ def test_play_the_next_one_reuses_the_last_search(monkeypatch, opened):
 
     monkeypatch.setattr(browser, "video_ids", ids)
     run(browser.play_youtube("telugu songs"))
-    assert run(browser.play_youtube(result=2)) == {"playing": "telugu songs", "result": 2}
+    assert run(browser.play_youtube(result=2)).items() >= {"playing": "telugu songs", "result": 2}.items()
     assert opened["default"][-1].endswith("bbbbbbbbbbb")
 
 
@@ -119,7 +119,7 @@ def test_play_another_one_moves_on_instead_of_replaying(monkeypatch, opened):
     run(browser.play_youtube(result=1))  # "play the first one again"
     assert opened["default"][-1].endswith("aaaaaaaaaaa")
     run(browser.play_youtube())  # the second
-    assert run(browser.play_youtube(again=True)) == {"playing": "lofi", "result": 2}  # "play that again"
+    assert run(browser.play_youtube(again=True)).items() >= {"playing": "lofi", "result": 2}.items()
     assert opened["default"][-1].endswith("bbbbbbbbbbb")
 
 
@@ -309,7 +309,7 @@ def test_choices_first_then_play_the_one_picked(monkeypatch, opened):
     out = run(browser.youtube_choices("ntr janhvi kapoor song", count=3))
     assert [r["title"] for r in out["results"]] == ["Chuttamalle", "Daavudi", "Dheere Dheere"]
     assert opened["default"] == []  # nothing plays until the owner picks
-    assert run(browser.play_youtube(result=2)) == {"playing": "ntr janhvi kapoor song", "result": 2}
+    assert run(browser.play_youtube(result=2)).items() >= {"playing": "ntr janhvi kapoor song", "result": 2}.items()
     assert opened["default"][-1].endswith("bbbbbbbbbbb")  # "the second one" = Daavudi, as read out
     assert "What should I look for" in run(browser.youtube_choices(" "))["error"]
 
