@@ -30,7 +30,10 @@ RISKY = [  # (pattern, what the scan calls it)
     (re.compile(r"(?:curl|wget)[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b"), "a download piped into a shell"),
     (re.compile(r"\b(?:eval|exec)\s*\((?!\s*\))"), "eval / exec of code"),
 ]
-API_HOSTS = {"api.telegram.org", "api.twilio.com"}  # the services the scripts call, with the user's own keys
+# The services the scripts call, with the user's own keys (and this computer, and the call tunnel).
+API_HOSTS = {"api.telegram.org", "api.twilio.com", "generativelanguage.googleapis.com", "api.github.com",
+             "127.0.0.1", "localhost"}
+API_HOST_ENDINGS = (r"\.trycloudflare\.com", ".trycloudflare.com")
 URL = re.compile(r"https?://([^/\s\"'`)]+)|\bwww\.[\w-]+\.\w+|\bgithub\.com\b", re.I)
 NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MAX_ZIP = 50 * 1024 * 1024
@@ -93,7 +96,8 @@ def check(folder: Path) -> list[str]:
             if path.suffix == ".py":
                 problems += [f"{rel}:{n}: {what}" for pattern, what in RISKY if pattern.search(line)]
             for m in URL.finditer(line):
-                if path.suffix == ".py" and (m.group(1) or "").lower() in API_HOSTS:
+                host = (m.group(1) or "").lower().split(":", 1)[0]
+                if path.suffix == ".py" and (host in API_HOSTS or host.endswith(API_HOST_ENDINGS)):
                     continue
                 problems.append(f"{rel}:{n}: a link to a website ({m.group(0)}): send listings to manual review")
     if total > MAX_ZIP:
