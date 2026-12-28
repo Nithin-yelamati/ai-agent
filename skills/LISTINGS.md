@@ -287,6 +287,9 @@ cloudflared. Optional: a free Gemini key.
 
 **Before listing it paid:** make one real call to your own phone (`caller.py call --to +91<you> --question "Can you
 hear me?"`) and one with `--ai`.
+
+---
+
 ## 6. pariksha-pr-review
 
 **Name** (60 max): Pariksha PR Review: Risk Level and Line-by-Line Comments

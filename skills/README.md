@@ -86,6 +86,16 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 - [ ] List it on Agensi (`organize-downloads.zip`)
 
 ## Skill 5: ai-phone-caller (Nithin) - built
+
+"Call Amma and ask if she took her tablets": an AI phones the person in Telugu, Hindi or English, asks
+the questions (or holds a natural chat with `--ai` and Gemini), listens, and reports the answers.
+Folder: `skills/ai-phone-caller/`. A small web server and a temporary Cloudflare tunnel run on the
+buyer's machine only during the call; every request is checked against Twilio's signature.
+
+- [x] Nithin: `scripts/caller.py` (fixed questions, `--ai`, signed webhooks, tunnel, `--dry-run`), SKILL.md, tests
+- [x] Nithin: logo, screenshot from a real `--dry-run`, listing text (`LISTINGS.md` #5)
+- [ ] Nithin: one real call to his own phone (and one with `--ai`), then list it on Agensi
+
 ## Skill 6: pariksha-pr-review (Nithin) - built
 
 "Review my branch before I merge" / "review PR #42": the agent version of Pariksha. The buyer's own agent
@@ -96,17 +106,6 @@ diff and risk signals, checks findings point at changed lines, renders the Parik
 - [x] Nithin: `scripts/pariksha.py`, SKILL.md (Pariksha's review process), tests
 - [x] Nithin: logo, screenshot from a real run, listing text (`LISTINGS.md` #6)
 - [ ] Nithin: try it on a real PR in this repo with `post --yes`, then list it on Agensi
-
-## Later (after the free listings get users)
-
-"Call Amma and ask if she took her tablets": an AI phones the person in Telugu, Hindi or English, asks
-the questions (or holds a natural chat with `--ai` and Gemini), listens, and reports the answers.
-Folder: `skills/ai-phone-caller/`. A small web server and a temporary Cloudflare tunnel run on the
-buyer's machine only during the call; every request is checked against Twilio's signature.
-
-- [x] Nithin: `scripts/caller.py` (fixed questions, `--ai`, signed webhooks, tunnel, `--dry-run`), SKILL.md, tests
-- [x] Nithin: logo, screenshot from a real `--dry-run`, listing text (`LISTINGS.md` #5)
-- [ ] Nithin: one real call to his own phone (and one with `--ai`), then list it on Agensi
 
 ## Later (after the free listings get users)
 
