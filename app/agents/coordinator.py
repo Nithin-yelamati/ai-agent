@@ -657,6 +657,9 @@ def address_rule(owner: str, address: str) -> str:
             "to someone else.")
 
 
+STEP_LOOK = 0.25  # seconds between looks at a request that isn't done yet
+
+
 def working_line(language: str) -> str:
     import random
 
@@ -1082,6 +1085,7 @@ class CoordinatorBrain:
     # job finishes in the background. Normal answers take 1-6 s; 20 s of silence felt broken (Jai Surya),
     # so after 8 s the owner hears "On it" and the result is announced when it's done.
     quick_seconds = 8.0
+    early_step_seconds = 1.5  # a step said this soon once it's under way ("Finding lofi music on YouTube.")
 
     def _address(self) -> str:
         return f", {self.owner_address}" if self.owner_address else ""
@@ -1090,23 +1094,44 @@ class CoordinatorBrain:
         """Talker / doer: a quick answer is spoken as usual; a slow one gets "On it, sir" at once
         while the work goes on, and its result is announced when it's done. While it runs, what
         the owner says next goes into its Inbox."""
+        from app.agents.narrate import STEP_SAY, Narrator
+
         inbox = Inbox()
-        task = asyncio.create_task(self._owner_reply(ctx, history, user_text, inbox))
+        narrator = Narrator(ctx.language or "en-IN", self._say_step)
+        token = STEP_SAY.set(narrator)  # the task copies this: its steps are said (app/agents/narrate.py)
+        try:
+            task = asyncio.create_task(self._owner_reply(ctx, history, user_text, inbox))
+        finally:
+            STEP_SAY.reset(token)
         handed_off = False
         try:
-            done, _ = await asyncio.wait({task}, timeout=self.quick_seconds)
-            if task in done:
-                yield task.result()
-                return
+            started = time.monotonic()
+            while True:  # done, or 8 s gone, or a step under way for a while: then it's said (28 Dec: 8 s silences)
+                elapsed = time.monotonic() - started
+                done, _ = await asyncio.wait({task}, timeout=max(0.0, min(STEP_LOOK, self.quick_seconds - elapsed)))
+                if task in done:
+                    yield task.result()
+                    return
+                elapsed = time.monotonic() - started
+                if elapsed >= self.quick_seconds or (narrator.latest and elapsed >= self.early_step_seconds):
+                    break
             self._background.add(task)
             self._inboxes[ctx.call_id] = inbox
             self._jobs[ctx.call_id] = task
             task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
-            yield working_line(ctx.language)
+            yield narrator.go_live(working_line(ctx.language))  # "Finding lofi on YouTube." rather than "One moment."
         finally:
             if not handed_off and not task.done():
                 task.cancel()  # interrupted before we said "on it": drop it, like before
+
+    def _say_step(self, text: str, language: str) -> None:
+        """A step of a background request, said as it starts ("Sending the message to Nithin.")."""
+        out = self.announce(text, language) if self.announce else None
+        if asyncio.iscoroutine(out):
+            saying = asyncio.ensure_future(out)
+            self._announcing.add(saying)
+            saying.add_done_callback(self._announcing.discard)
 
     def _close_inbox(self, call_id: str, inbox: Inbox) -> None:
         inbox.closed = True
@@ -1292,7 +1317,7 @@ class CoordinatorBrain:
             if checked != reply:
                 log.warning("not said, nothing had run: %r", reply[:100])
                 return checked
-        if _asked_now(result) and not reply.rstrip().endswith(("?", "？")):
+        if _asked_now(result) and not re.search(r"[?？]", reply):  # "Close Spotify? Unsaved work may be lost." asks
             # waiting for a yes, but the reply sounds like it's already happening: make it a question
             if _SAYS_SENT.search(reply):
                 reply = _confirmations(result)[-1]["question"]

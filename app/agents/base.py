@@ -330,6 +330,10 @@ class ToolLoopAgent:
         return list(zip(calls, results, strict=True))
 
     async def _execute(self, call: ToolCall) -> dict:
+        from app.agents.narrate import STEP_SAY
+
+        if (say := STEP_SAY.get()) is not None and call.name in self.tools:  # "Opening Chrome." as it starts
+            say(call.name, call.args or {})
         result = await self._execute_one(call)
         if call.name in self.tools:  # what the assistant did, for "what did you do today?" (local file)
             from app.agents import activity
