@@ -287,3 +287,52 @@ cloudflared. Optional: a free Gemini key.
 
 **Before listing it paid:** make one real call to your own phone (`caller.py call --to +91<you> --question "Can you
 hear me?"`) and one with `--ai`.
+## 6. pariksha-pr-review
+
+**Name** (60 max): Pariksha PR Review: Risk Level and Line-by-Line Comments
+
+**Summary** (300 max): Your agent reviews a pull request like a team: a planner, then bug, security and quality
+passes, then a strict verifier that throws out false alarms. You get a plain-English report with a risk level and
+line-by-line comments, and can post it on the GitHub PR. No extra AI key needed.
+
+**What it does**
+
+- Collects your branch's diff or a GitHub PR with risk signals: possible secrets, shell and SQL injection, TLS checks
+  off, changed workflows, auth or payment code, new dependencies, code without tests
+- Rates the change Low, Medium or High risk and says why
+- Reviews the changed lines in three passes: bugs, security and code quality
+- Throws out its own false alarms in a strict verifier pass and keeps at most 15 findings
+- Writes a plain-English report with a verdict and a suggested fix for each finding
+- Posts the review on the GitHub PR with inline comments, only when you ask
+
+**Who it's for:** Solo developers with no one to review their code · Small teams that want a first review before a
+human looks · Maintainers reviewing outside contributions · Students learning what good reviews catch
+
+**Categories:** Code Review · Developer Tools · Security
+
+**Description**
+
+Say "review my branch before I merge" or "review PR #42". Your agent collects the diff and the risk signals, then
+reviews it the way Pariksha's AI team does: a quick plan, a bug pass, a security pass and a quality pass, each only
+on the lines that changed. A strict verifier pass then drops anything not backed by the code: a wrong comment is
+worse than a missed minor one.
+
+You get the Pariksha report: what the PR does, its risk level, a verdict, a count of high, medium and low findings,
+and each finding with the file, line, why it matters and how to fix it. Secrets it finds are never copied into the
+report.
+
+**Why it's different**
+- No extra AI key or subscription: your own coding agent does the reviewing.
+- The script checks every finding points at a line that really changed, so inline comments land in the right place.
+- Risk signals come from the diff itself (secrets, injection, TLS off, workflows, payments, dependencies, missing
+  tests), so the agent doesn't miss the obvious.
+- Runs your own linter and tests too, if you ask (your own branch only).
+- Posting is a comment, never an approval: you stay in charge of merging.
+
+**Network:** none for local branches. GitHub's API only for PRs and posting, with your own token.
+
+**Requirements:** Python 3.9 or newer, standard library only, and git. For GitHub PRs: a token or the gh CLI.
+
+**Requirements (short):** Python 3.9+ and git. Optional: GitHub token or gh CLI for PRs and posting.
+
+**Screenshots:** `skills/screenshots/pariksha-pr-review.png` (a real run on a demo repo: the signals, and the report).
