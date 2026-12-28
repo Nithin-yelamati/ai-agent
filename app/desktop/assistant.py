@@ -484,6 +484,7 @@ class LocalAssistant:
         self._background: set[asyncio.Task] = set()
         self._closed = False
         self._announcements: deque[tuple[str, str | None]] = deque()  # results of background work
+        self.live = None  # Gemini Live for natural conversation (app/desktop/live_laptop.py), when VOICE_ENGINE=live
 
         rate = output.sample_rate
         self._beep_on = tone(880, 110, rate)
@@ -522,6 +523,8 @@ class LocalAssistant:
             return
         if self.state is State.RESPONDING:
             await self._interrupt()
+        if self.live is not None and await self._start_live(said_after):
+            return
         self._early = list(said_after or [])
         self._warm_voice()
         self._woken = True  # this turn began with the wake word (or the talk key): whatever is said counts
@@ -529,6 +532,9 @@ class LocalAssistant:
 
     async def on_audio(self, frame: bytes) -> None:
         """One mic frame (16 kHz, 16-bit mono PCM)."""
+        if self.live is not None and self.live.active:  # a Gemini Live conversation hears it all
+            await self.live.feed(frame)
+            return
         listening = self.state is State.LISTENING
         barging = self.state is State.RESPONDING and self.opts.barge_in
         if not (listening or barging):
@@ -561,6 +567,8 @@ class LocalAssistant:
     async def close(self) -> None:
         if self._closed:
             return
+        if self.live is not None and self.live.active:
+            await self.live.stop("closing")
         self._closed = True
         if self.state is State.RESPONDING:
             await self._interrupt()
@@ -891,6 +899,8 @@ class LocalAssistant:
     async def emergency_stop(self) -> None:
         """The tray's "Stop everything now": silent at once, nothing of ours keeps running or waits for a yes."""
         log.warning("emergency stop from the tray")
+        if self.live is not None and self.live.active:
+            await self.live.stop("emergency stop")
         await self._interrupt()
         stop = getattr(self.brain, "stop_everything", None)
         if callable(stop):
@@ -909,6 +919,27 @@ class LocalAssistant:
             await asyncio.gather(task, return_exceptions=True)
         self.output.stop()  # anything queued while cancelling
         self._status("info", "interrupted")
+
+    # ---- Gemini Live ------------------------------------------------------------------------------
+
+    async def _start_live(self, said_after: list[bytes] | None) -> bool:
+        """'Hey Jarvis' with VOICE_ENGINE=live: a Live conversation instead of the usual turn. False: the usual."""
+        if not await self.live.start(said_after):
+            return False  # the usual turn beeps and listens
+        if self.opts.beeps:
+            self.output.play(self._beep_on)
+        self._set_state(State.LISTENING)  # not idle: the wake word isn't listened for during the conversation
+        self._status("info", "Live conversation")
+        return True
+
+    async def _live_ended(self) -> None:
+        """The Live conversation is over: back to waiting for 'hey Jarvis'."""
+        if self._closed:
+            return
+        if self.opts.beeps:
+            self.output.play(self._beep_off)
+        self._set_state(State.IDLE)
+        self._conversation_ended()
 
     # ---- idle / timers -----------------------------------------------------
 
@@ -943,6 +974,8 @@ class LocalAssistant:
         follow-up, so "yes" works if the result was a question."""
         if not text.strip() or self._closed:
             return
+        if self.live is not None and self.live.active and self.live.say(text):
+            return  # said in the Live conversation, in its voice
         self._announcements.append((text.strip(), language))
         if self.state is State.IDLE or (self.state is State.LISTENING and not self._words):
             self._spawn(self._speak_announcements())

@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable, Protocol
 
 from app.contracts import CallContext, Turn
@@ -81,6 +81,7 @@ class LiveText:
 class LiveToolCall:
     id: str
     name: str
+    args: dict = field(default_factory=dict)  # the laptop's do_on_laptop(request=...) needs them
 
 
 class LiveInterrupted:
@@ -176,7 +177,7 @@ def translate(msg) -> list[LiveEvent]:
             out.append(LiveTurnDone())
     tool_call = getattr(msg, "tool_call", None)
     for call in getattr(tool_call, "function_calls", None) or []:
-        out.append(LiveToolCall(call.id or "", call.name))
+        out.append(LiveToolCall(call.id or "", call.name, dict(getattr(call, "args", None) or {})))
     return out
 
 
