@@ -287,6 +287,8 @@ Parts of Jarvis packaged as agent skills (SKILL.md standard), in `skills/`:
   or the error, optionally a phone call in English, Telugu or Hindi. Python standard library only.
 - **telugu-reminder-call**: "call Amma at 9 tonight and remind her to take her tablets". A call that
   reads the reminder twice in Telugu, Hindi or English, now or at a set time, with a retry.
+- **ai-phone-caller**: "call Amma and ask if she took her tablets". An AI phones the person in Telugu,
+  Hindi or English, asks your questions (or chats naturally with `--ai`), listens and sends you the answers.
 
 We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-to: [skills/README.md](skills/README.md).
 
@@ -299,6 +301,8 @@ We're listing these on [Agensi](https://www.agensi.io/sell). Full plan and how-t
 - [x] Skill 2, telugu-reminder-call: SKILL.md, script, tests
 - [ ] Skill 2: real test call, then list free (26 Dec: the `--dry-run` plan works and is the listing screenshot;
       the call needs the Twilio keys)
+- [x] Skill 5, ai-phone-caller: script (questions or `--ai` chat, signed Twilio webhooks, tunnel), SKILL.md, tests
+- [ ] Skill 5: one real call to your own phone (and one with `--ai`), then list it
 
 **Jai Surya**
 - [x] Test notify-when-done inside a coding agent (Claude Code or Cursor) and make the demo GIF + screenshots
