@@ -85,10 +85,18 @@ the safe moves, protected folders and undo come from `app/tools/files.py` (`move
 - [x] Jai Surya: real run (23 Dec: a real Downloads folder, 192 files into 10 folders, the rest left alone)
 - [ ] List it on Agensi (`organize-downloads.zip`)
 
-## Later (after the free listings get users)
+## Skill 5: ai-phone-caller (Nithin) - built
 
-- [ ] Nithin: two-way phone-call skill ("call Hemanth and ask if he's free, tell me the answer"). Needs a
-      web server and tunnel on the buyer's machine, so only if the first skills get downloads.
+"Call Amma and ask if she took her tablets": an AI phones the person in Telugu, Hindi or English, asks
+the questions (or holds a natural chat with `--ai` and Gemini), listens, and reports the answers.
+Folder: `skills/ai-phone-caller/`. A small web server and a temporary Cloudflare tunnel run on the
+buyer's machine only during the call; every request is checked against Twilio's signature.
+
+- [x] Nithin: `scripts/caller.py` (fixed questions, `--ai`, signed webhooks, tunnel, `--dry-run`), SKILL.md, tests
+- [x] Nithin: logo, screenshot from a real `--dry-run`, listing text (`LISTINGS.md` #5)
+- [ ] Nithin: one real call to his own phone (and one with `--ai`), then list it on Agensi
+
+## Later (after the free listings get users)
 
 ## How to make a skill (checklist for every new one)
 
