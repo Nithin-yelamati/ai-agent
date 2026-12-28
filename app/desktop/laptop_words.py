@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 CHECK_ALL = (
+    r"(?:now )?(?:laptop|computer|system) (?:check|checkup|health)(?: check)*(?: up)?|"
     r"(?:(?:is|are) there )?any (?:problems?|issues?|errors?)(?: (?:in|with|on) (?:my |the |this )?(?:laptop|computer|pc|system))?|"
     r"(?:check|do|start) (?:the |my )?diagnostics?|"
     r"(?:run |start |do )?(?:a |the |full |complete )*(?:diagnostics?|diagnosis)(?: test| check)?(?: (?:on|of|for) (?:my |the |this )?"

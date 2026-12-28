@@ -294,10 +294,20 @@ class ToolLoopAgent:
                     return AgentResult(ok=True, summary=ready)
                 calls[n] = ready
         risky = [c for c in calls if c.name in self.tools and self.tools[c.name].confirm]
+        from app.agents import recent
+
+        done = [c for c in risky if c.name in ALREADY_DONE and recent.just_did(c.name, c.args or {})]
+        said = ""
+        if done:  # "Close Spotify?" right after Spotify was closed: say so, never ask again (26 Dec)
+            calls = [c for c in calls if not any(c is d for d in done)]
+            risky = [c for c in risky if not any(c is d for d in done)]
+            said = " ".join(ALREADY_DONE[c.name].format(**{"name": "it", **(c.args or {})}) for c in done)
+            if not risky:
+                return AgentResult(ok=True, summary=said, data={"already_done": [c.name for c in done]})
         cid = uuid.uuid4().hex[:10]
         self._pending[cid] = _Pending(messages=messages, calls=calls, steps_left=steps_left)
         questions = [share.question(c, _format(self.tools[c.name].confirm, c.args)) for c in risky]
-        question = " Also, ".join(questions)
+        question = " ".join(filter(None, [said, " Also, ".join(questions)]))
         return AgentResult(ok=True, summary=question,
                            needs_confirmation=Confirmation(id=cid, question=question, agent=self.name))
 
@@ -392,6 +402,9 @@ class ToolLoopAgent:
 
 # The tools a routine ran, in order, with their results: what is done if it has to be tried again (run_routine).
 STEPS: contextvars.ContextVar[list | None] = contextvars.ContextVar("routine_steps", default=None)
+
+# Done a moment ago: asking again is a slip, so it is said instead (recent.just_did).
+ALREADY_DONE = {"close_app": "{name} is already closed.", "close_tab": "That tab is already closed."}
 
 # What the owner said for the request being handled (the coordinator sets it). Some tools only make sense when
 # the words ask for them: a mis-heard "Hajar20." was once saved with remember (18 Dec log).

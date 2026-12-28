@@ -213,6 +213,29 @@ def _in_order(text: str) -> list[str]:
 OWNERS_START = {"i", "you", "we", "it", "no", "yes", "but", "now"}
 
 
+# The owner's own request starts like this; our sentences don't ("Opening ...", "Closed ...", "Sorry, ...")
+_ASKS = {"open", "close", "play", "send", "delete", "search", "go", "switch", "show", "call", "type", "restart", "set",
+         "turn", "increase", "decrease", "find", "start", "stop", "pause", "check", "read", "tell", "what", "where",
+         "how", "why", "can", "could", "please", "yes", "no", "ok", "okay"}
+_ANSWERS = {"yes", "no", "ok", "okay", "yeah", "nope", "cancel", "అవును", "వద్దు", "హా", "हाँ", "हां", "नहीं"}
+
+
+def _sounds_like(h: list[str], s: list[str]) -> bool:
+    """Most of its letters, in order, are in our sentence: ours coming back misheard. 26 Dec: "Opening Chrome in the
+    survey file" for "Opening Chrome in the Surya profile", "Unsafe work may be lost", "I didn't catch that"."""
+    from difflib import SequenceMatcher
+
+    if any(any(c.isdigit() for c in w) and w not in s for w in h):
+        return False  # "volume set to 60" after our "Volume set to 40": another number is the owner's
+    if len(h) < 3 or h[0] in _ASKS or set(h) & _ANSWERS or {"or", "లేదా", "या"} & set(s):
+        return False  # "open chrome in the surya profile" again, an answer, or a choice ("Nithin home"): the owner's
+    heard, ours = "".join(h), "".join(s)
+    if len(heard) < 9:
+        return False
+    blocks = SequenceMatcher(None, heard, ours, autojunk=False).get_matching_blocks()
+    return sum(b.size for b in blocks if b.size >= 3) / len(heard) >= 0.75
+
+
 def repeats(heard: str, sentence: str) -> bool:
     """Is `heard` this sentence of ours coming back, whole, half or a little misheard? Its order and its start decide,
     so an answer made of the question's words ("Nithin home") is never taken for it."""
@@ -222,6 +245,8 @@ def repeats(heard: str, sentence: str) -> bool:
     if len(h) < 2 or not s:
         return False
     if h == s:
+        return True
+    if _sounds_like(h, s) and not is_command(heard):
         return True
     if h[-1] not in s or any(any(c.isdigit() for c in w) and w not in s for w in h) or is_command(heard):
         return False  # new words at the end, another number, or a command: the owner's

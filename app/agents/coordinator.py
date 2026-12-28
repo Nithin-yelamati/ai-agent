@@ -329,6 +329,17 @@ def only_these(calls: list, said: str) -> list:
     return picked
 
 
+_INDIC = re.compile(r"[\u0900-\u097F\u0C00-\u0C7F]")  # Devanagari, Telugu
+
+
+def wrong_script(reply: str, said: str, language: str) -> bool:
+    """An English conversation, said in English, answered mostly in Telugu or Hindi letters."""
+    if not language.startswith("en") or _INDIC.search(said or ""):
+        return False
+    letters = [c for c in reply or "" if c.isalpha()]
+    return bool(letters) and sum(1 for c in letters if _INDIC.match(c)) / len(letters) > 0.3
+
+
 def step_words(tool: str, result) -> str:
     """A workflow step's result in a few spoken words, when there is no fixed sentence for it."""
     if tool == "get_weather" and isinstance(result, dict) and result.get("place"):
@@ -1287,7 +1298,23 @@ class CoordinatorBrain:
                 reply = _confirmations(result)[-1]["question"]
             else:
                 reply = f"{reply.rstrip()} {_localized(GO_AHEAD, ctx.language)}"
+        if wrong_script(reply, user_text, ctx.language or "en-IN"):
+            reply = await self._in_english(coordinator, reply)
         return reply
+
+    async def _in_english(self, coordinator, reply: str) -> str:
+        """26 Dec: asked in English, the reply came in Telugu ("మీరు ఏ ప్రొఫైల్ కావాలో చెప్పండి")."""
+        log.warning("reply in the wrong language, said again in English: %r", reply[:80])
+        try:
+            out = await coordinator.llm.generate(
+                system="Translate the assistant's reply into plain spoken English. Keep names and numbers. "
+                       "Reply with the translation only.", tools=[],
+                messages=[LLMMessage(role="user", content=reply)])
+            text = (out.text or "").strip()
+            return text if text and not wrong_script(text, "", "en-IN") else reply
+        except Exception:
+            log.debug("couldn't put the reply into English", exc_info=True)
+            return reply
 
     def _told_at_once(self, ctx: CallContext, pending: dict, applied: dict, inbox: Inbox | None) -> str | None:
         """The outcome of a yes in the tool's own words, no model in between; None if there's more to do or explain."""
