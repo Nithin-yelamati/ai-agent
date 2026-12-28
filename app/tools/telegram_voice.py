@@ -337,8 +337,11 @@ async def answer_text_message(message: dict, handle_text: HandleText, *, client=
     text = owner_text(message, owner)
     if not text or not tok:
         return None
-    from app.tools import telegram_commands
+    from app.tools import telegram_commands, telegram_files
 
+    if (with_buttons := await telegram_files.on_text(text)) is not None:  # /files, /find: answered with buttons
+        await telegram_files.reply(*with_buttons)
+        return with_buttons[0]
     quick = await telegram_commands.run(text)  # /status, /reminders, /help: no AI call needed
     if quick is not None:
         reply = quick
@@ -362,7 +365,11 @@ async def answer_text_message(message: dict, handle_text: HandleText, *, client=
 
 
 async def handle_update(update: dict, handle_text: HandleText, *, settings, tts=None):
-    """One Telegram update: a voice note gets a voice reply, typed text a text reply."""
+    """One Telegram update: a voice note gets a voice reply, typed text a text reply, a tapped button its action."""
+    if update.get("callback_query"):  # a folder or file button from /files or /find (app/tools/telegram_files.py)
+        from app.tools import telegram_files
+
+        return await telegram_files.on_button(update["callback_query"])
     message = update.get("message") or {}
     if message.get("voice") or message.get("audio"):
         return await answer_voice_message(message, handle_text, settings=settings, tts=tts)
@@ -384,7 +391,7 @@ async def serve(settings, handle_text: HandleText, *, polls: int | None = None) 
         try:
             # long poll shorter than the HTTP client's 15 s timeout, or every quiet poll "fails"
             updates = await telegram._call("getUpdates", tok, offset=offset, timeout=10,
-                                           allowed_updates=["message"])
+                                           allowed_updates=["message", "callback_query"])
         except asyncio.CancelledError:
             raise
         except Exception as exc:

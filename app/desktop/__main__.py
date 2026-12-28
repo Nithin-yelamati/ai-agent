@@ -200,6 +200,7 @@ def start_call_server(settings: Settings) -> bool:
 
 
 _telegram_task: asyncio.Task | None = None
+_phone_tasks: list[asyncio.Task] = []
 
 
 def start_telegram_bot(settings: Settings, brain) -> bool:
@@ -217,6 +218,10 @@ def start_telegram_bot(settings: Settings, brain) -> bool:
     from app.tools.telegram_voice import brain_handle_text, serve
 
     _telegram_task = asyncio.ensure_future(serve(settings, brain_handle_text(brain)))
+    from app.desktop import phone_sync, tailnet_files
+
+    _phone_tasks.extend([asyncio.ensure_future(phone_sync.watch()),  # a saved file shows up in Telegram at once
+                         asyncio.ensure_future(tailnet_files.serve())])  # big files: a link through Tailscale
     return True
 
 

@@ -148,5 +148,11 @@ async def help_text() -> str:
 register("status", "is Jarvis running, where, and what's on", status)
 register("reminders", "upcoming reminders and alarms", reminders_text)
 register("version", "which version of the code is running", version)
+async def _with_buttons() -> str:  # answered with buttons in telegram_voice before it gets here
+    return "Type /files to open your folders, or /find and some words from a file's name."
+
+
+register("files", "open your laptop's folders (tap to open, tap a file to get it)", _with_buttons)
+register("find", "find a file by name, e.g. /find resume", _with_buttons)
 register("help", "what I can do", help_text)
 register("start", "what I can do", help_text)
