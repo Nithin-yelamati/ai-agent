@@ -166,6 +166,7 @@ ECHO_MEMORY_SECONDS = 10.0  # what we said this recently can still come back (qu
 # (our Telugu voice heard back as other words) doesn't cut the reply off.
 STOP_WORDS = {"stop", "wait", "jarvis", "no", "cancel", "enough", "ఆగు", "ఆపు", "ఆపండి", "ఆగండి", "వద్దు",
               "रुको", "बस", "रुकिए", "జార్విస్", "जार्विस"}
+NOT_FOR_ME = 'I heard "{text}". If that was for me, say "hey Jarvis" first.'
 SAYS_NO = {"no", "వద్దు"}
 # Without the wake word (talking over a reply, or the follow-up window after one), people talking nearby used to
 # be taken as commands: a Telugu chat about a "PR" muted the laptop. Then only these count: a stop word, the
@@ -442,6 +443,7 @@ class LocalAssistant:
         self.brain, self.stt, self.tts, self.output = brain, stt, tts, output
         self._keyterm_source = keyterm_source
         self._dynamic_terms: list[str] = []
+        self._own_terms: list[str] = []
         self._terms_fetched = 0.0
         self._ending = False  # the user said goodbye: go idle after this reply
         self.lang = language
@@ -505,13 +507,25 @@ class LocalAssistant:
             chats = known_chats()
         except Exception:
             chats = []
-        return hint_words(self._dynamic_terms, self.opts.keyterms, chats)
+        return hint_words(self._dynamic_terms, self.opts.keyterms, chats, self._own_terms)
+
+    def _find_own_terms(self) -> list[str]:
+        """The words they taught ("lofi music") and their browser profiles ("Surya profile"). In a thread."""
+        from app.desktop import learned
+        from app.tools import profiles
+
+        taught = [means for _, means in learned.known() if len(means.split()) <= 4]
+        return [*taught[-5:], *profiles.spoken_names()]
 
     async def _refresh_keyterms(self) -> None:
         """Names from the brain's contacts etc. Never blocks a reply for long, never fails it."""
         if self._keyterm_source is None:
             return
         self._terms_fetched = time.monotonic()
+        try:
+            self._own_terms = await asyncio.wait_for(asyncio.to_thread(self._find_own_terms), timeout=3)
+        except Exception:
+            log.debug("couldn't load the taught words and profiles", exc_info=True)
         try:
             self._dynamic_terms = list(await asyncio.wait_for(self._keyterm_source(), timeout=3))
         except Exception:
@@ -760,6 +774,7 @@ class LocalAssistant:
             return
         if not self._woken and not self._asked and not addressed_to_jarvis(text):
             log.info("ignored (people talking nearby?): %s", text)
+            self._status("info", NOT_FOR_ME.format(text=text[:60]))  # on the screen: heard, and why nothing happened
             await self._go_idle(beep=False)
             return
         self._cancel_timer()

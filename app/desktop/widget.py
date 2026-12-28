@@ -14,6 +14,7 @@ import logging
 import queue
 import re
 import threading
+import time
 
 STATE_LABELS = {  # LocalAssistant State values -> what the widget shows
     "idle": ("Ready", "#6b7280"),
@@ -21,6 +22,8 @@ STATE_LABELS = {  # LocalAssistant State values -> what the widget shows
     "responding": ("Working on it…", "#3b82f6"),
     "paused": ("Paused (not listening)", "#f59e0b"),
 }
+WORKING = ("Still working in the background", "#3b82f6")  # idle again, but a request is still running
+TICK_AFTER = 2  # seconds of work before the label counts ("Working on it… · 5 s"): it can be seen to be alive
 _TOOL_LOG = re.compile(r"tool agent=(?P<agent>\w+) tool=(?P<tool>\w+)")
 MAX_CHARS = 180
 EARLIER = 3  # how many earlier steps the "Earlier" line shows
@@ -47,7 +50,27 @@ def describe(kind: str, text: str) -> tuple[str, str] | None:
         return ("doing", text[:MAX_CHARS])
     if kind == "tool":
         return ("doing", f"Done: {text.replace('_', ' ')}")
+    if kind == "step":  # app/agents/progress.py: a step as it starts ("Finding lofi music on YouTube.")
+        return ("doing", text[:MAX_CHARS])
+    if kind == "busy":  # how many requests still run in the background
+        return ("busy", text)
     return None
+
+
+def state_label(state: str, busy: int, seconds: float) -> tuple[str, str]:
+    """The top line (words, colour), with a seconds counter while Jarvis works. Pure, so it is unit-tested."""
+    label, colour = STATE_LABELS.get(state, (state.title(), "#9ca3af"))
+    if busy and state in ("idle", ""):
+        label, colour = WORKING
+    if state == "responding" or (busy and state in ("idle", "")):
+        if seconds >= TICK_AFTER:
+            label = f"{label} · {int(seconds)} s"
+        if busy > 1:
+            label = f"{label} ({busy} jobs)"
+    return label, colour
+
+
+TO_READ = ("Problem: ", 'I heard "')  # lines that stay up long enough to be read
 
 
 class ToolLogHandler(logging.Handler):
@@ -82,9 +105,14 @@ def watch_tool_logs(widget: Widget) -> None:
         forward = _ToRootHandlers(level=root_level)
         base.addHandler(forward)
     base.addHandler(ToolLogHandler(widget))
+    from app.agents import progress
+
+    progress.listen(widget.status)  # each step as it starts, and how much still runs in the background
 
 
 HIDE_AFTER_MS = 3000  # auto_hide: gone this long after Jarvis is idle again
+MOST_HEIGHT = 340
+READ_MS = 7000  # ... or this long when there is something to read: a problem, or why nothing was done
 POSITION: tuple[int, int] | None = None  # (x, y) instead of the bottom-right corner (tests: off the screen)
 BUSY = ("listening", "responding")
 
@@ -227,6 +255,36 @@ class Widget:
             w.bind("<Button-1>", start_drag)
             w.bind("<B1-Motion>", on_drag)
 
+        now = {"state": "", "busy": 0, "since": time.monotonic(), "label": None, "read": False,
+               "tall": height}
+
+        def working() -> bool:
+            return now["state"] in BUSY or now["busy"] > 0
+
+        def relabel() -> None:
+            shown = state_label(now["state"], now["busy"], time.monotonic() - now["since"])
+            if now["state"] and shown != now["label"]:
+                now["label"] = shown
+                state.config(text=shown[0])
+                dot.config(fg=shown[1])
+
+        def fit() -> None:
+            """Tall enough for what it says (a long answer was cut off), growing upwards from where it stands."""
+            tall = min(max(height, root.winfo_reqheight() + 8), MOST_HEIGHT)
+            if tall != now["tall"]:
+                top_at = root.winfo_y() + now["tall"] - tall
+                now["tall"] = tall
+                root.geometry(f"{width}x{tall}+{root.winfo_x()}+{top_at}")
+
+        def show_or_hide(after: int | None = None) -> None:
+            if hide["job"] is not None:
+                root.after_cancel(hide["job"])
+                hide["job"] = None
+            if not self.auto_hide or working():
+                _show_quietly(root)
+            else:  # shown only while Jarvis is busy (background work too), then gone a moment after
+                hide["job"] = root.after(after or (READ_MS if now["read"] else HIDE_AFTER_MS), root.withdraw)
+
         def pump() -> None:
             while True:
                 try:
@@ -234,30 +292,32 @@ class Widget:
                 except queue.Empty:
                     break
                 if kind == "state":
-                    label, colour = STATE_LABELS.get(text, (text.title(), dim))
-                    state.config(text=label)
-                    dot.config(fg=colour)
+                    if text == "responding" or not now["busy"]:
+                        now["since"] = time.monotonic()  # a background request goes on counting
+                    now["state"] = text
+                    if text in BUSY:
+                        now["read"] = False
                     if text == "listening":
                         if rows["doing"].cget("text").startswith("Done: "):
                             history[:] = earlier(history, rows["doing"].cget("text"))
                             past.config(text="Earlier: " + " · ".join(history))
                         rows["heard"].config(text="")
                         rows["doing"].config(text="")
-                    if self.auto_hide:  # shown only while Jarvis is busy, then gone a moment after
-                        if hide["job"] is not None:
-                            root.after_cancel(hide["job"])
-                            hide["job"] = None
-                        if text in BUSY:
-                            _show_quietly(root)
-                        else:
-                            hide["job"] = root.after(HIDE_AFTER_MS, root.withdraw)
-                    else:
-                        _show_quietly(root)
+                    show_or_hide()
+                elif kind == "busy":
+                    now["busy"] = int(text) if text.isdigit() else 0
+                    show_or_hide()
                 else:
                     if kind == "doing" and rows["doing"].cget("text").startswith("Done: "):
                         history[:] = earlier(history, rows["doing"].cget("text"))
                         past.config(text="Earlier: " + " · ".join(history))
                     rows[kind].config(text=text)
+                    if kind == "doing" and text.startswith(TO_READ):
+                        now["read"] = True
+                        if text.startswith("Problem: "):
+                            show_or_hide()  # also when it was hidden: "the microphone ..." is not to be missed
+            relabel()
+            fit()
             root.after(100, pump)
 
         self._ready.set()

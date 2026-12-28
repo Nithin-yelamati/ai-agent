@@ -807,6 +807,7 @@ class CoordinatorBrain:
         self._announcing: set[asyncio.Task] = set()  # keep references so GC can't drop them
         self._inboxes: dict[str, Inbox] = {}  # call_id -> Inbox of its running background request
         self._jobs: dict[str, asyncio.Task] = {}  # call_id -> its running background request
+        self._narrators: dict = {}  # call_id -> who tells its steps (app/agents/narrate.py)
         self._agents = agents
         self._coordinator: Coordinator | None = None
         self._phone_coordinator: Coordinator | None = None
@@ -1075,6 +1076,12 @@ class CoordinatorBrain:
             return
         inbox = self._inboxes.get(ctx.call_id)
         if inbox is not None and not inbox.closed:
+            from app.agents.narrate import asks_how_it_goes
+
+            narrator = self._narrators.get(ctx.call_id)
+            if narrator is not None and asks_how_it_goes(user_text):  # it got "Okay, that too." (28 Dec)
+                yield narrator.report()
+                return
             inbox.put(user_text)  # joins the request already running (GAIA plan #2)
             yield _localized(ADDED, ctx.language).format(address=self._address())
             return
@@ -1118,12 +1125,32 @@ class CoordinatorBrain:
             self._background.add(task)
             self._inboxes[ctx.call_id] = inbox
             self._jobs[ctx.call_id] = task
+            self._narrators[ctx.call_id] = narrator
             task.add_done_callback(lambda t: self._background_done(t, ctx.language, ctx.call_id, inbox))
             handed_off = True
+            self._busy_changed()  # the widget stays up while it works ("Still working in the background · 12 s")
+            watching = asyncio.create_task(self._keep_company(task, narrator))
+            self._announcing.add(watching)
+            watching.add_done_callback(self._announcing.discard)
             yield narrator.go_live(working_line(ctx.language))  # "Finding lofi on YouTube." rather than "One moment."
         finally:
             if not handed_off and not task.done():
                 task.cancel()  # interrupted before we said "on it": drop it, like before
+
+    @staticmethod
+    async def _keep_company(task: asyncio.Task, narrator) -> None:
+        """A long step with nothing to say (a big search, a slow page) isn't silence: "Still working on it." """
+        from app.agents import narrate
+
+        said = 0
+        while said < narrate.STILL_TIMES:
+            left = narrate.STILL_AFTER - narrator.quiet_for()
+            done, _ = await asyncio.wait({task}, timeout=max(0.05, left))
+            if done:
+                return
+            if narrator.quiet_for() >= narrate.STILL_AFTER:
+                narrator.still()
+                said += 1
 
     def _say_step(self, text: str, language: str) -> None:
         """A step of a background request, said as it starts ("Sending the message to Nithin.")."""
@@ -1144,7 +1171,9 @@ class CoordinatorBrain:
             self._close_inbox(call_id, inbox)  # normally already closed by _owner_reply
         if self._jobs.get(call_id) is task:
             del self._jobs[call_id]
+            self._narrators.pop(call_id, None)
         self._background.discard(task)
+        self._busy_changed()
         if task.cancelled():
             return
         exc = task.exception()
@@ -1164,6 +1193,11 @@ class CoordinatorBrain:
 
     def background_tasks(self) -> int:
         return len(self._background)
+
+    def _busy_changed(self) -> None:
+        from app.agents import progress
+
+        progress.emit("busy", str(len(self._background)))
 
     def stop_background(self, call_id: str) -> bool:
         """Cancel this conversation's running background request (GAIA plan #3). True if one was

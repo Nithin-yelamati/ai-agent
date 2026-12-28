@@ -54,6 +54,10 @@ def put(kind: str, what: Any) -> None:
         _things[kind] = (clock(), what)
 
 
+def drop(kind: str) -> None:
+    _things.pop(kind, None)
+
+
 def last(kind: str) -> Any:
     """The latest one, or None when there's none or it's too long ago."""
     at, what = _things.get(kind, (float("-inf"), None))

@@ -92,10 +92,47 @@ def match(found: list[dict], said: str) -> list[dict]:
         words = _words(f"{p['name']} {p['account']} {p['email']}")
         if all(any(w.startswith(a) for w in words) for a in asked):
             hits.append(p)
-    if hits or len(asked) < 2:
+    if hits:
         return hits
     # a spoken email: "surya kunchala zero five" -> suryakunchala05...
-    return [p for p in found if p["email"] and "".join(_words(p["email"].split("@")[0])).startswith(joined)]
+    if len(asked) > 1 and (hits := [p for p in found if p["email"]
+                                    and "".join(_words(p["email"].split("@")[0])).startswith(joined)]):
+        return hits
+    return _sounds_like(found, " ".join(asked))
+
+
+SOUNDS, CLEARLY = 0.7, 0.1  # how alike a misheard name must sound, and how much more than any other profile's
+
+
+def _sounds_like(found: list[dict], said: str) -> list[dict]:
+    """The one profile whose name sounds like it: "survey" for Surya (26 Dec). None when two do."""
+    from app.desktop.misheard import alike
+
+    if len(said) < 4 or not re.fullmatch(r"[a-z ]+", said):  # with a number in it: an email address, not a name
+        return []
+    best: dict[str, float] = {}
+    for p in found:
+        best[p["name"]] = alike(said, p["name"].lower())
+    ranked = sorted(best.items(), key=lambda kv: -kv[1])
+    if not ranked or ranked[0][1] < SOUNDS or (len(ranked) > 1 and ranked[0][1] - ranked[1][1] < CLEARLY):
+        return []
+    return [p for p in found if p["name"] == ranked[0][0]]
+
+
+_spoken: dict = {"at": float("-inf"), "names": []}
+SPOKEN_FOR = 600.0  # seconds the names are kept before the browser's file is read again
+
+
+def spoken_names(browsers: tuple[str, ...] = ("chrome", "brave", "edge"), most: int = 5) -> list[str]:
+    """"Surya profile": the profiles used most recently, for the speech-to-text to listen for (26 Dec: heard as "survey
+    file" and "surgery pump"). Names only, never an email address."""
+    import time
+
+    if time.monotonic() - _spoken["at"] > SPOKEN_FOR:
+        names = [p["name"] for b in browsers for p in to_offer(profiles(b))]
+        names = [n for n in dict.fromkeys(names) if re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)?", n)]
+        _spoken.update(at=time.monotonic(), names=[f"{n} profile" for n in names[:most]])
+    return list(_spoken["names"])
 
 
 def describe(p: dict, same_name: bool = False) -> str:

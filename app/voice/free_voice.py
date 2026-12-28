@@ -317,12 +317,12 @@ def with_free_voice(tts, rate: int):
         return tts
     offline = None
     if sys.platform == "win32":
-        from app.voice import piper_voice
+        from app.voice import kokoro_voice, piper_voice
         from app.voice.windows_voice import WindowsVoice
 
         offline = WindowsVoice(rate)
         if piper_voice.available():  # Telugu and Hindi offline too (Windows has only English here)
-            offline = piper_voice.OfflineVoice(rate, offline)
+            offline = piper_voice.OfflineVoice(rate, offline, speech=kokoro_voice.speech())
             piper_voice.download_in_background()
     try:
         import edge_tts  # noqa: F401

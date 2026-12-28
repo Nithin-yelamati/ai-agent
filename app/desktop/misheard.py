@@ -28,7 +28,7 @@ class Guess:
 
 # Heard wrong like this again and again (19 Dec: ~60 commands, 5 Indian voices, two levels of noise): taken at their word.
 _HEARD = {
-    "switch tab": "switch that|switch down|switch them|switch cap|switch tap|switch tape|switch top|switch dab|switch stab|which tab",
+    "switch tab": "switch that|switch down|switch them|switch cap|switch tap|switch tape|switch top|switch dab|switch stab|which tab|switched up|richdown",
     "close tab": "close them|close down|close the tap|close tap|close cap|closed up|low tab|low stab|low scap|low scan|clothes tab",
     "next tab": "next step|next time|next up|next stab|next top|next tap", "previous tab": "previous step|previous time|previous stop|previous gap|previous death|previous stab|previous tap|preview stop",
     "new tab": "new town|newtown|new them|new tap|new dab|new time",
@@ -37,7 +37,7 @@ _HEARD = {
     "open youtube": "open uq|open you too|open utube", "open chrome": "open room|open crome|open groom|open rome",
     "open brave": "open brake|open break|open bridge|open grate|open great|open gate|open drape|open green|open grave|open brain|open breath|open rave",
     "close brave": "close brain|close break|close brake|close breath|close grip|close plate|close gate|close grave|close bridge|closely",
-    "close chrome": "close room|close throat|close groove|close block|close group|close book|close chroma|close rome|low screw|two stroke|close from",
+    "close chrome": "close room|close throat|close groove|close block|close group|close book|close chroma|close rome|low screw|two stroke|close from|clothes grow",
     "paste it": "baste it|basic|basting|basket|beast it|based it|face it|pasted", "send it": "same it|same dick|syndic|sand it|sendit|cent it", "save it": "david|steven|say vit|safe it",
     "lock the laptop": "not the laptop|look the laptop|log the laptop|luck the laptop|lock the lap top", "copy that": "popida|copy bat|coffee that", "go back": "rule back|go bag|buba|go bad|goback",
     "undo that": "underbound|under that|and do that", "take a screenshot": "data screenshot|take the screen shot|tech a screenshot", "show desktop": "through desktop|two disco|two discs|so desktop",
@@ -172,12 +172,14 @@ def say(what: str, language: str, **words) -> str:
 
 _HINTS = """switch tab|close tab|next tab|previous tab|new tab|scroll up|scroll down|open WhatsApp|open VS Code|open Chrome|close Chrome|open Brave|close Brave|volume up|volume down|set the volume|set brightness|take a screenshot|screenshot folder|go back
 paste it|copy that|send it|save it|send hello|type hello|undo that|lock the laptop|minimise the window|switch window|pause the video|unmute the video|refresh the page|remove the message|read the messages|camera roll|downloads folder|check my laptop"""
+_FIRST_HINTS = ["lofi music"]  # 28 Dec: heard as "offline music" and "lovely music"
 MOST_HINTS = 50  # what Deepgram takes
 
 
-def hint_words(names: list[str], owner_words: list[str], chats: list[str]) -> list[str]:
-    """Names first (nobody can guess them), then the commands as whole phrases, then single words while there's room."""
-    out = [f"{c} chat" for c in chats[-6:]] + names[:12]
+def hint_words(names: list[str], owner_words: list[str], chats: list[str], own: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """Names first (nobody can guess them), then `own` (their browser profiles and the words they taught), then the commands
+    as whole phrases, then single words while there's room."""
+    out = [f"{c} chat" for c in chats[-6:]] + names[:12] + list(own)[:10] + _FIRST_HINTS
     for word in [*re.split(r"[|\n]", _HINTS), *owner_words, *names[12:]]:
         out.append(word)
     return list({w.lower(): w for w in reversed(out) if w.strip()}.values())[::-1][:MOST_HINTS]

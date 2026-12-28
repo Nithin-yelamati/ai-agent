@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import re
 import time
 from collections.abc import Callable
 
@@ -64,6 +65,30 @@ LINES = {
     },
 }
 
+STILL_AFTER = 20.0  # seconds of silence in a background request before "Still working on it." ...
+STILL_TIMES = 2  # ... said at most this often a request (after that the screen shows it)
+STILL = {"en-IN": "Still working on it.", "te-IN": "ఇంకా చేస్తున్నాను.", "hi-IN": "अभी भी कर रहा हूँ।"}
+REPORT = {"en-IN": ("Still on it. {step} {n} seconds so far.", "Still on it. {n} seconds so far."),
+          "te-IN": ("ఇంకా చేస్తున్నాను. {step} {n} సెకన్లు అయింది.", "ఇంకా చేస్తున్నాను. {n} సెకన్లు అయింది."),
+          "hi-IN": ("अभी कर रहा हूँ। {step} {n} सेकंड हुए।", "अभी कर रहा हूँ। {n} सेकंड हुए।")}
+
+_ASKS_HOW = re.compile(
+    r"^(?:(?:hey|ok|okay|jarvis|so|and|hello|sir)\b[,. ]*)*(?:"
+    r"what(?:'s| is| are|'re)? (?:you |it )?(?:doing|happening|going on|the status)|"
+    r"what are you (?:doing|working on)|status|"
+    r"are you (?:still )?(?:there|working|working on it|doing it|doing that|done|finished|stuck)|"
+    r"is (?:it|that) (?:done|working|finished|ready|over)|did you (?:do|finish) (?:it|that)|did it work|still working|"
+    r"how (?:long|much longer|much time)(?: (?:will it take|more|left|is left))?|"
+    r"(?:ఇంకా )?ఏం చేస్తున్నా(?:వ్|వు|రు)|అయి(?:ందా|పోయిందా)|అయ్యిందా|ఎంత సేపు|ఇంకా ఎంత సేపు|"
+    r"(?:अभी )?क्या कर रहे हो|हो गया(?: क्या)?|कितना (?:समय|टाइम)(?: लगेगा)?"
+    r")(?:[, ]+(?:now|yet|jarvis|sir|right now))*$", re.I)
+
+
+def asks_how_it_goes(text: str) -> bool:
+    """"What are you doing?", "is it done?": about the work under way, never one more thing to do."""
+    return bool(_ASKS_HOW.match(" ".join((text or "").replace("’", "'").split()).strip(" .!?।,")))
+
+
 # The narrator of the request being worked on (set by the coordinator; None: nothing is said)
 STEP_SAY: contextvars.ContextVar[Callable[[str, dict], None] | None] = contextvars.ContextVar("step_say",
                                                                                             default=None)
@@ -86,21 +111,32 @@ def step_line(tool: str, args: dict, language: str) -> str:
         return ""  # "Opening {name}." with no name: better unsaid than "Opening ."
 
 
+def shown_line(tool: str, args: dict) -> str:
+    """How a step shows on the screen: always something, in English ("Opening Chrome.", "Browser control…")."""
+    return step_line(tool, args, "en-IN") or f"{tool.replace('_', ' ').capitalize()}…"
+
+
 class Narrator:
     """Collects the steps of one request: before the request goes to the background it keeps the latest (said
-    instead of "One moment."), after that it says them as they start."""
+    instead of "One moment."), after that it says them as they start. Every step also shows on the screen."""
 
     def __init__(self, language: str, speak: Callable[[str, str], None], clock=time.monotonic) -> None:
         self.language, self.speak, self.clock = language or "en-IN", speak, clock
         self.latest = ""  # the newest step, until the request is handed to the background
         self.live = False
         self.said: list[str] = []
+        self.doing = ""  # the step under way, said or not: for "what are you doing?"
+        self.began = clock()
         self._last_at = float("-inf")
 
     def __call__(self, tool: str, args: dict) -> None:
+        from app.agents import progress
+
+        progress.emit("step", shown_line(tool, args))  # the widget shows every step, said or not
         line = step_line(tool, args, self.language)
         if not line:
             return
+        self.doing = line
         if not self.live:
             self.latest = line
             return
@@ -115,6 +151,24 @@ class Narrator:
             self.speak(line, self.language)
         except Exception:
             log.debug("couldn't say a step", exc_info=True)
+
+    def quiet_for(self) -> float:
+        """Seconds since something was last said."""
+        return self.clock() - max(self._last_at, self.began)
+
+    def still(self) -> None:
+        """Nothing was said for a long time: say that the work goes on."""
+        self._last_at = self.clock()
+        try:
+            self.speak(STILL.get(self.language, STILL["en-IN"]), self.language)
+        except Exception:
+            log.debug("couldn't say it's still working", exc_info=True)
+
+    def report(self) -> str:
+        """The answer to "what are you doing?" while a request runs: the step under way and for how long."""
+        seconds = int(self.clock() - self.began)
+        words = REPORT.get(self.language, REPORT["en-IN"])
+        return (words[0].format(step=self.doing, n=seconds) if self.doing else words[1].format(n=seconds))
 
     def go_live(self, fallback: str) -> str:
         """The request goes to the background now: what to say at once (its latest step, else `fallback`)."""

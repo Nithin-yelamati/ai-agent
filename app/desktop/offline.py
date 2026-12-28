@@ -1080,6 +1080,17 @@ def _there_is(name: str) -> bool:
 
 _ONLY_WAKE = re.compile(r"^(?:hey|hi|hello|ok|okay|హే|హాయ్|हे|हाय)[,.! ]+(?:j[ae]r(?:v|w|r)?[ie]\w*|jair\w+|జా\w*ి\S*స్|జార్విస్|जार्विस|जारिस)[.!? ]*$", re.I)  # noqa: E501
 I_LISTEN = ("Yes, I'm listening.", "చెప్పండి, వింటున్నాను.", "जी, बोलिए।")
+# en, te, hi
+TAUGHT = ("Got it. I'll hear it as {means} from now on.", "సరే. ఇకపై దాన్ని {means} అని తీసుకుంటాను.",
+          "ठीक है। अब से मैं इसे {means} समझूँगा।")
+LEARNED = ("I've learned {n}: {words}.", "నేను {n} నేర్చుకున్నాను: {words}.", "मैंने {n} सीखे हैं: {words}।")
+NONE_LEARNED = ('None yet. Say: I said this, not that.', "ఇంకా ఏమీ లేవు.", "अभी तक कोई नहीं।")
+FORGOTTEN = ("Forgotten.", "మర్చిపోయాను.", "भूल गया।")
+NOT_LEARNED = ("I hadn't learned that one.", "అది నేను నేర్చుకోలేదు.", "वह मैंने सीखा ही नहीं था।")
+_PLAYS = re.compile(r"\b(?:play|playing|put on|search|find|listen)\b", re.I)
+_ON_YOUTUBE = re.compile(r"\byou\s?tube\b", re.I)
+_LOFI = re.compile(r"\b(?:lo[ -]fi|low[ -]?fi|lo five|low five|lofy|loafy|low fight|la fi|low[ -]?key|lo key)"
+                   r"(?= (?:music|songs?|beats|radio|hip)\b)", re.I)
 IT_WITHIN = 180.0  # seconds "send it to Ravi" means what was just sent or opened
 _ONLY_YES = re.compile(r"^(?:yes|yeah|yep|yes please|go ahead|అవును|हाँ|हां|जी हाँ)(?:[,. ]+(?:jarvis|sir))?[.!\s]*$", re.I)  # noqa: E501
 NOTHING_WAITS = ("I'm not waiting for a yes to anything. What should I do?", "ఏ ప్రశ్నా పెండింగ్‌లో లేదు. ఏం చేయమంటారు?",  # noqa: E501
@@ -1307,8 +1318,41 @@ class OfflineFallbackBrain:
         text = re.sub(r"[.,]\s*((?:in|on) whats\s?app)\b", r" \1", text, flags=re.I)  # "Open X chat. In WhatsApp."
         if self.place.in_whatsapp or re.search(r"whats\s?app", text, re.I):
             text = re.sub(r"\bchart\b", "chat", text, flags=re.I)
+        text = _LOFI.sub("lofi", text) if _PLAYS.search(text) else text  # (28 Dec) nobody plays "low five music"
+        if _PLAYS.search(text) and _ON_YOUTUBE.search(text):  # on Spotify it may be the downloaded songs
+            text = re.sub(r"\boff\s?line(?= (?:music|songs?|beats)\b)", "lofi", text, flags=re.I)
         # "open downloads folder in File Explorer" opened File Explorer only
         return re.sub(r"(\bfolder) in (?:the |my )?(?:file |windows )?explorer\b", r"\1", text, flags=re.I)
+
+    def _taught(self, ctx: CallContext, history: list[Turn], text: str) -> tuple[str | None, str]:
+        """(what to say, _) when a word is taught, listed or forgotten; else (None, the request with taught words put
+        right). "I said lofi music, not lovely music" also does the last request again as it was meant."""
+        from app.desktop import learned
+        from app.tools import whatsapp
+
+        i = {"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)
+        try:
+            said = learned.parse(text)
+            if said is None:
+                return None, learned.fix(text)
+            if said.kind == "list":
+                words = learned.known()
+                some = "; ".join(f'"{h}" is {m}' for h, m in words[-6:])
+                return LEARNED[i].format(n=len(words), words=some) if words else NONE_LEARNED[i], text
+            if said.kind in ("forget", "forget_all"):
+                return (FORGOTTEN if learned.forget(said.heard) else NOT_LEARNED)[i], text
+            people = {learned.tidy(n) for n in (*whatsapp.known_chats(), *whatsapp.NAMES.values())}
+            if said.heard in people or self._knows(said.heard):
+                return None, text  # a person or a command of its own: right this once, by the AI, never for good
+            learned.learn(said.heard, said.means)
+            log.info("learned: %r is %r", said.heard, said.means)
+            before = next((t.text for t in reversed(history) if t.role == "user"), "")
+            if said.kind == "correct" and (meant := learned.fix(before)) != before:
+                return None, meant
+            return TAUGHT[i].format(means=said.means), text
+        except Exception:
+            log.exception("the taught words failed")
+            return None, text
 
     def _said_plainly(self, ctx: CallContext, text: str) -> str:
         """A simple command with a false start, words too many or in other letters, as the laptop knows it."""
@@ -1338,7 +1382,7 @@ class OfflineFallbackBrain:
     def _as_heard(self, ctx: CallContext, history: list[Turn], text: str) -> tuple[str, str | None]:
         """(the request, None), with a command that was heard wrong put right; or (text, "Did you mean ...?")."""
         from app.agents.coordinator import clear_answer
-        from app.desktop import misheard
+        from app.desktop import learned, misheard
         from app.tools import whatsapp
 
         guess, at, as_said = self._guessed.pop(ctx.call_id, ("", 0.0, ""))
@@ -1346,6 +1390,8 @@ class OfflineFallbackBrain:
         if guess and time.monotonic() - at <= CONFIRM_WITHIN:
             said = clear_answer(text)
             if said:
+                if guess not in misheard.ASKED.replace("\n", "|").split("|"):
+                    learned.learn(as_said, guess, anywhere=False)  # the same words again: done without the question
                 return guess, None
             if said is False:  # a chat we don't know yet may really be called that
                 return (as_said, None) if guess.endswith(" chat") else (text, misheard.say("again", ctx.language))
@@ -1380,6 +1426,11 @@ class OfflineFallbackBrain:
 
         await self.place.hold(user_text)
         user_text = self._as_meant(user_text)
+        if not self._question_waits(ctx):
+            taught, user_text = self._taught(ctx, history, user_text)
+            if taught:
+                yield taught
+                return
         if _ONLY_WAKE.match(user_text.strip()):  # "Hey jarice" while it listens: no AI, and no "how can I help with your code"  # noqa: E501
             yield I_LISTEN[{"te": 1, "hi": 2}.get((ctx.language or "en")[:2], 0)]
             return
@@ -1484,6 +1535,8 @@ class OfflineFallbackBrain:
                 if kind != "message":
                     found = {"file": str(found[0] if kind == "found" else found)}
                 what = found
+        elif follow.kind == "link_to" and (link := recent.last("link")):
+            what = {"text": link["url"], "shown": f"the YouTube link for {link['of']}"}
         if not what or not name:
             return None
         if not await self.is_online():
@@ -1491,7 +1544,7 @@ class OfflineFallbackBrain:
         log.info("a follow-up, no AI call: %s", follow.kind)
         if what.get("file"):
             return await self.whatsapp().ask_file(ctx.call_id, what["file"], name, ctx.language)
-        request = whatsapp_local.Request("send", name, what.get("text", ""), sure=True)
+        request = whatsapp_local.Request("send", name, what.get("text", ""), shown=what.get("shown", ""), sure=True)
         return self.whatsapp().ask(ctx.call_id, request, ctx.language)
 
     def stop_everything(self, call_id: str) -> None:

@@ -643,7 +643,8 @@ def test_browser(monkeypatch):
         return "dQw4w9WgXcQ"
 
     monkeypatch.setattr(browser, "first_video", video)
-    assert run(browser.play_youtube("naatu naatu")) == {"playing": "naatu naatu"}
+    out = run(browser.play_youtube("naatu naatu"))
+    assert out["playing"] == "naatu naatu" and out["link"].startswith("https://www.youtube.com/watch?v=")
     assert opened[-1] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 

@@ -51,9 +51,18 @@ def _hear(pcm: bytes) -> str | None:
     return hears(pcm, ["hey jarvis", "jarvis", *HIS_WAY, *SOUNDS_LIKE_IT])
 
 
-def is_wake(heard: str, peak: float, again: bool = False) -> bool:
-    """Was it "hey Jarvis"? `peak`: the wake model's score; `again`: something like it was turned down just before."""
+def is_wake(heard: str, peak: float, again: bool = False, strong: int = 0) -> bool:
+    """Was it "hey Jarvis"? `peak`: the wake model's score; `strong`: how many frames were strong; `again`: something
+    like it was turned down just before.
+
+    28 Dec, from the log of 426 turned down: "jar is" at 0.80 was him, and so were the three with two strong frames
+    said within 8 s of another ("" at 0.63 and 0.69, "is" at 0.97: he was still trying). The 11 others with two
+    strong frames, on their own, are still turned down: nobody said it again after them."""
     if _WAKE.search(heard) or ("jarvis" in heard and peak >= WEAK):
+        return True
+    if heard.replace("[unk]", "").strip() in ("jar is", "jar his") and peak >= STRONG:
+        return True
+    if again and strong >= 2 and not any(w in heard for w in ("charles", "service", "travis", "harvest", "nervous")):
         return True
     return again and peak >= WEAK and heard.replace("[unk]", "").strip().startswith("hey")
 
@@ -176,7 +185,8 @@ class OpenWakeWordDetector:
             heard = None
         else:
             self._heard_as = said
-            heard = is_wake(said, self._peak, again=now - self._turned_down < AGAIN_WITHIN)
+            heard = is_wake(said, self._peak, again=now - self._turned_down < AGAIN_WITHIN,
+                            strong=self._strong)
         if heard is None:  # no offline model here: as before, but never for one weak moment
             heard = self._peak >= STRONG and self._strong >= 2
             if not heard:
