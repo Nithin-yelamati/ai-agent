@@ -80,7 +80,7 @@ def start_folders() -> list[tuple[str, Path]]:
         if (folder := files.known_folder(name)) and folder.is_dir():
             out.append((f"{_ICONS.get(name, '📁')} {name.title()}", folder))
     out += [(f"💼 {p.name}", p) for p in project_folders()]
-    out += [(f"💽 {d.drive or d}", d) for d in files.fixed_drives()]
+    out += [(f"💽 {d.drive or str(d).rstrip(chr(92) + '/') or d}", d) for d in files.fixed_drives()]  # C: (not C:\\)
     return out
 
 
