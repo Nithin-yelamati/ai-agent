@@ -24,6 +24,24 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for who owns what and the share
 [docs/AGENTS.md](docs/AGENTS.md) for the multi-agent brain (Coordinator + Laptop + Daily + Communication agents),
 and [docs/TOOLS.md](docs/TOOLS.md) for the laptop/daily tools, Google setup, the widget and offline mode.
 
+## Screenshots
+
+**Jarvis's own window**
+
+![Chat in the Jarvis window: the time, and adding to-dos](docs/images/jarvis-chat.png)
+
+This chat ran in text mode with no AI key, so it shows the basic commands that work offline.
+
+**Every tool has a risk level, and risky ones ask first**
+
+![Communication tools with their risk level and whether they ask first](docs/images/jarvis-permissions.png)
+
+**From our agent skills**
+
+| A Telegram message when a long job ends | Planning a Telugu reminder call (practice run, no call made) |
+|---|---|
+| ![Telegram message: tests finished](skills/screenshots/notify-when-done-telegram.png) | ![Plan of a Telugu reminder call](skills/screenshots/telugu-reminder-call-plan.png) |
+
 ## Features (roadmap)
 
 **Laptop control** (Tools – Jai Surya)
