@@ -385,6 +385,13 @@ Shared helper for every track: `from app.db.firebase import get_firestore`.
   quality agents plus a verifier) as inline comments. Treat its comments as suggestions; a person still approves.
 - Tasks live in GitHub Issues with labels `voice`, `brain`, `tools`, `app`.
 
+## License
+
+**All rights reserved.** © 2026-2027 Nithin Yelamati, Jai Surya Kunchala and Hemanth Reddy.
+This code is public so you can read it, not so you can reuse it: copying, modifying, using it in your own
+projects or selling any part of it (including the agent skills) needs our written permission. See
+[LICENSE](LICENSE). Third-party parts keep their own licenses ([docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md)).
+
 ## Project layout
 
 ```
