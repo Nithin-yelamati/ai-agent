@@ -64,7 +64,10 @@ def test_todays_invoices_into_an_excel_file(folder, monkeypatch):
 
     out = run(office.make_report(period="this month", save_as="csv"))
     text = Path(out["saved_to"]).read_text(encoding="utf-8-sig")
-    assert out["rows"] == 3 and "Total,,,,3680.5" in text.replace("\r", "")
+    # The old receipt is 3 days old: in the first days of a month (or of a year) that is last month.
+    old_in_month = os.stat(inbox / "receipt-old.txt").st_mtime >= office.since("this month")
+    rows, total = (3, "3680.5") if old_in_month else (2, "3630.5")
+    assert out["rows"] == rows and f"Total,,,,{total}" in text.replace("\r", "")
 
     out = run(office.make_report(kind="any"))
     assert out["rows"] == 3 and out["without_a_total"] == ["notes.txt"]

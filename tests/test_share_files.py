@@ -34,6 +34,19 @@ from tests.test_social import words
 NUMBER = "+919800000000"
 
 
+class _Dec19(dt.datetime):
+    """"Now" for these tests: the day of the log they replay, so "30 June" stays "30 June" in any year."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 12, 19, 13, 30)
+
+
+@pytest.fixture(autouse=True)
+def log_day(monkeypatch):
+    monkeypatch.setattr(share, "dt", types.SimpleNamespace(datetime=_Dec19, timedelta=dt.timedelta, date=dt.date))
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -104,6 +117,7 @@ def test_a_file_is_said_by_what_it_is(laptop_files, tmp_path):
     assert share.describe(f.video, "te-IN").startswith("వీడియో (30-06")
     new = tmp_path / "IMG_2.jpg"
     new.write_bytes(b"x")
+    os.utime(new, (_Dec19.now().timestamp(),) * 2)  # made "now", on the pinned day
     assert share.describe(new).startswith("the photo from ") and share.describe(new).endswith(" today")
 
 
