@@ -1,0 +1,27 @@
+Copyright (c) 2026-2027 Nithin Yelamati, Jai Surya Kunchala and Hemanth Reddy
+(GitHub: Nithin-yelamati, jaisuryakunchala, hemanthreddy243). All rights reserved.
+
+This repository ("Jarvis" / ai-agent), including its source code, agent skills (the skills/ folder),
+documentation, images and other files, is proprietary. It is made publicly visible on GitHub only so
+people can read it.
+
+You may:
+  - view the code on GitHub, and fork it on GitHub as GitHub's Terms of Service allow.
+
+You may not, without written permission from the copyright holders:
+  - copy, download for use, modify, or make works based on any part of it;
+  - use it, or any part of it, in your own projects, products or services, free or paid;
+  - sell, sublicense, publish, upload or share it, or any part of it, anywhere else
+    (including skill marketplaces, app stores, websites or other repositories);
+  - remove or change this notice.
+
+Buying or downloading one of our skills from a marketplace (for example Agensi) gives you only the rights
+that marketplace's license grants for that copy; it does not grant any rights to this repository.
+
+Third-party code, libraries and models used by this project keep their own licenses; see
+docs/THIRD_PARTY_LICENSES.md. Nothing in this notice changes those licenses.
+
+For permission, contact Nithin Yelamati: https://github.com/Nithin-yelamati
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. IN NO EVENT SHALL THE
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
